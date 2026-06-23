@@ -2,6 +2,8 @@ idf_component_register(
     SRCS 
     "HTTP_server.c"
     "api/system/config_dispatcher.c"
+    "api/system/config/cfg_auth_mode.c"
+    "api/system/config/cfg_auth_token.c"
     "api/system/config/cfg_complete.c"
     "api/system/config/cfg_device_info.c"
     "api/system/config/cfg_ping.c"

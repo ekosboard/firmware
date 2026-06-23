@@ -27,6 +27,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         {
             return config_timeout_get_handler(req);
         }
+        else if (strcmp(req->uri, "/api/system/config/auth") == 0)
+        {
+            return auth_get_handler(req);
+        }
         else
         {
             httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
@@ -46,6 +50,14 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         else if (strcmp(req->uri, "/api/system/config/timeout/extend") == 0)
         {
             return config_timeout_post_handler(req);
+        }
+        else if (strcmp(req->uri, "/api/system/config/auth") == 0)
+        {
+            return auth_post_handler(req);
+        }
+        else if (strcmp(req->uri, "/api/system/config/auth/token/regenerate") == 0)
+        {
+            return auth_token_regenerate_post_handler(req);
         }
         else
         {
@@ -67,8 +79,15 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_PUT)
     {
-        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
-        return ESP_FAIL;
+        if (strcmp(req->uri, "/api/system/config/auth/token") == 0)
+        {
+            return auth_token_put_handler(req);
+        }
+        else
+        {
+            httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
+            return ESP_FAIL;
+        }
     }
     else if (req->method == HTTP_DELETE)
     {
