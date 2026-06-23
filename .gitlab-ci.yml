@@ -245,13 +245,12 @@ deploy:doxygen:
   needs: []
   before_script:
     - apt-get update -qq && apt-get install -y -qq doxygen graphviz rsync openssh-client
-    - mkdir -p ~/.ssh
-    - echo "${VPS_SSH_KEY}" > ~/.ssh/id_rsa
-    - chmod 600 ~/.ssh/id_rsa
-    - ssh-keyscan -p "$VPS_SSH_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - cp "$VPS_SSH_KEY" ~/.ssh/id_rsa && chmod 600 ~/.ssh/id_rsa
+    - ssh-keyscan -H -p "$VPS_SSH_PORT" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
   script:
     - echo "→ Generating Doxygen..."
     - doxygen Doxyfile
     - echo "→ Deploying to VPS..."
-    - rsync -az --delete -e "ssh -p $VPS_SSH_PORT -i ~/.ssh/id_rsa" docs_doxy/html/ ${VPS_USER}@${VPS_HOST}:/var/www/ekos_doxy/
+    - rsync -az --delete -e "ssh -p $VPS_SSH_PORT -i ~/.ssh/id_rsa -o StrictHostKeyChecking=no" docs_doxy/html/ ${VPS_USER}@${VPS_HOST}:/var/www/ekos_doxy/
     - echo "✓ Doxygen deployed"
