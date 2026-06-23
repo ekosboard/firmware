@@ -35,6 +35,7 @@ idf_component_register(
     "utils/json.c"
     "utils/read_http_request_content.c"
     "utils/config_timeout_ctx.c"
+    "utils/http_auth.c"
 
     INCLUDE_DIRS 
     "include"

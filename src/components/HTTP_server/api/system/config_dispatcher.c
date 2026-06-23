@@ -1,10 +1,14 @@
 #include "API_system.h"
+#include "http_auth.h"
 #include "http_parser.h"
 
 static const char *TAG = "api/system/config/*";
 
 esp_err_t config_dispatcher_handler(httpd_req_t *req)
 {
+    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+        return ESP_FAIL;
+
     if (req->method == HTTP_GET)
     {
         if (strcmp(req->uri, "/api/system/config/device-info") == 0)

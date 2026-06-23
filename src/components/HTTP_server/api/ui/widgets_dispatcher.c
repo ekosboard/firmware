@@ -2,6 +2,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "http_auth.h"
 #include "http_parser.h"
 #include <string.h>
 
@@ -9,6 +10,9 @@ static const char *TAG = "api/ui/widgets/*";
 
 esp_err_t widgets_dispatcher_handler(httpd_req_t *req)
 {
+    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+        return ESP_FAIL;
+
     // Vérifier la méthode HTTP et router en interne
     if (req->method == HTTP_GET)
     {
