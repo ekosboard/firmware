@@ -930,7 +930,7 @@ CONFIG_PROVIDER_BATTERY=y
 #
 # EKOS -- Touch Controller
 #
-CONFIG_USE_GT911=y
+# CONFIG_USE_GT911 is not set
 # end of EKOS -- Touch Controller
 
 #
