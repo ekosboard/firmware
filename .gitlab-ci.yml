@@ -44,7 +44,6 @@ build:standard:
   script:
     - cd $SRC_DIR
     - echo "→ Building standard target..."
-    - idf.py set-target esp32s3
     - idf.py build
     # Renommage avec convention + version
     - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}.bin"
@@ -69,9 +68,8 @@ build:gt911:
   script:
     - cd $SRC_DIR
     - echo "→ Building GT911 target..."
-    - idf.py set-target esp32s3
     # Override de la config pour activer le GT911
-    - echo "CONFIG_USE_GT911=y" >> sdkconfig.defaults
+    - echo "CONFIG_USE_GT911=y" >> sdkconfig
     - idf.py build
     # Renommage
     - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin"
