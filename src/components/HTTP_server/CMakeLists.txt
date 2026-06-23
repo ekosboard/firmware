@@ -2,6 +2,8 @@ idf_component_register(
     SRCS 
     "HTTP_server.c"
     "api/system/config_dispatcher.c"
+    "api/system/config/cfg_auth_mode.c"
+    "api/system/config/cfg_auth_token.c"
     "api/system/config/cfg_complete.c"
     "api/system/config/cfg_device_info.c"
     "api/system/config/cfg_ping.c"
@@ -35,6 +37,7 @@ idf_component_register(
     "utils/json.c"
     "utils/read_http_request_content.c"
     "utils/config_timeout_ctx.c"
+    "utils/http_auth.c"
 
     INCLUDE_DIRS 
     "include"

@@ -2,6 +2,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "http_auth.h"
 #include "http_parser.h"
 #include <string.h>
 
@@ -9,6 +10,9 @@ static const char *TAG = "api/ui/screens*";
 
 esp_err_t screens_dispatcher_handler(httpd_req_t *req)
 {
+    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+        return ESP_FAIL;
+
     if (req->method == HTTP_GET)
     {
         if (strcmp(req->uri, "/api/ui/screens") == 0)

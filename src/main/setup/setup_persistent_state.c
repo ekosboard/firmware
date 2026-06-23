@@ -1,8 +1,10 @@
 #include "device_info.h"
 #include "esp_app_desc.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "lwip/err.h"
 #include "main.h"
+#include "nvs_auth.h"
 
 static const char *TAG = "SETUP_PERSISTANT_STATE";
 static esp_err_t sync_firmware_version(void);
@@ -21,32 +23,32 @@ static esp_err_t sync_firmware_version(void);
 esp_err_t setup_persistent_state(void)
 {
     setup_state_t setup_state;
-    esp_err_t ret = ESP_OK;
+    esp_err_t err = ESP_OK;
 
-    ret = esp_event_loop_create_default();
-    if (ret != ESP_OK)
-        return ret;
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK)
+        return err;
 
-    ret = nvs_init_interface();
-    if (ret != ESP_OK)
-        return ret;
+    err = nvs_init_interface();
+    if (err != ESP_OK)
+        return err;
 
-    ret = sync_firmware_version();
-    if (ret != ESP_OK)
-        return ret;
+    err = sync_firmware_version();
+    if (err != ESP_OK)
+        return err;
 
-    ret = mount_lfs();
-    if (ret != ESP_OK)
-        return ret;
+    err = mount_lfs();
+    if (err != ESP_OK)
+        return err;
 
     update_file_index_json(WIDGET_TEMPLATE_INDEX);
 
-    ret = unmount_lfs();
-    if (ret != ESP_OK)
-        return ret;
+    err = unmount_lfs();
+    if (err != ESP_OK)
+        return err;
 
-    ret = nvs_setup_state_read_all(&setup_state);
-    if (ret == ESP_ERR_NOT_FOUND || ret == ESP_ERR_NVS_NOT_FOUND)
+    err = nvs_setup_state_read_all(&setup_state);
+    if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NVS_NOT_FOUND)
     {
         setup_state.magic_key = SETUP_MAGIC_KEY;
         setup_state.setup_status = -1;
@@ -75,6 +77,15 @@ esp_err_t setup_persistent_state(void)
 
         device_info_save(&device_info);
     }
+
+    auth_config_t auth_config = {0};
+    err = nvs_auth_config_load(&auth_config);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to load auth config: %s", esp_err_to_name(err));
+        return err;
+    }
+
     return ESP_OK;
 }
 
@@ -94,12 +105,11 @@ static esp_err_t sync_firmware_version(void)
     strncpy(device_info.firmware_version,app_desc->version,sizeof(device_info.firmware_version) - 1);
     device_info.firmware_version[sizeof(device_info.firmware_version) - 1] = '\0';
 
-    esp_err_t ret = device_info_save(&device_info);
-    if (ret != ESP_OK)
-        ESP_LOGE(TAG, "Failed to save firmware version to NVS: %s", esp_err_to_name(ret));
+    esp_err_t err = device_info_save(&device_info);
+    if (err != ESP_OK)
+        ESP_LOGE(TAG, "Failed to save firmware version to NVS: %s", esp_err_to_name(err));
     else
         ESP_LOGI(TAG, "Firmware version synced: %s", device_info.firmware_version);
 
-    return ret;
+    return err;
 }
-
