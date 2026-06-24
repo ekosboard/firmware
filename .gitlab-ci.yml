@@ -47,7 +47,7 @@ build:standard:
     - idf.py build
     # Renommage avec convention + version
     - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}.bin"
-    - cp build/merged-binary.bin "build/ekos_merge_${CI_COMMIT_TAG}.bin"
+    - esptool.py --chip esp32s3 merge-bin -o "build/ekos_merge_${CI_COMMIT_TAG}.bin" --flash-mode dio --flash-freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0xd000 build/ota_data_initial.bin 0x10000 build/ekos.bin 0xA10000 build/littlefs.bin
     # SHA256
     - sha256sum "build/ekos_ota_${CI_COMMIT_TAG}.bin"   > "build/ekos_ota_${CI_COMMIT_TAG}.bin.sha256"
     - sha256sum "build/ekos_merge_${CI_COMMIT_TAG}.bin" > "build/ekos_merge_${CI_COMMIT_TAG}.bin.sha256"
@@ -73,7 +73,7 @@ build:gt911:
     - idf.py build
     # Renommage
     - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin"
-    - cp build/merged-binary.bin "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin"
+    - esptool.py --chip esp32s3 merge-bin -o "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin" --flash-mode dio --flash-freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0xd000 build/ota_data_initial.bin 0x10000 build/ekos.bin 0xA10000 build/littlefs.bin
     # SHA256
     - sha256sum "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin"   > "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin.sha256"
     - sha256sum "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin" > "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin.sha256"
@@ -244,7 +244,11 @@ deploy:doxygen:
     - /^v\d+\.\d+\.\d+(-.*)?$/
   needs: []
   before_script:
-    - apt-get update -qq && apt-get install -y -qq doxygen graphviz rsync openssh-client
+    - apt-get update -qq && apt-get install -y -qq graphviz rsync openssh-client wget
+    - wget -q https://github.com/doxygen/doxygen/releases/download/Release_1_16_1/doxygen-1.16.1.linux.bin.tar.gz
+    - tar -xzf doxygen-1.16.1.linux.bin.tar.gz
+    - export PATH="$PWD/doxygen-1.16.1/bin:$PATH"
+    - doxygen --version
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - cp "$VPS_SSH_KEY" ~/.ssh/id_rsa && chmod 600 ~/.ssh/id_rsa
     - ssh-keyscan -H -p "$VPS_SSH_PORT" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
