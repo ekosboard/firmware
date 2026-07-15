@@ -14,6 +14,7 @@
 #include "main.h"
 #include "ota_context.h"
 #include "portmacro.h"
+#include "spi_manager.h"
 #include "state_manager.h"
 #include "wifi.h"
 #include <stdbool.h>
@@ -39,6 +40,7 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
     switch (id)
     {
         case INIT_BEGIN:
+            ota_context_init();
             esp_event_post_to(state_manager_loop,
                     INIT_EVENT,
                     INIT_SETUP_HW,
@@ -46,7 +48,6 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                     0,
                     portMAX_DELAY);
 
-            ota_context_init();
             break;
 
 
@@ -59,6 +60,13 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                     ESP_LOGE(TAG, "I2C init failed — aborting HW setup");
                     break;
                 }
+
+                if (setup_spi_bus() != ESP_OK)
+                {
+                    ESP_LOGE(TAG, "SPI init failed — aborting HW setup");
+                    break;
+                }
+
 #ifdef CONFIG_USE_GT911
                 gpio_install_isr_service(0);
                 if (gt911_init(i2c_manager_get_bus()) != ESP_OK)

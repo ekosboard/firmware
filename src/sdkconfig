@@ -913,6 +913,33 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# EKOS -- Hardware
+#
+
+#
+# Internal SPI Bus (SPI2)
+#
+# default:
+CONFIG_INT_SPI_BUS_MOSI_GPIO=11
+# default:
+CONFIG_INT_SPI_BUS_MISO_GPIO=13
+# default:
+CONFIG_INT_SPI_BUS_SCLK_GPIO=12
+# end of Internal SPI Bus (SPI2)
+
+#
+# Extension SPI Bus (SPI3)
+#
+# default:
+CONFIG_EXT_SPI_BUS_MOSI_GPIO=39
+# default:
+CONFIG_EXT_SPI_BUS_MISO_GPIO=40
+# default:
+CONFIG_EXT_SPI_BUS_SCLK_GPIO=38
+# end of Extension SPI Bus (SPI3)
+# end of EKOS -- Hardware
+
+#
 # EKOS -- E-Paper Display
 #
 # CONFIG_EPD_GDEY042T81 is not set
@@ -924,8 +951,27 @@ CONFIG_EPD_GDEY075T7=y
 #
 CONFIG_PROVIDER_BATTERY=y
 # CONFIG_PROVIDER_BME280 is not set
-# CONFIG_PROVIDER_BME680 is not set
+CONFIG_PROVIDER_BME680=y
+# default:
+CONFIG_PROVIDER_BME680_HEATER_TEMP=320
+# default:
+CONFIG_PROVIDER_BME680_HEATER_DUR=150
 # end of EKOS -- Data Providers
+
+#
+# EKOS -- SD Card
+#
+# default:
+CONFIG_SD_CARD_MOUNT_POINT="/sdcard"
+# default:
+CONFIG_SD_CARD_MAX_FILES=5
+# default:
+CONFIG_SD_CARD_ALLOCATION_UNIT_SIZE=16384
+# default:
+# CONFIG_SD_CARD_FORMAT_IF_MOUNT_FAILED is not set
+# default:
+CONFIG_SD_CARD_GPIO_CS=41
+# end of EKOS -- SD Card
 
 #
 # EKOS -- Touch Controller

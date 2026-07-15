@@ -1,0 +1,27 @@
+menu "EKOS -- Hardware"
+
+    menu "Internal SPI Bus (SPI2)"
+        config INT_SPI_BUS_MOSI_GPIO
+            int "MOSI GPIO"
+            default 11
+        config INT_SPI_BUS_MISO_GPIO
+            int "MISO GPIO"
+            default 13
+        config INT_SPI_BUS_SCLK_GPIO
+            int "SCLK GPIO"
+            default 12
+    endmenu
+
+    menu "Extension SPI Bus (SPI3)"
+        config EXT_SPI_BUS_MOSI_GPIO
+            int "MOSI GPIO"
+            default 39
+        config EXT_SPI_BUS_MISO_GPIO
+            int "MISO GPIO"
+            default 40
+        config EXT_SPI_BUS_SCLK_GPIO
+            int "SCLK GPIO"
+            default 38
+    endmenu
+
+endmenu

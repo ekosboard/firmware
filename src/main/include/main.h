@@ -32,6 +32,7 @@ esp_err_t   setup_persistent_state(void);
 void        setup_ui_tasks(void *pvParameters);
 void        setup_network(void *pvParameters);
 void        setup_timeout_task(void *pvParameter);
+esp_err_t   setup_spi_bus(void);
 
 void        widget_manager_task(void *pvParameters);
 void        notify_screen_manager(uint8_t action, uint8_t screen_id);
