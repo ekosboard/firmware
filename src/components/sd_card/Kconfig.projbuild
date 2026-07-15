@@ -1,0 +1,26 @@
+menu "EKOS -- SD Card"
+
+    config SD_CARD_MOUNT_POINT
+        string "SD card mount point"
+        default "/sdcard"
+
+    config SD_CARD_MAX_FILES
+        int "Max simultaneously open files"
+        default 5
+
+    config SD_CARD_ALLOCATION_UNIT_SIZE
+        int "Allocation unit size (bytes, used only when formatting)"
+        default 16384
+
+    config SD_CARD_FORMAT_IF_MOUNT_FAILED
+        bool "Format SD card if mount fails"
+        default n
+        help
+            WARNING: This will erase all data on the card if the
+            filesystem cannot be mounted (card not formatted as FAT).
+
+    config SD_CARD_GPIO_CS
+        int "SD card CS GPIO"
+        default 41
+
+endmenu
