@@ -90,7 +90,11 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
             ESP_LOGI("INIT_SETUP_UI", "");
             if (init_ui() == ESP_OK)
             {
-                draw_splash_screen();
+                if (lvgl_lock(-1))
+                {
+                    draw_splash_screen();
+                    lvgl_unlock();
+                }
                 epd_wait_flush_complete(pdMS_TO_TICKS(10000));
                 xTaskNotifyGive(setup_task_handle[SETUP_UI_TASK]);
                 esp_event_post_to(state_manager_loop,
