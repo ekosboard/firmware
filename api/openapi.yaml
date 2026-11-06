@@ -23,6 +23,12 @@ info:
     It can be retrieved via `GET /api/system/config/auth` while auth is disabled,
     or replaced via `PUT /api/system/config/auth/token`.
 
+    **Implementation status:** authentication is not implemented in the firmware yet. The `auth`
+    endpoints answer `404` and no endpoint checks a token. Operations carry an `x-ekos-status`
+    extension: `stub` (answers, but does not do what the summary says) or `not-implemented`
+    (documented target behaviour that the firmware does not provide). Operations without the
+    extension are implemented.
+
     ## OTA Update Flow
     1. `POST /api/system/ota/start` — initialize the OTA session
     2. `POST /api/system/ota/upload` — upload firmware chunks
@@ -35,7 +41,19 @@ info:
     2. `GET  /api/ui/widgets/{name}`    — fetch the template for a widget
     3. `PUT  /api/ui/widgets`           — draw/update/erase widgets on screen
 
-  version: 0.3.0
+    ## Behaviour of the current firmware
+    - The HTTP server only runs while the device is in its configuration state: after a press on
+      one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
+    - Error responses are plain text sent with `Content-Type: text/html`, not JSON.
+    - Unknown routes answer `404` under `/api/system/*` and `501` under `/api/ui/*`.
+    - `Access-Control-Allow-Methods` does not list `PATCH`.
+    - Only `GET /api/ui/screens/layout` and `PUT /api/ui/widgets` read a query string. Elsewhere
+      the route is matched on the exact URI, so a query string makes it unmatched (`404` for
+      `GET /api/system/config/ping?x=1`, `501` for `GET /api/ui/screens?x=1`).
+    - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
+      same name without that suffix.
+
+  version: 0.4.0
   contact:
     url: https://ekosboard.com
   license:
@@ -247,6 +265,7 @@ paths:
         Returns the current auth mode. When auth is disabled, also returns
         the current token — the only opportunity to retrieve it before enabling auth.
       operationId: getAuth
+      x-ekos-status: not-implemented
       responses:
         "200":
           description: Auth status
@@ -270,6 +289,7 @@ paths:
       tags: [auth]
       summary: Enable or disable authentication
       operationId: setAuthMode
+      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       requestBody:
@@ -303,6 +323,7 @@ paths:
       tags: [auth]
       summary: Set a custom token
       operationId: setAuthToken
+      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       requestBody:
@@ -337,6 +358,7 @@ paths:
       tags: [auth]
       summary: Regenerate a random token
       operationId: regenerateAuthToken
+      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       responses:
@@ -421,6 +443,7 @@ paths:
                 properties:
                   status:
                     type: string
+                    enum: [ready, error]
                     example: ready
                   session:
                     type: string
@@ -428,6 +451,10 @@ paths:
                   offset:
                     type: integer
                     example: 0
+                  error:
+                    type: string
+                    description: Present only when status is error (reported with HTTP 200 by the current firmware)
+                    example: ESP_ERR_INVALID_STATE
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -465,6 +492,7 @@ paths:
                 properties:
                   status:
                     type: string
+                    enum: [ok, error]
                     example: ok
                   written:
                     type: integer
@@ -474,6 +502,10 @@ paths:
                     type: integer
                     description: Expected offset for the next chunk
                     example: 4096
+                  error:
+                    type: string
+                    description: Present only when status is error (reported with HTTP 200 by the current firmware)
+                    example: ESP_ERR_INVALID_SIZE
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -568,14 +600,25 @@ paths:
                     ssid:
                       type: string
                       example: "MyNetwork"
+                    rssi:
+                      type: integer
+                      description: Signal strength in dBm
+                      example: -62
+                    channel:
+                      type: integer
+                      example: 6
         "204":
-          description: No networks found
+          description: No networks found (target behaviour)
+        "404":
+          description: No networks found (what the current firmware answers instead of 204)
 
   /api/system/wifi/status:
     get:
       tags: [wifi]
       summary: Get current Wi-Fi connection status
       operationId: getWifiStatus
+      x-ekos-status: stub
+      description: The current firmware answers `{"status":"ok"}` and does not fill `connected`, `ssid` and `rssi` yet.
       responses:
         "200":
           description: Wi-Fi status
@@ -607,6 +650,12 @@ paths:
                   format: password
                   example: "MyPassword123"
       responses:
+        "200":
+          description: Credentials saved (what the current firmware answers instead of 201)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOk"
         "201":
           description: Credentials saved
         "400":
@@ -619,7 +668,11 @@ paths:
       tags: [wifi]
       summary: Delete saved Wi-Fi credentials
       operationId: deleteWifiCredentials
+      x-ekos-status: stub
+      description: The current firmware answers 200 with an empty body and deletes nothing.
       responses:
+        "200":
+          description: Stub answer of the current firmware (empty body, nothing deleted)
         "204":
           description: Credentials deleted
         "500":
@@ -632,9 +685,17 @@ paths:
       operationId: connectWifi
       responses:
         "200":
-          description: Connection successful
+          description: Connection attempt started (the current firmware answers before the result is known)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: connecting
         "400":
-          description: No saved credentials found
+          description: No saved credentials found (not returned by the current firmware)
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -642,6 +703,10 @@ paths:
     post:
       tags: [wifi]
       summary: Switch to a new Wi-Fi network (save + connect in one step)
+      description: |
+        The credentials are only saved when the connection succeeds. While the switch runs (about
+        20 s when the network cannot be reached) the HTTP server is unreachable; the device then
+        reconnects to the previously stored network.
       operationId: switchWifi
       requestBody:
         required: true
@@ -836,7 +901,7 @@ paths:
     post:
       tags: [screens]
       summary: Set the screen rotation schedule
-      description: Replaces the full schedule. Screens not listed will have their schedule disabled.
+      description: Replaces the full schedule. Screens not listed will have their schedule disabled. Entries that cannot be parsed (wrong types, invalid time, screen_id out of range) are skipped silently, the request still answers 200, and the previous schedule is cleared in every case.
       operationId: setScreenSchedule
       requestBody:
         required: true
@@ -916,6 +981,7 @@ paths:
                 properties:
                   success_count:
                     type: integer
+                    description: Always 0 in the current firmware, even when widgets were drawn (they are queued and drawn asynchronously)
                     example: 2
                   failed_updates:
                     type: array
@@ -940,7 +1006,9 @@ paths:
       operationId: getAvailableWidgets
       responses:
         "200":
-          description: Array of available widget identifiers
+          description: |
+            Array of available widget identifiers. The current firmware returns the template file
+            names (for example `simple_date.json`) with `Content-Type: text/html`.
           content:
             application/json:
               schema:
@@ -948,6 +1016,12 @@ paths:
                 items:
                   type: string
                 example: ["clock", "weather", "calendar"]
+            text/html:
+              schema:
+                type: array
+                items:
+                  type: string
+                example: ["simple_date.json", "side_bar.json"]
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -956,6 +1030,8 @@ paths:
       tags: [widgets]
       summary: List widgets currently displayed on the active screen
       operationId: getShownWidgets
+      x-ekos-status: stub
+      description: The current firmware returns the same list as `/api/ui/widgets/available` and never answers 204.
       responses:
         "200":
           description: List of displayed widgets
@@ -969,6 +1045,9 @@ paths:
       tags: [widgets]
       summary: Get the JSON template for a specific widget
       operationId: getWidgetTemplate
+      description: |
+        The current firmware needs the exact template file name including the `.json` suffix
+        (for example `simple_date.json`) and serves it with `Content-Type: text/html`.
       parameters:
         - name: name
           in: path
@@ -1007,6 +1086,11 @@ components:
               error:
                 type: string
                 example: Invalid JSON
+        text/html:
+          schema:
+            type: string
+            description: Plain-text message sent by the current firmware (not JSON)
+            example: Invalid request
 
     InternalError:
       description: Internal server error
@@ -1018,6 +1102,11 @@ components:
               error:
                 type: string
                 example: Internal server error
+        text/html:
+          schema:
+            type: string
+            description: Plain-text message sent by the current firmware (not JSON)
+            example: Server has encountered an unexpected error
 
     Unauthorized:
       description: Missing or invalid Bearer token
@@ -1029,6 +1118,11 @@ components:
               error:
                 type: string
                 example: Invalid token
+        text/html:
+          schema:
+            type: string
+            description: Plain-text message sent by the current firmware (not JSON)
+            example: Invalid token
 
   schemas:
 
@@ -1047,9 +1141,11 @@ components:
           example: "My EKOS"
         hostname:
           type: string
+          description: The current firmware reports the mDNS name (`ekos.local`)
           example: "ekos"
         firmware_version:
           type: string
+          description: Version string stored in NVS; it can differ from `current_version` of `/api/system/ota/info` (the build's git description)
           example: "0.2.0"
         serial:
           type: string
@@ -1134,6 +1230,10 @@ components:
           type: integer
           description: Signal strength in dBm
           example: -62
+        status:
+          type: string
+          description: Only field returned by the current stub
+          example: ok
 
     WidgetAction:
       type: integer
@@ -1151,7 +1251,7 @@ components:
       properties:
         id:
           type: string
-          description: Widget identifier (must match an available widget)
+          description: Widget identifier, the template name without the `.json` suffix (must match an available widget)
           example: clock
         action:
           $ref: "#/components/schemas/WidgetAction"
