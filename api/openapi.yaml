@@ -1,0 +1,1271 @@
+openapi: 3.0.0
+
+info:
+  title: EKOS Firmware API
+  description: |
+    Local REST API exposed by the EKOS firmware running on ESP32-S3.
+
+    The device is reachable on your local network via its hostname (default: `ekos.local`)
+    or its IP address. No cloud dependency — all communication is direct.
+
+    ## Authentication
+    Authentication is optional and disabled by default. When enabled, all endpoints
+    except the ones listed below require a Bearer token in the `Authorization` header: `Authorization: Bearer <token>`
+
+    Open endpoints (no token required regardless of auth mode):
+    - `GET /api/system/config/ping`
+    - `GET /api/system/config/device-info`
+    - `GET /api/system/wifi/scan`
+    - `PUT /api/system/wifi/connect`
+    - `POST /api/system/wifi/credentials`
+
+    The token is generated at first boot and displayed in the AP configuration UI.
+    It can be retrieved via `GET /api/system/config/auth` while auth is disabled,
+    or replaced via `PUT /api/system/config/auth/token`.
+
+    ## OTA Update Flow
+    1. `POST /api/system/ota/start` — initialize the OTA session
+    2. `POST /api/system/ota/upload` — upload firmware chunks
+    3. `GET  /api/system/ota/status` — monitor progress
+    4. `POST /api/system/ota/commit` — validate the new firmware
+    5. `POST /api/system/ota/reboot` — reboot into the new firmware
+
+    ## Widget Update Flow
+    1. `GET  /api/ui/widgets/available` — list available widget templates
+    2. `GET  /api/ui/widgets/{name}`    — fetch the template for a widget
+    3. `PUT  /api/ui/widgets`           — draw/update/erase widgets on screen
+
+  version: 0.3.0
+  contact:
+    url: https://ekosboard.com
+  license:
+    name: GPL-3.0
+    url: https://www.gnu.org/licenses/gpl-3.0.html
+
+servers:
+  - url: http://ekos.local
+    description: Device on local network (mDNS hostname)
+  - url: http://{ip}
+    description: Device on local network (IP address)
+    variables:
+      ip:
+        default: 192.168.1.100
+        description: IP address of the EKOS device
+
+tags:
+  - name: config
+    description: Device configuration and system state
+  - name: ota
+    description: Over-the-air firmware update
+  - name: wifi
+    description: Wi-Fi management
+  - name: screens
+    description: Screen management (multi-screen layout, scheduling)
+  - name: widgets
+    description: Widget rendering and template management
+  - name: auth
+    description: Bearer token authentication management
+
+paths:
+
+  # ─────────────────────────────────────────────────
+  #  CONFIG
+  # ─────────────────────────────────────────────────
+
+  /api/system/config/ping:
+    get:
+      tags: [config]
+      summary: Ping — check device reachability
+      operationId: ping
+      responses:
+        "200":
+          description: Device is reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: pong
+
+  /api/system/config/device-info:
+    get:
+      tags: [config]
+      summary: Get device information
+      operationId: getDeviceInfo
+      responses:
+        "200":
+          description: Device info
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceInfo"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    patch:
+      tags: [config]
+      summary: Update device name and/or hostname
+      operationId: patchDeviceInfo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_name:
+                  type: string
+                  example: "My EKOS"
+                hostname:
+                  type: string
+                  example: "ekos-bedroom"
+      responses:
+        "200":
+          description: Update successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/diagnostic:
+    get:
+      tags: [config]
+      summary: Get diagnostic information (memory, uptime, MAC, SDK)
+      operationId: getDiagnostic
+      responses:
+        "200":
+          description: Diagnostic data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Diagnostic"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/timeout:
+    get:
+      tags: [config]
+      summary: Get configuration phase timeout status
+      operationId: getConfigTimeout
+      responses:
+        "200":
+          description: Timeout state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  timeout_ms:
+                    type: integer
+                    description: Configured timeout duration in milliseconds
+                    example: 300000
+                  started_at_us:
+                    type: integer
+                    description: Monotonic timestamp when the timeout started (µs)
+                    example: 1024000
+                  remaining_ms:
+                    type: integer
+                    description: Remaining time before timeout expires (ms)
+                    example: 240000
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/timeout/extend:
+    post:
+      tags: [config]
+      summary: Extend (reset) the configuration phase timeout
+      operationId: extendConfigTimeout
+      responses:
+        "200":
+          description: Timeout extended
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: extended
+                  timeout_ms:
+                    type: integer
+                    example: 300000
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/complete:
+    post:
+      tags: [config]
+      summary: Complete the configuration phase and transition to idle
+      operationId: completeConfig
+      responses:
+        "200":
+          description: Configuration completed — system is now idle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: idle
+                  message:
+                    type: string
+                    example: Configuration phase completed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/reboot:
+    post:
+      tags: [config]
+      summary: Reboot the device
+      operationId: reboot
+      responses:
+        "200":
+          description: Reboot initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: rebooting
+
+  /api/system/config/auth:
+    get:
+      tags: [auth]
+      summary: Get current authentication mode
+      description: |
+        Returns the current auth mode. When auth is disabled, also returns
+        the current token — the only opportunity to retrieve it before enabling auth.
+      operationId: getAuth
+      responses:
+        "200":
+          description: Auth status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode:
+                    type: string
+                    enum: [enabled, disabled]
+                    example: disabled
+                  token:
+                    type: string
+                    description: Present only when mode is disabled
+                    example: "a3f1c2e4b5d6e7f8a1b2c3d4e5f6a7b8"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [auth]
+      summary: Enable or disable authentication
+      operationId: setAuthMode
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [enabled, disabled]
+                  example: enabled
+      responses:
+        "200":
+          description: Mode updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/auth/token:
+    put:
+      tags: [auth]
+      summary: Set a custom token
+      operationId: setAuthToken
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  minLength: 8
+                  maxLength: 64
+                  example: "mysecrettoken"
+      responses:
+        "200":
+          description: Token updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/auth/token/regenerate:
+    post:
+      tags: [auth]
+      summary: Regenerate a random token
+      operationId: regenerateAuthToken
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: New token generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    example: "b4e2f1a3c5d6e7f8b1c2d3e4f5a6b7c8"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  # ─────────────────────────────────────────────────
+  #  OTA
+  # ─────────────────────────────────────────────────
+
+  /api/system/ota/info:
+    get:
+      tags: [ota]
+      summary: Get OTA and partition information
+      operationId: getOtaInfo
+      responses:
+        "200":
+          description: OTA info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_id:
+                    type: string
+                    example: esp32-s3
+                  current_version:
+                    type: string
+                    example: "0.2.0"
+                  active_partition:
+                    type: string
+                    example: ota_0
+                  next_partition:
+                    type: string
+                    example: ota_1
+                  max_payload:
+                    type: integer
+                    description: Maximum chunk size in bytes for upload
+                    example: 4096
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/ota/start:
+    post:
+      tags: [ota]
+      summary: Initialize an OTA update session
+      operationId: startOta
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                size:
+                  type: integer
+                  description: Total firmware size in bytes (optional but recommended)
+                  example: 1048576
+                session_id:
+                  type: string
+                  description: Optional client-provided session identifier
+                  example: "abc123"
+      responses:
+        "200":
+          description: OTA session ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready
+                  session:
+                    type: string
+                    example: abc123
+                  offset:
+                    type: integer
+                    example: 0
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/ota/upload:
+    post:
+      tags: [ota]
+      summary: Upload a firmware chunk
+      description: |
+        Send binary firmware data in chunks. Use the `X-OTA-Offset` header
+        to indicate the byte offset of this chunk. Maximum chunk size is
+        defined by `max_payload` from `/api/system/ota/info`.
+      operationId: uploadOta
+      parameters:
+        - name: X-OTA-Offset
+          in: header
+          description: Byte offset of this chunk in the firmware binary
+          required: false
+          schema:
+            type: integer
+            example: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Chunk written
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  written:
+                    type: integer
+                    description: Bytes written in this request
+                    example: 4096
+                  next_offset:
+                    type: integer
+                    description: Expected offset for the next chunk
+                    example: 4096
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/ota/status:
+    get:
+      tags: [ota]
+      summary: Get OTA upload progress
+      operationId: getOtaStatus
+      responses:
+        "200":
+          description: OTA status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state:
+                    type: string
+                    enum: [idle, writing]
+                    example: writing
+                  offset:
+                    type: integer
+                    description: Bytes written so far
+                    example: 524288
+                  total:
+                    type: integer
+                    description: Total expected bytes
+                    example: 1048576
+                  progress:
+                    type: integer
+                    description: Completion percentage (0–100)
+                    example: 50
+
+  /api/system/ota/commit:
+    post:
+      tags: [ota]
+      summary: Commit the uploaded firmware (validation)
+      operationId: commitOta
+      responses:
+        "200":
+          description: Firmware validated or error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [verifying, error]
+                    example: verifying
+                  error:
+                    type: string
+                    description: Present only on error
+                    example: ESP_ERR_OTA_VALIDATE_FAILED
+
+  /api/system/ota/reboot:
+    post:
+      tags: [ota]
+      summary: Reboot into the newly committed firmware
+      operationId: rebootOta
+      responses:
+        "200":
+          description: Reboot initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: rebooting
+
+  # ─────────────────────────────────────────────────
+  #  WIFI
+  # ─────────────────────────────────────────────────
+
+  /api/system/wifi/scan:
+    get:
+      tags: [wifi]
+      summary: Scan for available Wi-Fi networks
+      operationId: scanWifi
+      responses:
+        "200":
+          description: List of visible SSIDs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    ssid:
+                      type: string
+                      example: "MyNetwork"
+        "204":
+          description: No networks found
+
+  /api/system/wifi/status:
+    get:
+      tags: [wifi]
+      summary: Get current Wi-Fi connection status
+      operationId: getWifiStatus
+      responses:
+        "200":
+          description: Wi-Fi status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WifiStatus"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/wifi/credentials:
+    post:
+      tags: [wifi]
+      summary: Save Wi-Fi credentials (SSID + password)
+      operationId: saveWifiCredentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ssid, password]
+              properties:
+                ssid:
+                  type: string
+                  example: "MyNetwork"
+                password:
+                  type: string
+                  format: password
+                  example: "MyPassword123"
+      responses:
+        "201":
+          description: Credentials saved
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/wifi/credentials/delete:
+    delete:
+      tags: [wifi]
+      summary: Delete saved Wi-Fi credentials
+      operationId: deleteWifiCredentials
+      responses:
+        "204":
+          description: Credentials deleted
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/wifi/connect:
+    put:
+      tags: [wifi]
+      summary: Connect to the saved Wi-Fi network
+      operationId: connectWifi
+      responses:
+        "200":
+          description: Connection successful
+        "400":
+          description: No saved credentials found
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/wifi/switch:
+    post:
+      tags: [wifi]
+      summary: Switch to a new Wi-Fi network (save + connect in one step)
+      operationId: switchWifi
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ssid, password]
+              properties:
+                ssid:
+                  type: string
+                  example: "NewNetwork"
+                password:
+                  type: string
+                  format: password
+                  example: "NewPassword123"
+      responses:
+        "202":
+          description: Switch request accepted — connection is in progress
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: switching
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  # ─────────────────────────────────────────────────
+  #  SCREENS
+  # ─────────────────────────────────────────────────
+
+  /api/ui/screens:
+    get:
+      tags: [screens]
+      summary: List all screens with their widget IDs
+      operationId: getScreens
+      responses:
+        "200":
+          description: Screen list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  screens:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        screen_id:
+                          type: integer
+                          example: 0
+                        active:
+                          type: boolean
+                          example: true
+                        widget_ids:
+                          type: array
+                          items:
+                            type: integer
+                          example: [1, 3]
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ui/screens/active:
+    get:
+      tags: [screens]
+      summary: Get the currently active screen ID
+      operationId: getActiveScreen
+      responses:
+        "200":
+          description: Active screen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  screen_id:
+                    type: integer
+                    example: 0
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [screens]
+      summary: Switch to a different screen
+      operationId: setActiveScreen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen_id]
+              properties:
+                screen_id:
+                  type: integer
+                  example: 1
+      responses:
+        "200":
+          description: Screen switched or already active
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, already_active]
+                    example: ok
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/ui/screens/layout:
+    get:
+      tags: [screens]
+      summary: Get the widget layout of a screen
+      operationId: getScreenLayout
+      parameters:
+        - name: screen
+          in: query
+          description: Screen ID (defaults to 0)
+          required: false
+          schema:
+            type: integer
+            default: 0
+            example: 0
+      responses:
+        "200":
+          description: List of widgets currently displayed on the screen
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/WidgetLayout"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ui/screens/refresh:
+    post:
+      tags: [screens]
+      summary: Force a full e-paper refresh on a screen (removes ghosting)
+      operationId: refreshScreen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen_id]
+              properties:
+                screen_id:
+                  type: integer
+                  example: 0
+      responses:
+        "200":
+          description: Refresh triggered or screen is inactive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, inactive]
+                    example: ok
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/ui/screens/schedule:
+    get:
+      tags: [screens]
+      summary: Get the screen rotation schedule
+      operationId: getScreenSchedule
+      responses:
+        "200":
+          description: List of scheduled screen time windows
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScreenScheduleEntry"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [screens]
+      summary: Set the screen rotation schedule
+      description: Replaces the full schedule. Screens not listed will have their schedule disabled.
+      operationId: setScreenSchedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/ScreenScheduleEntry"
+            example:
+              - screen_id: 0
+                start: "08:00"
+                end: "20:00"
+              - screen_id: 1
+                start: "20:00"
+                end: "08:00"
+      responses:
+        "200":
+          description: Schedule saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  # ─────────────────────────────────────────────────
+  #  WIDGETS
+  # ─────────────────────────────────────────────────
+
+  /api/ui/widgets:
+    put:
+      tags: [widgets]
+      summary: Draw, update or erase widgets on a screen
+      operationId: updateWidgets
+      parameters:
+        - name: screen
+          in: query
+          description: Target screen ID (defaults to 0)
+          required: false
+          schema:
+            type: integer
+            default: 0
+            example: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/WidgetUpdateItem"
+            example:
+              - id: clock
+                action: 0
+                pos:
+                  x: 10
+                  y: 10
+                size:
+                  width: 200
+                  height: 100
+                update_interval: "1h"
+                update_schedule:
+                  start: "08:00"
+                  end: "22:00"
+                config:
+                  timezone: "Europe/Paris"
+      responses:
+        "200":
+          description: Widget updates processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success_count:
+                    type: integer
+                    example: 2
+                  failed_updates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          example: unknown_widget
+                        reason:
+                          type: string
+                          example: Widget ID not found
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ui/widgets/available:
+    get:
+      tags: [widgets]
+      summary: List available widget templates
+      operationId: getAvailableWidgets
+      responses:
+        "200":
+          description: Array of available widget identifiers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+                example: ["clock", "weather", "calendar"]
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ui/widgets/shown:
+    get:
+      tags: [widgets]
+      summary: List widgets currently displayed on the active screen
+      operationId: getShownWidgets
+      responses:
+        "200":
+          description: List of displayed widgets
+        "204":
+          description: No widgets currently displayed
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ui/widgets/{name}:
+    get:
+      tags: [widgets]
+      summary: Get the JSON template for a specific widget
+      operationId: getWidgetTemplate
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Widget identifier (e.g. `clock`, `weather`)
+          schema:
+            type: string
+            example: clock
+      responses:
+        "200":
+          description: Widget JSON template
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Widget template definition (structure varies per widget)
+        "404":
+          description: Widget not found
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+# ─────────────────────────────────────────────────
+#  COMPONENTS
+# ─────────────────────────────────────────────────
+
+components:
+
+  responses:
+    BadRequest:
+      description: Invalid request (missing or malformed fields)
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Invalid JSON
+
+    InternalError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Internal server error
+
+    Unauthorized:
+      description: Missing or invalid Bearer token
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Invalid token
+
+  schemas:
+
+    StatusOk:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+
+    DeviceInfo:
+      type: object
+      properties:
+        device_name:
+          type: string
+          example: "My EKOS"
+        hostname:
+          type: string
+          example: "ekos"
+        firmware_version:
+          type: string
+          example: "0.2.0"
+        serial:
+          type: string
+          example: "EKOS-0001"
+        ip:
+          type: string
+          example: "192.168.1.42"
+        uptime:
+          type: integer
+          description: Uptime in seconds
+          example: 3600
+        battery:
+          type: integer
+          description: Battery percentage (-1 if unavailable)
+          example: 85
+        screen_count:
+          type: integer
+          example: 2
+        current_screen:
+          type: integer
+          example: 0
+
+    Diagnostic:
+      type: object
+      properties:
+        mac_address:
+          type: string
+          example: "A4:CF:12:AB:CD:EF"
+        uptime_s:
+          type: integer
+          example: 3600
+        sdk_version:
+          type: string
+          example: "v5.2.1"
+        reset_reason:
+          type: integer
+          example: 1
+        heap_free:
+          type: integer
+          example: 200000
+        heap_free_internal:
+          type: integer
+          example: 150000
+        heap_min_free:
+          type: integer
+          example: 120000
+        heap_internal_free:
+          type: integer
+          example: 150000
+        heap_spiram_free:
+          type: integer
+          example: 4000000
+        heap_dma_free:
+          type: integer
+          example: 50000
+        spiram_total:
+          type: integer
+          example: 8388608
+        spiram_free:
+          type: integer
+          example: 4000000
+        spiram_min_free:
+          type: integer
+          example: 3500000
+        largest_free_block_internal:
+          type: integer
+          example: 65536
+        largest_free_block_spiram:
+          type: integer
+          example: 2097152
+
+    WifiStatus:
+      type: object
+      properties:
+        connected:
+          type: boolean
+          example: true
+        ssid:
+          type: string
+          example: "MyNetwork"
+        rssi:
+          type: integer
+          description: Signal strength in dBm
+          example: -62
+
+    WidgetAction:
+      type: integer
+      description: |
+        Action to perform on the widget:
+        - `0` — **DRAW**: render the widget on screen
+        - `1` — **ERASE**: remove the widget from screen
+        - `2` — **UPDATE**: update an already displayed widget
+      enum: [0, 1, 2]
+      example: 0
+
+    WidgetUpdateItem:
+      type: object
+      required: [id, action, pos, size]
+      properties:
+        id:
+          type: string
+          description: Widget identifier (must match an available widget)
+          example: clock
+        action:
+          $ref: "#/components/schemas/WidgetAction"
+        pos:
+          type: object
+          required: [x, y]
+          properties:
+            x:
+              type: integer
+              example: 10
+            y:
+              type: integer
+              example: 10
+        size:
+          type: object
+          required: [width, height]
+          properties:
+            width:
+              type: integer
+              example: 200
+            height:
+              type: integer
+              example: 100
+        update_interval:
+          type: string
+          description: |
+            Data refresh interval as a human-readable duration string.
+            Examples: `"30m"`, `"1h"`, `"1h30m"`, `"24h"`
+          example: "1h"
+        update_schedule:
+          type: object
+          description: Time window during which the widget data is refreshed
+          properties:
+            start:
+              type: string
+              description: Start time (HH:MM)
+              example: "08:00"
+            end:
+              type: string
+              description: End time (HH:MM)
+              example: "22:00"
+        config:
+          type: object
+          description: Widget-specific key/value configuration pairs
+          additionalProperties:
+            type: string
+          example:
+            timezone: "Europe/Paris"
+            city: "Paris"
+
+    WidgetLayout:
+      type: object
+      description: Current state of a widget on screen
+      properties:
+        id:
+          type: string
+          example: clock
+        pos:
+          type: object
+          properties:
+            x:
+              type: integer
+              example: 10
+            y:
+              type: integer
+              example: 10
+        size:
+          type: object
+          properties:
+            width:
+              type: integer
+              example: 200
+            height:
+              type: integer
+              example: 100
+        config:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            timezone: "Europe/Paris"
+        update_interval:
+          type: string
+          example: "1h"
+        update_schedule:
+          type: object
+          properties:
+            start:
+              type: string
+              example: "08:00"
+            end:
+              type: string
+              example: "22:00"
+
+    ScreenScheduleEntry:
+      type: object
+      required: [screen_id, start, end]
+      properties:
+        screen_id:
+          type: integer
+          example: 0
+        start:
+          type: string
+          description: Time window start (HH:MM)
+          example: "08:00"
+        end:
+          type: string
+          description: Time window end (HH:MM)
+          example: "20:00"
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Bearer token obtained from the AP config UI at first boot,
+        or via GET /api/system/config/auth (when auth is disabled).
