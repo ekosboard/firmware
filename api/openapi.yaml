@@ -23,11 +23,11 @@ info:
     It can be retrieved via `GET /api/system/config/auth` while auth is disabled,
     or replaced via `PUT /api/system/config/auth/token`.
 
-    **Implementation status:** authentication is not implemented in the firmware yet. The `auth`
-    endpoints answer `404` and no endpoint checks a token. Operations carry an `x-ekos-status`
-    extension: `stub` (answers, but does not do what the summary says) or `not-implemented`
-    (documented target behaviour that the firmware does not provide). Operations without the
-    extension are implemented.
+    **Implementation status:** operations carry an `x-ekos-status` extension: `stub` (answers, but
+    does not do what the summary says) or `not-implemented` (documented target behaviour that the
+    firmware does not provide). Operations without the extension are implemented. Authentication
+    is implemented in firmware newer than the v0.3.0 release; on v0.3.0 and older the `auth`
+    endpoints answer `404` and no endpoint checks a token.
 
     ## OTA Update Flow
     1. `POST /api/system/ota/start` — initialize the OTA session
@@ -265,7 +265,6 @@ paths:
         Returns the current auth mode. When auth is disabled, also returns
         the current token — the only opportunity to retrieve it before enabling auth.
       operationId: getAuth
-      x-ekos-status: not-implemented
       responses:
         "200":
           description: Auth status
@@ -289,7 +288,6 @@ paths:
       tags: [auth]
       summary: Enable or disable authentication
       operationId: setAuthMode
-      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       requestBody:
@@ -323,7 +321,6 @@ paths:
       tags: [auth]
       summary: Set a custom token
       operationId: setAuthToken
-      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       requestBody:
@@ -358,7 +355,6 @@ paths:
       tags: [auth]
       summary: Regenerate a random token
       operationId: regenerateAuthToken
-      x-ekos-status: not-implemented
       security:
         - bearerAuth: []
       responses:
@@ -1145,7 +1141,7 @@ components:
           example: "ekos"
         firmware_version:
           type: string
-          description: Version string stored in NVS; it can differ from `current_version` of `/api/system/ota/info` (the build's git description)
+          description: Running firmware version, synced from the application description at every boot since v0.3.0 (same value as `current_version` of `/api/system/ota/info`). Older firmware reported a value stored in NVS that could differ.
           example: "0.2.0"
         serial:
           type: string
