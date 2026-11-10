@@ -1,0 +1,29 @@
+#ifndef SYSTEM_SCREENS_H
+#define SYSTEM_SCREENS_H
+
+/* System screens (boot, pairing, battery), drawn from the design spec of 2026-11-09.
+ *
+ * Each builder fills the empty screen `scr` (draw_screen_new() in draw_common.h)
+ * with absolutely positioned objects; it does not load the screen. Their files
+ * are in draw/screen/system/, one per screen, and are compiled only when
+ * CONFIG_EKOS_UI_PREVIEW is set, until something calls them. */
+
+#include "lvgl.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+    void        system_screen_splash(lv_obj_t *scr);
+    void        system_screen_get_app(lv_obj_t *scr);
+    void        system_screen_wifi_pairing(lv_obj_t *scr);
+    void        system_screen_wifi_connected(lv_obj_t *scr);
+    void        system_screen_ready(lv_obj_t *scr);
+    void        system_screen_battery_low(lv_obj_t *scr);
+    void        system_screen_battery_empty(lv_obj_t *scr);
+
+#ifdef __cplusplus
+} /*extern "C"*/
+#endif
+
+#endif

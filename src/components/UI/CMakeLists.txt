@@ -1,3 +1,18 @@
+# System screens (design spec 2026-11-09) and their drawing helpers. Nothing calls them
+# yet, so they are only compiled when CONFIG_EKOS_UI_PREVIEW is set (Kconfig: EKOS -- UI).
+set(system_screens_srcs)
+# if(CONFIG_EKOS_UI_PREVIEW)
+    list(APPEND system_screens_srcs
+        "draw/draw_common.c"
+        "draw/screen/system/splash.c"
+        "draw/screen/system/get_app.c"
+        "draw/screen/system/wifi_pairing.c"
+        "draw/screen/system/wifi_connected.c"
+        "draw/screen/system/ready.c"
+        "draw/screen/system/battery_low.c"
+        "draw/screen/system/battery_empty.c")
+# endif()
+
 idf_component_register(
     SRCS 
     "UI.c"
@@ -43,6 +58,7 @@ idf_component_register(
     "font/font_icons/symbol_nerdfont_128.c"
     "lvgl_utils/screen_manager.c"
     "img/logo_ekos.c"
+    ${system_screens_srcs}
 
     INCLUDE_DIRS 
     "include"
