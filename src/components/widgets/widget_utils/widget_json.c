@@ -182,7 +182,6 @@ static char *get_widget_filename_with_json(widget_type_t widget_type)
 /*     - None. This function modifies the file system by writing the widget's data to a JSON file. */
 void update_widget_json_from_struct(widget_t *widget)
 {
-    mount_lfs();
     cJSON *widget_json = create_widget_json(widget);
     if (widget_json != NULL) 
     {
@@ -198,5 +197,4 @@ void update_widget_json_from_struct(widget_t *widget)
         }
     }
     cJSON_Delete(widget_json);
-    unmount_lfs();
 }

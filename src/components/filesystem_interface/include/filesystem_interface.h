@@ -9,8 +9,6 @@
 #include <stdint.h>
 
 #define SETUP_MAGIC_KEY 0xCAFEBABE
-#define READ_FAT true
-#define READ_LFS false
 #define WIDGET_TEMPLATE_INDEX "widget_template_list.json"
 #define LFS_BASE_PATH       "/littlefs"
 #define LFS_TEMPLATE_DIR    "template"
@@ -51,16 +49,10 @@ extern "C" {
     esp_err_t   nvs_setup_state_read_timezone(char *timezone);
 
     ////////////////////////////////////////////////////////////////////////////////
-    //  FAT
-    ////////////////////////////////////////////////////////////////////////////////
-    esp_err_t   mount_fat_fs(void);
-    esp_err_t   unmount_fat_fs(void);
-    esp_err_t   check_file_fat_fs(const char *path);
-    esp_err_t   write_file_fat_fs(const char *path, char *data);
-    esp_err_t   read_file_fat_fs(const char *path, int len);
-
-    ////////////////////////////////////////////////////////////////////////////////
     //  LFS
+    //  Internal flash storage (widget lists, instances, templates, schedule). LittleFS is
+    //  mounted once at boot, by setup_persistent_state(), and stays mounted: do not call
+    //  mount_lfs()/unmount_lfs() around file accesses. All paths start with LFS_BASE_PATH.
     ////////////////////////////////////////////////////////////////////////////////
     esp_err_t   mount_lfs(void);
     esp_err_t   unmount_lfs(void);
@@ -74,7 +66,7 @@ extern "C" {
     ////////////////////////////////////////////////////////////////////////////////
     //  JSON UTILS
     ////////////////////////////////////////////////////////////////////////////////
-    cJSON       *read_json_file(const char *path, bool partition);
+    cJSON       *read_json_file(const char *path);
 
 #ifdef __cplusplus
 } /*extern "C"*/

@@ -79,12 +79,10 @@ INIT_TOP = """\
 void init_widget_list(void)
 {
     uint8_t index = 0;
-    mount_lfs();
 """
 
 INIT_BOTTOM = """\
 
-    unmount_lfs();
     for (uint8_t i = index; i < WIDGET_COUNT; i++) {
         widget_info_list[i] = (widget_t){0};
     }

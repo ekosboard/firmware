@@ -2,7 +2,6 @@ idf_component_register(
     SRCS 
     "filesystem_interface.c"
     "fs_json_utils.c"
-    "fat/fat_init.c"
     "nvs/nvs_init.c"
     "nvs/nvs_wifi.c"
     "nvs/nvs_setup_state.c"
@@ -16,8 +15,8 @@ idf_component_register(
 
     REQUIRES
     nvs_flash
-    fatfs
     vfs
+    esp_timer
     littlefs
     cjson
 )

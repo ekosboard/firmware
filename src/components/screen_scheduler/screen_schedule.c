@@ -72,20 +72,13 @@ uint32_t screen_schedule_ms_until_next_event(const screen_t *screen)
 
 esp_err_t screen_schedule_load(void)
 {
-    esp_err_t err = mount_lfs();
-    if (err != ESP_OK)
-        return err;
-
     cJSON *array = NULL;
-    array = read_json_file(SCHEDULE_PATH, READ_LFS);
+    array = read_json_file(SCHEDULE_PATH);
     if (array == NULL)
     {
         ESP_LOGW(TAG, "No schedule.json found, skipping");
-        unmount_lfs();
         return ESP_OK;
     }
-
-    unmount_lfs();
 
     cJSON *item = NULL;
     cJSON_ArrayForEach(item, array)
@@ -156,16 +149,8 @@ esp_err_t screen_schedule_save(void)
     if (buf == NULL)
         return ESP_FAIL;
 
-    esp_err_t err = mount_lfs();
-    if (err != ESP_OK)
-    {
-        free(buf);
-        return err;
-    }
-
-    err = write_file_lfs(SCHEDULE_PATH, buf);
+    esp_err_t err = write_file_lfs(SCHEDULE_PATH, buf);
     free(buf);
-    unmount_lfs();
 
     return err;
 }

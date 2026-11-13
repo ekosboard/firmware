@@ -13,6 +13,7 @@
 #include "input_manager.h"
 #include "main.h"
 #include "ota_context.h"
+#include "ota_validation.h"
 #include "portmacro.h"
 #include "spi_manager.h"
 #include "state_manager.h"
@@ -83,6 +84,10 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                         0,
                         portMAX_DELAY);
             }
+            else
+            {
+                ESP_LOGE(TAG, "setup_persistent_state failed — boot stopped");
+            }
             break;
 
 
@@ -96,6 +101,9 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                     lvgl_unlock();
                 }
                 epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+                /* Healthy point of the OTA rollback: NVS and LittleFS mounted, hardware and
+                 * LVGL up, first frame sent. Independent of Wi-Fi and of the HTTP server. */
+                ota_validation_healthy();
                 xTaskNotifyGive(setup_task_handle[SETUP_UI_TASK]);
                 esp_event_post_to(state_manager_loop,
                         INIT_EVENT,
