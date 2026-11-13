@@ -1,5 +1,7 @@
 #include "main.h"
 #include "esp_event.h"
+#include "esp_log.h"
+#include "filesystem_interface.h"
 #include "freertos/idf_additions.h"
 #include "portmacro.h"
 #include "screen_scheduler_task.h"
@@ -12,6 +14,11 @@ static TaskHandle_t setup_task_handle[SETUP_TASK_COUNT];
 
 void app_main(void)
 {
+    /* LittleFS is mounted once, here, before any task can use it: the screen scheduler loads its
+     * schedule as soon as it starts. setup_persistent_state() calls mount_lfs() again, which then
+     * does nothing. */
+    if (mount_lfs() != ESP_OK)
+        ESP_LOGE("APP_MAIN", "LittleFS mount failed");
 
     xTaskCreate(power_manager_task,
             "power_manager_task",

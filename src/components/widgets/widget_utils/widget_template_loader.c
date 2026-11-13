@@ -18,7 +18,7 @@ esp_err_t init_widget_from_template(widget_t *widget, const char *json_path)
     cJSON *tmpl = NULL;
     char template_path[MAX_PATH_LEN];
     lfs_get_template_path(json_path, template_path, sizeof(template_path));
-    tmpl = read_json_file(template_path, READ_LFS);
+    tmpl = read_json_file(template_path);
     if (!tmpl)
     {
         ESP_LOGE("init_widget_from_template", "Failed to read template %s", json_path);
@@ -51,7 +51,7 @@ esp_err_t init_widget_from_template(widget_t *widget, const char *json_path)
     {
         // Fill widget_t using your existing loader (reads instance file and updates struct)
         ESP_LOGI("init_widget_from_template", "Instance already exists: %s", json_path);
-        cJSON *widget_json = read_json_file(instance_path, READ_LFS);
+        cJSON *widget_json = read_json_file(instance_path);
         if (widget_json != NULL)
         {
             update_widget_struct_from_template(widget, widget_json);

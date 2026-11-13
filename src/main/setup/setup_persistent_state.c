@@ -15,7 +15,7 @@ static esp_err_t sync_firmware_version(void);
 /* @Behavior: */
 /*    - Initializes the default event loop. */
 /*    - Initializes the NVS storage interface. */
-/*    - Mounts and unmounts the LFS partition, ensuring widget template indexing. */
+/*    - Mounts the LFS partition (once for the whole run, never unmounted) and refreshes the widget template index. */
 /*    - Reads the setup state from NVS; if not found, writes default values. */
 /* @Return: */
 /*    - ESP_OK on success. */
@@ -42,10 +42,6 @@ esp_err_t setup_persistent_state(void)
         return err;
 
     update_file_index_json(WIDGET_TEMPLATE_INDEX);
-
-    err = unmount_lfs();
-    if (err != ESP_OK)
-        return err;
 
     err = nvs_setup_state_read_all(&setup_state);
     if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NVS_NOT_FOUND)
