@@ -7,6 +7,7 @@
 #include "freertos/projdefs.h"
 #include "lvgl_tick.h"
 #include "main.h"
+#include "ota_validation.h"
 #include "portmacro.h"
 #include "soc/gpio_num.h"
 #include "state_manager.h"
@@ -110,6 +111,9 @@ void power_manager_task(void *pvParameters)
 
             // Programmer le sleep
             ESP_LOGW("POWER MANAGER: ", "sleep start");
+            /* Light sleep freezes the stability timer: do not leave a healthy image pending while
+             * the power can go away (see ota_validation.h). */
+            ota_validation_validate_now("before sleep", OTA_VALIDATION_MIN_STABLE_BEFORE_SLEEP_MS);
             esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
             enable_gpio_wakeup();
 

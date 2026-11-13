@@ -2,6 +2,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "filesystem_interface.h"
+#include "ota_validation.h"
 #include "freertos/idf_additions.h"
 #include "portmacro.h"
 #include "screen_scheduler_task.h"
@@ -14,6 +15,9 @@ static TaskHandle_t setup_task_handle[SETUP_TASK_COUNT];
 
 void app_main(void)
 {
+    /* Arms the rollback guard first: it covers everything that follows. */
+    ota_validation_init();
+
     /* LittleFS is mounted once, here, before any task can use it: the screen scheduler loads its
      * schedule as soon as it starts. setup_persistent_state() calls mount_lfs() again, which then
      * does nothing. */
