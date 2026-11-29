@@ -1,4 +1,4 @@
-openapi: 3.0.0
+openapi: 3.1.0
 
 info:
   title: EKOS Firmware API
@@ -37,9 +37,19 @@ info:
     5. `POST /api/system/ota/reboot` — reboot into the new firmware
 
     ## Widget Update Flow
-    1. `GET  /api/ui/widgets/available` — list available widget templates
+    1. `GET  /api/ui/widgets/available` — list the widget templates of the widgets built into the firmware
     2. `GET  /api/ui/widgets/{name}`    — fetch the template for a widget
     3. `PUT  /api/ui/widgets`           — draw/update/erase widgets on screen
+
+    ## Widget templates
+    The template served by `GET /api/ui/widgets/{name}` is the single source of truth for a widget:
+    its default size and position, its refresh settings, whether it needs Wi-Fi, and the typed list
+    of its settings. Its format (`schema: 1`) is the JSON Schema
+    [`schema/widget-template.schema.json`](schema/widget-template.schema.json). Clients must ignore
+    the keys they do not know. Setting values are always strings on the wire, whatever their `type`.
+    What the board stores for a widget the user placed or configured (an instance) is described by
+    [`schema/widget-instance.schema.json`](schema/widget-instance.schema.json); the API does not
+    serve it, `GET /api/ui/screens/layout` gives the resulting state instead.
 
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
@@ -53,7 +63,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.4.0
+  version: 0.5.0
   contact:
     url: https://ekosboard.com
   license:
@@ -740,7 +750,7 @@ paths:
   /api/ui/screens:
     get:
       tags: [screens]
-      summary: List all screens with their widget IDs
+      summary: List all screens with their widgets
       operationId: getScreens
       responses:
         "200":
@@ -761,11 +771,16 @@ paths:
                         active:
                           type: boolean
                           example: true
-                        widget_ids:
+                        widgets:
                           type: array
+                          description: |
+                            `widget_type` names of the widgets placed on this screen, the same
+                            strings as `id` in `PUT /api/ui/widgets` and `GET /api/ui/screens/layout`
+                            (for example `day_weather`). Replaces `widget_ids`, the firmware's
+                            internal enumeration numbers, removed in 0.5.0.
                           items:
-                            type: integer
-                          example: [1, 3]
+                            type: string
+                          example: [day_weather, simple_date]
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1004,7 +1019,9 @@ paths:
         "200":
           description: |
             Array of available widget identifiers. The current firmware returns the template file
-            names (for example `simple_date.json`) with `Content-Type: text/html`.
+            names (for example `simple_date.json`) with `Content-Type: text/html`. Only the widgets
+            built into the firmware are listed: a widget that is disabled in the build is neither
+            listed here nor served by `GET /api/ui/widgets/{name}`.
           content:
             application/json:
               schema:
@@ -1044,6 +1061,12 @@ paths:
       description: |
         The current firmware needs the exact template file name including the `.json` suffix
         (for example `simple_date.json`) and serves it with `Content-Type: text/html`.
+
+        The body is a widget template, schema 1. Clients must ignore the keys they do not know.
+        A widget that is not built into the firmware answers `404`.
+      externalDocs:
+        description: JSON Schema of the widget template
+        url: schema/widget-template.schema.json
       parameters:
         - name: name
           in: path
@@ -1058,10 +1081,9 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                description: Widget template definition (structure varies per widget)
+                $ref: "schema/widget-template.schema.json"
         "404":
-          description: Widget not found
+          description: Widget not found, or not built into this firmware
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1291,7 +1313,11 @@ components:
               example: "22:00"
         config:
           type: object
-          description: Widget-specific key/value configuration pairs
+          description: |
+            Widget-specific key/value configuration pairs, all strings. The keys are the `key` of
+            the `settings` of the widget template. A key the template does not declare, or that it
+            marks `internal`, is ignored: it is neither stored nor rejected, so a client can send
+            back the whole `config` it read from `GET /api/ui/screens/layout`.
           additionalProperties:
             type: string
           example:
