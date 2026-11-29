@@ -16,14 +16,17 @@ which is git-ignored via `.git/info/exclude`.
   - `components/HTTP_server/api/{system,ui}/` — REST handlers. Each prefix has a dispatcher
     (`*_dispatcher.c`) that routes by method and URI; handlers are declared in
     `include/API_system.h` / `include/API_ui.h`.
-  - `littlefs/` — content of the LittleFS image (widget JSON templates).
+  - `littlefs/` — content of the LittleFS image: `template/<widget_type>.json` (the widget
+    templates, schema 1; they are also embedded in the app image, see "Widget templates and
+    instances") and an empty `instance/` directory.
   - `partitions.csv` — the 16 MB table: `nvs` (32K, wifi credentials and token), `nvs_keys` and
     `coredump` (reserved, unused), `otadata`, `phy_init`, two 6 MB OTA slots `ota_0` (0x40000) and
     `ota_1` (0x640000), then `littlefs` (3840K, up to the end of the flash). No factory app and no
     `fatfs`. See "Partition table, OTA rollback and LittleFS".
   - `sdkconfig` — tracked baseline config. Do not let a build rewrite it (see Build).
   - `sdkconfig.gt911` — overlay enabling `CONFIG_USE_GT911` (boards with the GT911 touch IC).
-- `api/openapi.yaml` — the HTTP API contract (see "HTTP API contract").
+- `api/openapi.yaml` — the HTTP API contract (see "HTTP API contract"). `api/schema/` — the JSON
+  Schemas of the widget template and of the widget instance, referenced by `openapi.yaml`.
 - `ui_simulator/` — LVGL desktop simulator. `pcb/` — hardware files. `third_party/` — fonts.
 - `docs_doxy/` is generated Doxygen output (see `Doxyfile`) and is not tracked.
 
@@ -47,6 +50,21 @@ idf.py -B build/std -DSDKCONFIG=build/std/sdkconfig -DSDKCONFIG_DEFAULTS=sdkconf
 idf.py -B build/gt911 -DSDKCONFIG=build/gt911/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911" build
 ```
 
+A build dir keeps its own generated `sdkconfig`, and that file wins over the defaults files:
+reusing a dir for another variant keeps its old `CONFIG_USE_GT911` (seen on 2026-11-29: reconfiguring
+a dir that had been built as GT911 with a "standard" command left it GT911). Use a new `-B` dir
+for each variant.
+
+The standard command reads `src/sdkconfig` as it is. If the working copy carries
+`CONFIG_USE_GT911=y` (check with `grep USE_GT911 src/sdkconfig`; it did on 2026-11-29, uncommitted),
+that build is a GT911 build: both `ekos.bin` came out at 2 338 080 bytes. For a real standard build
+add an overlay file holding the single line `# CONFIG_USE_GT911 is not set`, kept outside the repo:
+
+```bash
+# standard, when src/sdkconfig has CONFIG_USE_GT911=y (the overlay is that one line, any absolute path)
+idf.py -B build/std-new -DSDKCONFIG=build/std-new/sdkconfig -DSDKCONFIG_DEFAULTS="sdkconfig;/abs/path/no-gt911.defaults" build
+```
+
 Verified on `dev` (`ee18ba0`) with IDF 6.0.1, no board involved: standard 36 s, GT911 35 s, both
 first try in a fresh build dir; `src/sdkconfig` is byte-identical afterwards. `ekos.bin` is about
 2.2 MB (0x2232e0 standard, 0x226a10 GT911) in a 6 MB slot (64% free). Each build prints 23
@@ -58,6 +76,15 @@ without touching it.
 On `fb1fc76` (IDF 5.3.5) a fresh build dir failed once on the generated
 `widgets/Kconfig.projbuild`; that did not happen on `df97d4c`.
 
+Seen on 2026-11-29 with IDF 6.0.1: the old `src/build/std` and `src/build/gt911` dirs, made with IDF
+5.3.5, cannot be reused: CMake stops with `The source ".../v6.0.1/..." does not match the source
+".../v5.3.5/..." used to generate cache`. Use a new `-B` dir (that day: `build/lot1-gt911` and
+`build/lot1-nogt911`). The same day, on `feat/template-lot1` (uncommitted; `src/sdkconfig` with
+`CONFIG_WIDGET_FOOBAR` and `CONFIG_WIDGET_SEEDBOX_MONITORING` off): clean standard build 34 s;
+`ekos.bin` 2 344 352 bytes (0x23c5a0) GT911 and 2 330 160 bytes (0x238e30) standard, i.e. 62.7% and
+63.0% of the 6 MB slot free; 22 distinct warnings in the clean builds, none in the files of the
+change, and `src/sdkconfig` was not rewritten by the builds.
+
 ## Flash
 
 ```bash
@@ -66,19 +93,32 @@ idf.py -B build/gt911 -p /dev/ttyUSB0 flash
 
 (about 45 s; adjust `-B` and `-p`). This writes the bootloader (0x0), the partition table (0x8000),
 a blank otadata (0x12000) and the app at `ota_0` (0x40000); a blank otadata makes the bootloader boot
-`ota_0`. It does not touch `nvs` or `littlefs`. The LittleFS image is built
-(`littlefs_create_partition_image` in `main/CMakeLists.txt`) but is not part of `flash`. A board
-that never received it has no widget templates (the boot log says `... the LittleFS image was not
-flashed`; before the 2026-11 change `GET /api/ui/widgets/available` returned 500 and the log showed
-`Failed to read template ...`). Flash it separately:
+`ota_0`. It does not touch `nvs` or `littlefs`. The widget templates travel inside the app image:
+`widget_templates_sync()` (see "Widget templates and instances") checks them at every start and writes
+the ones that changed, so the LittleFS image is no longer needed for the templates: an app written
+with esptool (below) did it on 2026-11-29 (`idf.py flash` and an OTA update should too, not tried). The image is still built (`littlefs_create_partition_image` in `main/CMakeLists.txt`)
+but is not part of `flash`. A board whose LittleFS was never flashed (blank partition) has not been
+tried with this firmware; the code logs a warning, `... the firmware writes its widget templates at
+start`, and creates `template/` and `instance/` (read in `lfs_init.c` and `widget_template_sync.c`).
+
+To write only the app and keep everything stored on the board (instances, screen lists, wifi), use
+esptool from the build dir (done three times on 2026-11-29, about 33 s each; `--after no-reset` when a
+serial capture opens the port next, because opening it resets the board):
+
+```bash
+python -m esptool --chip esp32s3 -p /dev/ttyUSB0 -b 460800 --before default-reset --after no-reset \
+    write-flash --flash-mode dio --flash-freq 80m --flash-size detect 0x40000 ekos.bin
+```
+
+The LittleFS image can still be written separately:
 
 ```bash
 idf.py -B build/gt911 -p /dev/ttyUSB0 littlefs-flash
 ```
 
 (about 20 s). This writes the whole 3840K `littlefs` partition (3 932 160 bytes) at `0xc40000`,
-replacing anything stored there (templates, widget instances, `screens_schedule.json`); `nvs` is
-untouched.
+replacing anything stored there (templates, widget instances, screen lists, `screens_schedule.json`);
+`nvs` is untouched.
 
 Never run `erase-flash`: NVS holds the wifi credentials and the API token. Ask before the first
 flash of a board whose current firmware is unknown. `idf.py monitor` is interactive; use the
@@ -89,8 +129,9 @@ bounded serial reader below instead.
 The table (`src/partitions.csv`) and the bootloader options (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
 and `CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP`, both in `src/sdkconfig`) are written at the
 first flash of a board and cannot be changed by OTA: a board that carries an older table has to be
-reflashed over USB. A blank board needs `idf.py flash` (bootloader, table, otadata, app) and then
-`littlefs-flash` (see Flash). Never write `0x9000-0x11000` (`nvs`). Not checked: how NVS reacts to the
+reflashed over USB. A blank board needs `idf.py flash` (bootloader, table, otadata, app); the
+LittleFS image is optional for the widget templates (see Flash, a blank LittleFS was not tried with
+the embedded templates). Never write `0x9000-0x11000` (`nvs`). Not checked: how NVS reacts to the
 leftovers of the old table (its otadata, phy_init and the start of its app lay in what is now the
 NVS range) on a board that already carries a serial number.
 
@@ -146,12 +187,26 @@ log prints the stored wifi password in clear (`wifi STA_mode: READ: SSID: ... PA
 paste or commit raw logs.
 
 Boot lines worth checking: `App version`, `OTA_VALIDATION: running image: ota_0, state VALID`,
-`MOUNT LittleFS: mounted in N ms`, `MOUNT LittleFS: N widget template files in /littlefs/template`,
+`MOUNT LittleFS: mounted in N ms`, `MOUNT LittleFS: N widget template files in /littlefs/template`
+(counted before the sync below, so it still shows the files that were there: 8 on 2026-11-29 on a
+board that had the old image),
+`widget_templates_sync: N templates up to date, N written, N removed, N failed` (a normal start says
+`6 up to date, 0 written, 0 removed, 0 failed` with `foobar` and `seedbox_monitoring` off in
+`src/sdkconfig`; `template/<file> written`
+after an app update that changes a template, `removed template/<file>` for files that are not
+templates of this firmware), one
+`widget_template: <name>: loaded (N settings, wifi required|not needed, user values applied from the
+instance | no instance yet, template defaults)` per compiled widget,
 `GT911: TouchPad_ID` (GT911 build), `OTA_VALIDATION: healthy point reached N s after boot`,
 `INIT_WIFI_CHECK: STA_CONNECTED`, `Got IP:`, `INIT_END: Need config`. With no stored wifi the board
 stays in AP config mode (`STA_CONNECTED = NOT!`, `ESP_ERR_NVS_NOT_FOUND`). Error lines to look for:
 `MOUNT LittleFS: Mount failed: FORMATTING the partition` (the partition was blank or damaged, everything
-on it is lost) and `... the LittleFS image was not flashed` (no templates).
+on it is lost). From the code, not seen on a board: `widget_template: <name>: ...` errors followed by
+`WIDGET: <name>: not registered, its template was refused` (the widget is then unknown to the API),
+and `widget_templates_sync: ... FAILED`. The old `... the LittleFS image was not flashed` error no
+longer exists: a missing or empty `template/` is a warning, `... the firmware writes its widget
+templates at start`. `I2C_MANAGER write failed` and `PROVIDER_BME680: bme68x_init failed` errors
+appeared at every boot of the desk GT911 board on 2026-11-29 (not investigated).
 
 ## HTTP smoke test
 
@@ -163,17 +218,28 @@ start`) and is unreachable until woken. Press one of the two switches to wake it
 `POST /api/system/config/complete` ends it at once. A board with no stored wifi stays in config
 state in AP mode instead. Plan tests inside one session.
 
+One press keeps the HTTP server up for about an hour, not 35 s: on 2026-11-29 `timeout_ms` was
+3 600 000 and `remaining_ms` 3 549 236 shortly after a press; the 35 s is only the delay before light
+sleep when nobody presses. After any restart (`POST /api/system/config/reboot`, a flash) the board
+goes back to sleep and needs a new press (seen on 2026-11-29). Opening the serial port resets it too.
+
 The device IP is in the `Got IP:` boot line and in the `ip` field of `device-info`. Read-only:
 
 ```bash
 curl -sS -m 10 http://<device-ip>/api/system/config/ping
 curl -sS -m 10 http://<device-ip>/api/system/config/device-info
 curl -sS -m 10 http://<device-ip>/api/ui/screens
+curl -sS -m 10 http://<device-ip>/api/ui/widgets/available
+curl -sS -m 10 "http://<device-ip>/api/ui/screens/layout?screen=0"
 ```
 
 Expected: `{"status":"pong"}`, a JSON object with `firmware_version`, `ip`, `screen_count`, ...,
-and `{"screens":[...]}`. Avoid POST/PUT/PATCH/DELETE on a real device unless that is the point
-of the test (`reboot`, `ota/*`, `wifi/*` and `config/complete` have side effects).
+`{"screens":[{"screen_id":0,"active":true,"widgets":[...]}, ...]}`, the file names of the templates of
+the compiled widgets (`["apple_calendar.json", ...]`) and the widgets placed on the screen. To compare
+a served template (`GET /api/ui/widgets/<name>.json`) with `src/littlefs/template/<name>.json`, compare
+the parsed JSON: `{name}.c` prints the parsed file again with `cJSON_Print` (read in the code; the
+checks of 2026-11-29 compared parsed JSON). Avoid POST/PUT/PATCH/DELETE on a real device unless that
+is the point of the test (`reboot`, `ota/*`, `wifi/*` and `config/complete` have side effects).
 
 OTA through the API (verified on a GT911 board, 2026-11-12, `ota_0` to `ota_1` and back with the
 image it was already running): `POST /api/system/ota/start` `{"size":N,"session_id":"..."}` (erases
@@ -209,14 +275,65 @@ commit or merge message.
 **Never push and never create a tag unless explicitly asked.** Per the maintainers, semver tags
 trigger the GitLab release CI.
 
+## Widget templates and instances
+
+Each widget has one template, `src/littlefs/template/<widget_type>.json`: the source of truth for
+its default size and position, `update_interval` and `update_schedule`, `requires.wifi` and the typed
+list of its `settings`. The format (`schema: 1`) is the JSON Schema
+`api/schema/widget-template.schema.json`; readers ignore the keys they do not know. The file name is
+the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the script, not triggered).
+
+- `gen_widgets.py` lists the widgets from `components/widgets/widget/*.c`, in the alphabetical order of
+  `widget_type`, and generates `Kconfig.projbuild` (tracked, rewritten at each configure),
+  `widget_autogen.h` and `widget_autogen.c`. The enumeration `WIDGET_TYPE_*` is internal: it is neither
+  stored nor sent. The screen lists (`/littlefs/widget_index_screen_N.json`) store
+  `{"widget_type": "<name>"}` and keep their order across restarts (seen on 2026-11-29).
+- A widget is built in when `CONFIG_WIDGET_<NAME>=y` is in `src/sdkconfig`: `components/widgets/CMakeLists.txt`
+  reads that tracked file, not the `sdkconfig` of the build dir, to choose the widget sources and
+  the embedded templates (read in the file, mismatches not tried).
+- The templates of the compiled widgets are embedded in the app image (`EMBED_TXTFILES`, table in the
+  generated `widget_autogen.c`). `widget_templates_sync()` runs in `setup_persistent_state()`, right
+  after the LittleFS mount and before the widgets are loaded. It creates `template/` and `instance/` if
+  missing, writes a template only when the file is missing or different (`write_file_lfs()`: temporary
+  file, then rename), removes every other file of `template/`, and rewrites the catalogue index
+  `widget_template_list.json` only when it changed. It never touches `instance/`, the screen lists or the
+  schedule. Seen on 2026-11-29 on a board with the old image: 2 templates removed at the first start,
+  nothing written at the next ones, 1 template written after an app with a changed template was flashed.
+  Not tried: a power cut during the sync, a blank LittleFS.
+- Loading (`init_widget_from_template()`, at every start): the template is validated (`schema` 1,
+  `widget_type` equal to the file name, `size`, `position`, a parsable `update_interval`, `settings` entries
+  with a string `key` and a string `default`); each setting becomes one key/value pair, the default as
+  value, that the C code of the widget reads with `widget_config_list_get_value(widget->config, "<key>")`;
+  `requires.wifi` gives the `WIFI_REQUIRED` flag. A refused template is logged and its widget is not
+  registered (read in the code and in the generated `init_widget_list()`, not seen on a board).
+- The instance, `/littlefs/instance/<widget_type>.json` (`api/schema/widget-instance.schema.json`), is
+  written by each `PUT /api/ui/widgets` that reaches a widget and holds only what the user chose:
+  `position` and `size` always, `update_interval` and `update_schedule` when they differ from the
+  template, `config` only for the non-`internal` settings whose value differs from the default. There
+  is none before the first PUT (log: `no instance yet, template defaults`). ERASE keeps it. A `config`
+  key that the template does not declare, or marks `internal`, is ignored with a
+  `widget_list: <name>: ignoring config key '<key>'` warning (seen on 2026-11-29, also with the payload
+  shape the mobile app sends, replayed with curl). `write_file_lfs()` prints the whole content of
+  the files it writes, instances with their API keys included, on the serial port (seen on 2026-11-29);
+  the `PUT` handler prints each key and value (read in `widgets.c`).
+- Add a widget: from `src/components/widgets/scripts/`, `./create_widget_file.sh <name>` creates
+  `include/widget/<name>.h`, `widget/<name>.c` and `src/littlefs/template/<name>.json` from `template.h`,
+  `template.c` and `template.json` (the template is schema 1 with an empty `settings` list; read in the
+  script, not run). Fill in the template and the draw, erase and update functions, and add
+  `CONFIG_WIDGET_<NAME>=y` to `src/sdkconfig` (see above; not tried). A `settings` entry marked
+  `internal` is a constant the widget reads and the user cannot set.
+
 ## HTTP API contract
 
-The contract is the OpenAPI file `api/openapi.yaml` in this repo (OpenAPI 3.0.0, `info.version`
-0.3.0 when it was added, copied unchanged from `static/openapi.yaml` in `ekos-docs`, branch
-`dev`). The docs repo still serves its own copy to the public site: do not edit that repo from
-here; moving the docs site over to this file comes later. Rules:
+The contract is the OpenAPI file `api/openapi.yaml` in this repo (OpenAPI 3.1.0 and `info.version`
+0.5.0 on `feat/template-lot1`, uncommitted on 2026-11-29; OpenAPI 3.0.0 and `info.version` 0.3.0 when
+it was added, copied unchanged from `static/openapi.yaml` in `ekos-docs`, branch `dev`). The docs repo
+still serves its own copy to the public site: do not edit that repo from here; moving the docs site over
+to this file comes later. Rules:
 
-- Changes are additive only: new endpoints, new optional fields.
+- Changes are additive only: new endpoints, new optional fields. Exception: 0.5.0 breaks the API on
+  purpose (`widget_ids` removed, new template format), a decision relayed to this session on 2026-11-29
+  for the time before anything ships.
 - Removing or renaming a field or endpoint, or changing a field's type, is breaking and needs a
   major version bump.
 - Devices in the field run different firmware versions and the app must work with firmware N-1,
@@ -232,10 +349,18 @@ the open routes match the spec; this is on `dev`/`main` after the v0.3.0 tag, no
 `firmware_version` now comes from the application description (same value as
 `ota/info.current_version`, since v0.3.0). Still true in the code of `df97d4c`:
 `GET /api/system/wifi/status` is a stub; `GET /api/ui/widgets/available` returns template *file
-names* (`foobar.json`) and `/api/ui/widgets/{name}` needs that exact name, both served as
+names* (`simple_date.json`) and `/api/ui/widgets/{name}` needs that exact name, both served as
 `text/html`; `GET /api/ui/widgets/shown` returns the same list as `available`;
 `PUT /api/ui/widgets` always reports `"success_count":0` even when widgets were drawn. Check the
 code, not the spec, before relying on any of these.
+
+Seen on a GT911 board on 2026-11-29 (`feat/template-lot1`, requests sent without an `Authorization`
+header): the catalogue
+lists only the templates of the compiled widgets (6 names) and the two others answer `404`;
+`GET /api/ui/screens` returns `widgets` (names, in the order of the screen) and no `widget_ids`; a `PUT`
+that draws answers `{"success_count":0,"failed_updates":[]}`, one for a widget that is not compiled
+answers `failed_updates: [{"id":"foobar","reason":"Widget ID not found"}]`; `GET /api/ui/screens/layout`
+still returns every setting of a widget, `internal` ones and API keys included, in clear.
 
 ## Known issues
 
