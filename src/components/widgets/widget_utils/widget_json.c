@@ -8,48 +8,131 @@
 #include "widget_template_interval.h"
 #include "widget_schedule.h"
 #include <stdlib.h>
+#include <string.h>
 
-/* Creates a JSON object representing a widget's properties */
-/* @Parameters: */
-/*     - widget: A widget_t structure containing the widget's information to be converted into JSON. */
-/* @Return: */
-/*     - A pointer to a cJSON object representing the widget, or NULL if an error occurs during the creation of the JSON object. */
-static cJSON *create_widget_json(const widget_t *widget)
+static const char *TAG = "widget_instance";
+
+/* Format of the instance file (api/schema/widget-instance.schema.json, schema 1).
+ * An instance holds ONLY what the user chose; everything else is read from the template
+ * (widget_template_loader.c) every time the board starts. */
+
+/* Reads a JSON number into a uint16_t. Returns false (and leaves *out alone) when the item is
+ * not a number or is outside [min, UINT16_MAX]. */
+static bool json_to_u16(const cJSON *item, uint16_t *out, int min)
 {
-    if (!widget) 
-        return NULL;
+    if (!cJSON_IsNumber(item) || item->valuedouble < min || item->valuedouble > UINT16_MAX)
+        return false;
+    *out = (uint16_t)item->valuedouble;
+    return true;
+}
 
-    cJSON *root = cJSON_CreateObject();
-    if (!root)
-        return NULL;
+/* Overlays the user's values of an instance on a widget that already holds the template
+ * defaults. Unknown keys are ignored. A setting that the template does not declare, or that
+ * it marks `internal`, is ignored too: the user cannot set it. */
+void widget_apply_instance(widget_t *widget, const cJSON *tmpl, const cJSON *inst)
+{
+    if (!widget || !tmpl || !cJSON_IsObject(inst))
+        return;
 
-    // Champs simples
-    cJSON_AddNumberToObject(root, "id", widget->type);
-    cJSON_AddStringToObject(root, "widget_type", get_widget_type_to_string(widget->type));
-    /* cJSON_AddNumberToObject(root, "widget_type", widget->type); */
-    cJSON_AddNumberToObject(root, "width", widget->width);
-    cJSON_AddNumberToObject(root, "height", widget->height);
-    cJSON_AddNumberToObject(root, "flag", widget->flag);
+    const char *name = get_widget_type_to_string(widget->type);
 
-    char interval_str[32];
-    widget_template_format_interval_ms(widget->update_data_interval_ms, interval_str, sizeof(interval_str));
-    cJSON_AddStringToObject(root, "update_interval", interval_str);
+    const cJSON *schema = cJSON_GetObjectItemCaseSensitive(inst, "schema");
+    if (!cJSON_IsNumber(schema))
+        ESP_LOGW(TAG, "%s: instance without 'schema' (written by an older firmware): reading the keys it knows", name);
 
-    // Update time range (optional)
-    if (widget->update_schedule_end != WIDGET_SCHEDULE_DISABLED)
+    const cJSON *pos = cJSON_GetObjectItemCaseSensitive(inst, "position");
+    if (cJSON_IsObject(pos))
     {
-        cJSON *schedule = cJSON_AddObjectToObject(root, "update_schedule");
-        if (schedule)
+        json_to_u16(cJSON_GetObjectItemCaseSensitive(pos, "x"), &widget->pos_x, 0);
+        json_to_u16(cJSON_GetObjectItemCaseSensitive(pos, "y"), &widget->pos_y, 0);
+    }
+
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(inst, "size");
+    if (cJSON_IsObject(size))
+    {
+        json_to_u16(cJSON_GetObjectItemCaseSensitive(size, "width"), &widget->width, 1);
+        json_to_u16(cJSON_GetObjectItemCaseSensitive(size, "height"), &widget->height, 1);
+    }
+
+    const cJSON *interval = cJSON_GetObjectItemCaseSensitive(inst, "update_interval");
+    if (cJSON_IsString(interval))
+    {
+        uint32_t ms = widget_template_parse_interval_ms(interval->valuestring);
+        if (ms > 0)
+            widget->update_data_interval_ms = ms;
+    }
+
+    const cJSON *schedule = cJSON_GetObjectItemCaseSensitive(inst, "update_schedule");
+    if (cJSON_IsObject(schedule))
+    {
+        const cJSON *start = cJSON_GetObjectItemCaseSensitive(schedule, "start");
+        const cJSON *end   = cJSON_GetObjectItemCaseSensitive(schedule, "end");
+        uint16_t s = 0, e = 0;
+        if (cJSON_IsString(start) && cJSON_IsString(end) &&
+                widget_schedule_parse_time(start->valuestring, &s) == ESP_OK &&
+                widget_schedule_parse_time(end->valuestring, &e) == ESP_OK)
         {
-            char time_buf[6];
-            widget_schedule_format_time(widget->update_schedule_start, time_buf, sizeof(time_buf));
-            cJSON_AddStringToObject(schedule, "start", time_buf);
-            widget_schedule_format_time(widget->update_schedule_end, time_buf, sizeof(time_buf));
-            cJSON_AddStringToObject(schedule, "end", time_buf);
+            widget->update_schedule_start = (e == WIDGET_SCHEDULE_DISABLED) ? 0 : s;
+            widget->update_schedule_end = e;
         }
     }
 
-    // Position (x, y)
+    const cJSON *config = cJSON_GetObjectItemCaseSensitive(inst, "config");
+    if (cJSON_IsObject(config))
+    {
+        const cJSON *entry = NULL;
+        cJSON_ArrayForEach(entry, config)
+        {
+            if (!cJSON_IsString(entry) || entry->string == NULL)
+                continue;
+            if (!widget_template_is_user_setting(tmpl, entry->string))
+            {
+                ESP_LOGW(TAG, "%s: ignoring stored key '%s' (not a user setting of the template)", name, entry->string);
+                continue;
+            }
+            widget_config_t *node = widget_config_list_find(widget->config, entry->string);
+            char *copy = node ? strdup(entry->valuestring) : NULL;
+            if (copy)
+            {
+                free(node->value);
+                node->value = copy;
+            }
+        }
+    }
+}
+
+/* Builds the path of the instance file of a widget: instance/<widget_type>.json */
+static esp_err_t get_instance_path(widget_type_t type, char *out, size_t out_size)
+{
+    char filename[64];
+    snprintf(filename, sizeof(filename), "%s.json", get_widget_type_to_string(type));
+    return lfs_get_instance_path(filename, out, out_size);
+}
+
+/* Writes the instance file of a widget: only the values the user chose.
+ *   - position and size: always (an instance exists because the user placed the widget)
+ *   - update_interval, update_schedule: only when they differ from the template
+ *   - config: only the non-internal settings declared by the template whose value differs
+ *     from the template default
+ * Values are never logged: settings can hold API keys. */
+esp_err_t widget_instance_write(const widget_t *widget, const cJSON *tmpl)
+{
+    if (!widget || !tmpl)
+        return ESP_ERR_INVALID_ARG;
+
+    const char *name = get_widget_type_to_string(widget->type);
+
+    uint32_t def_interval_ms = 0;
+    uint16_t def_start = 0, def_end = WIDGET_SCHEDULE_DISABLED;
+    widget_template_defaults(tmpl, &def_interval_ms, &def_start, &def_end);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return ESP_ERR_NO_MEM;
+
+    cJSON_AddNumberToObject(root, "schema", 1);
+    cJSON_AddStringToObject(root, "widget_type", name);
+
     cJSON *pos = cJSON_AddObjectToObject(root, "position");
     if (pos)
     {
@@ -57,144 +140,69 @@ static cJSON *create_widget_json(const widget_t *widget)
         cJSON_AddNumberToObject(pos, "y", widget->pos_y);
     }
 
-    // Config (liste chaînée key/value)
-    if (widget->config)
+    cJSON *size = cJSON_AddObjectToObject(root, "size");
+    if (size)
     {
-        cJSON *config = cJSON_AddObjectToObject(root, "config");
-        if (config)
+        cJSON_AddNumberToObject(size, "width", widget->width);
+        cJSON_AddNumberToObject(size, "height", widget->height);
+    }
+
+    if (widget->update_data_interval_ms != def_interval_ms)
+    {
+        char interval_str[32];
+        widget_template_format_interval_ms(widget->update_data_interval_ms, interval_str, sizeof(interval_str));
+        cJSON_AddStringToObject(root, "update_interval", interval_str);
+    }
+
+    bool disabled_now = (widget->update_schedule_end == WIDGET_SCHEDULE_DISABLED);
+    bool disabled_def = (def_end == WIDGET_SCHEDULE_DISABLED);
+    if (disabled_now != disabled_def ||
+            (!disabled_now && (widget->update_schedule_start != def_start || widget->update_schedule_end != def_end)))
+    {
+        cJSON *schedule = cJSON_AddObjectToObject(root, "update_schedule");
+        if (schedule)
         {
-            widget_config_t *current = widget->config;
-            while (current)
-            {
-                cJSON_AddStringToObject(config, current->key, current->value);
-                current = current->next;
-            }
+            char time_buf[6];
+            widget_schedule_format_time(disabled_now ? 0 : widget->update_schedule_start, time_buf, sizeof(time_buf));
+            cJSON_AddStringToObject(schedule, "start", time_buf);
+            widget_schedule_format_time(disabled_now ? 0 : widget->update_schedule_end, time_buf, sizeof(time_buf));
+            cJSON_AddStringToObject(schedule, "end", time_buf);
         }
     }
 
-    return root;
-}
-
-/* Updates a widget structure using the data from a JSON template */
-/* @Parameters: */
-/*     - widget: Pointer to a widget_t structure to be updated with data from JSON. */
-/*     - widget_json: Pointer to a cJSON object containing the widget's data. */
-/* @Return: */
-/*     - None. This function directly modifies the widget structure. */
-void update_widget_struct_from_template(widget_t *widget, cJSON *widget_json)
-{
-    // Champs fixes
-    cJSON *type = cJSON_GetObjectItem(widget_json, "widget_type");
-    if (cJSON_IsNumber(type))
-        widget->type = type->valueint;
-
-    cJSON *pos = cJSON_GetObjectItem(widget_json, "position");
-    if (cJSON_IsObject(pos))
+    cJSON *config = NULL;
+    const cJSON *settings = cJSON_GetObjectItemCaseSensitive(tmpl, "settings");
+    const cJSON *setting = NULL;
+    cJSON_ArrayForEach(setting, settings)
     {
-        cJSON *x = cJSON_GetObjectItem(pos, "x");
-        cJSON *y = cJSON_GetObjectItem(pos, "y");
-        if (cJSON_IsNumber(x))
-            widget->pos_x = x->valueint;
-        if (cJSON_IsNumber(y))
-            widget->pos_y = y->valueint;
-    }
+        const cJSON *key = cJSON_GetObjectItemCaseSensitive(setting, "key");
+        const cJSON *def = cJSON_GetObjectItemCaseSensitive(setting, "default");
+        if (!cJSON_IsString(key) || !cJSON_IsString(def) ||
+                !widget_template_is_user_setting(tmpl, key->valuestring))
+            continue;
 
-    cJSON *height = cJSON_GetObjectItem(widget_json, "height");
-    cJSON *width = cJSON_GetObjectItem(widget_json, "width");
-    if (cJSON_IsNumber(height))
-        widget->height = height->valueint;
-    if (cJSON_IsNumber(width))
-        widget->width = width->valueint;
-
-    cJSON *update_interval = cJSON_GetObjectItem(widget_json, "update_interval");
-    if (cJSON_IsString(update_interval))
-        widget->update_data_interval_ms = widget_template_parse_interval_ms(update_interval->valuestring);
-
-    cJSON *flag = cJSON_GetObjectItem(widget_json, "flag");
-    if (cJSON_IsNumber(flag))
-        widget->flag = (uint32_t)flag->valuedouble;
-
-    // Update time range (optional)
-    // Missing or invalid → WIDGET_SCHEDULE_DISABLED
-    widget->update_schedule_start = 0;
-    widget->update_schedule_end = WIDGET_SCHEDULE_DISABLED;
-
-    cJSON *schedule = cJSON_GetObjectItem(widget_json, "update_schedule");
-    if (cJSON_IsObject(schedule))
-    {
-        cJSON *start = cJSON_GetObjectItem(schedule, "start");
-        cJSON *end   = cJSON_GetObjectItem(schedule, "end");
-
-        if (cJSON_IsString(start) && cJSON_IsString(end))
+        const widget_config_t *node = widget_config_list_find(widget->config, key->valuestring);
+        if (node && node->value && strcmp(node->value, def->valuestring) != 0)
         {
-            uint16_t s = 0, e = 0;
-            if (widget_schedule_parse_time(start->valuestring, &s) == ESP_OK &&
-                    widget_schedule_parse_time(end->valuestring,   &e) == ESP_OK)
-            {
-                widget->update_schedule_start = s;
-                widget->update_schedule_end   = e;
-            }
+            if (!config)
+                config = cJSON_AddObjectToObject(root, "config");
+            if (config)
+                cJSON_AddStringToObject(config, key->valuestring, node->value);
         }
     }
 
-    // Champs dynamiques: config
-    cJSON *config = cJSON_GetObjectItem(widget_json, "config");
-    if (cJSON_IsObject(config))
-    {
-        cJSON *entry = NULL;
-        cJSON_ArrayForEach(entry, config)
-        {
-            if (cJSON_IsString(entry))
-            {
-                widget->config = widget_config_list_create_node(widget->config,
-                        entry->string,
-                        entry->valuestring);
-            }
-        }
-    }
-}
+    char *out = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!out)
+        return ESP_ERR_NO_MEM;
 
+    char instance_path[MAX_PATH_LEN];
+    esp_err_t err = get_instance_path(widget->type, instance_path, sizeof(instance_path));
+    if (err == ESP_OK)
+        err = write_file_lfs(instance_path, out);
+    if (err != ESP_OK)
+        ESP_LOGE(TAG, "%s: failed to write the instance file", name);
 
-/* Generates the filename for a widget's JSON file based on its type */
-/* @Parameters: */
-/*     - widget_type: The type of the widget to generate the filename for. */
-/* @Return: */
-/*     - A dynamically allocated string containing the widget's filename with ".json" extension, or NULL if memory allocation fails. */
-static char *get_widget_filename_with_json(widget_type_t widget_type)
-{
-    const char *widget_name = get_widget_type_to_string(widget_type);
-    size_t len = strlen(widget_name) + 6;  // 5 caractères pour ".json" + 1 pour le '\0'
-    char *filename = malloc(len);
-    if (filename == NULL)
-    {
-        return NULL;
-    }
-
-    snprintf(filename, len, "%s.json", widget_name);
-    return filename;
-}
-
-
-/* Updates the JSON file representing a widget from its structure */
-/* @Parameters: */
-/*     - widget: Pointer to the widget_t structure to be converted into JSON and written to the file. */
-/* @Return: */
-/*     - None. This function modifies the file system by writing the widget's data to a JSON file. */
-void update_widget_json_from_struct(widget_t *widget)
-{
-    cJSON *widget_json = create_widget_json(widget);
-    if (widget_json != NULL) 
-    {
-        char *widget_str = cJSON_Print(widget_json);
-        char *widget_filename = get_widget_filename_with_json(widget->type);
-        if (widget_str != NULL && widget_filename != NULL)
-        {
-            char instance_path[MAX_PATH_LEN];
-            lfs_get_instance_path(widget_filename, instance_path, sizeof(instance_path));
-            write_file_lfs(instance_path, widget_str);
-            free(widget_str);
-            free(widget_filename);
-        }
-    }
-    cJSON_Delete(widget_json);
+    free(out);
+    return err;
 }

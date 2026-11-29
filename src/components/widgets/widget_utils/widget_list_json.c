@@ -44,29 +44,41 @@ static esp_err_t create_widget_display_list_json(const char *json_path)
 /*     - None */
 static void populate_widget_list_from_json(widget_node_t **head, cJSON *widget_list_json)
 {
+    /* The file is written from the head of the list, so the nodes are appended in file order:
+     * pushing each one on the head would reverse the list at every restart. */
+    widget_node_t **tail = head;
+    while (*tail != NULL)
+        tail = &(*tail)->next;
+
     cJSON *json_widget = NULL;
     cJSON_ArrayForEach(json_widget, widget_list_json)
     {
         if (cJSON_IsObject(json_widget)) 
         {
-            // Récupérer l'ID et mettre à jour la structure du widget
-            cJSON *id = cJSON_GetObjectItem(json_widget, "id");
-            if (cJSON_IsNumber(id)) 
+            // The list stores the NAME of the widget (widget_type), never the number of the
+            // firmware's enumeration, which depends on what is built (fw#24).
+            cJSON *name = cJSON_GetObjectItem(json_widget, "widget_type");
+            if (cJSON_IsString(name))
             {
-                // Créer un nouveau widget et le remplir avec les données JSON
                 widget_t *new_widget = NULL;
-                if (get_widget_by_type(id->valueint, &new_widget) != ESP_OK)
+                if (get_widget_by_name(name->valuestring, &new_widget) != ESP_OK)
                 {
+                    ESP_LOGW("widget_list", "screen list: '%s' is not a widget of this firmware, skipped", name->valuestring);
                     continue;
                 }
 
-                // Créer un nouveau node 
-                widget_node_t *new_node = create_widget_display_list_node(*head, new_widget);
+                // Créer un nouveau node, ajouté en fin de liste
+                widget_node_t *new_node = create_widget_display_list_node(NULL, new_widget);
                 if (new_node == NULL)
                 {
                     return ;
                 }
-                *head = new_node;
+                *tail = new_node;
+                tail = &new_node->next;
+            }
+            else
+            {
+                ESP_LOGW("widget_list", "screen list: entry without a 'widget_type' name (old format?), skipped");
             }
         }
     }
@@ -117,8 +129,7 @@ esp_err_t update_widget_display_list_json(widget_node_t *head, uint8_t screen_id
     while (current != NULL)
     {
         cJSON *json_widget = cJSON_CreateObject();
-        cJSON_AddNumberToObject(json_widget, "id", current->widget->type);
-        cJSON_AddStringToObject(json_widget, "status", "TODO ?");
+        cJSON_AddStringToObject(json_widget, "widget_type", get_widget_type_to_string(current->widget->type));
         cJSON_AddItemToArray(json_array, json_widget);
         current = current->next;
     }

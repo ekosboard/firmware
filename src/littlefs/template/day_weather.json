@@ -1,37 +1,19 @@
 {
-    "id": 2,
+    "schema": 1,
     "widget_type": "day_weather",
     "label": "Day Weather",
-    "iconType": "\ue304",
-    "width": 250,
-    "height": 200,
-    "position": {
-        "x": 20,
-        "y": 100
-    },
+    "description": "Shows current temperature and daily high/low from OpenWeatherMap.",
+    "iconType": "",
+    "size": { "width": 250, "height": 200, "min": { "width": 200, "height": 160 } },
+    "position": { "x": 20, "y": 100 },
     "update_interval": "1h",
     "update_schedule": { "start": "06:00", "end": "22:00" },
-    "flag": 2147483648,
-    "config": {
-        "exclude": "minutely,hourly,alert",
-        "apikey": "",
-        "lat": "",
-        "lon": "",
-        "units": ""
-    },
-    "layout": {
-        "display": "flex",
-        "flex_direction": "column",
-        "main_axis_alignment": "flex-start",
-        "cross_axis_alignment": "flex-start",
-        "flex_grow": 1,
-        "padding": 5
-    },
-    "elements": [
-        {
-            "label": "weather_icon",
-            "element_type": "icon",
-            "mock_data": "\ue304"
-        }
+    "requires": { "wifi": true },
+    "settings": [
+        { "key": "apikey", "type": "string", "label": "OpenWeatherMap API key", "secret": true, "required": true, "default": "" },
+        { "key": "lat", "type": "number", "label": "Latitude", "min": -90, "max": 90, "required": true, "default": "" },
+        { "key": "lon", "type": "number", "label": "Longitude", "min": -180, "max": 180, "required": true, "default": "" },
+        { "key": "units", "type": "enum", "label": "Units", "options": ["metric", "imperial", "standard"], "default": "metric" },
+        { "key": "exclude", "type": "string", "internal": true, "default": "minutely,hourly,alert" }
     ]
 }

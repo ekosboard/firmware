@@ -1,37 +1,18 @@
 {
-    "id": 7,
+    "schema": 1,
     "widget_type": "stock_chart",
     "label": "Stock chart",
-    "iconType": "\uf201",
-    "width": 400,
-    "height": 200,
-    "position": {
-        "x": 200,
-        "y": 0
-    },
+    "description": "Renders a price chart for any stock or crypto ticker.",
+    "iconType": "",
+    "size": { "width": 400, "height": 200 },
+    "position": { "x": 200, "y": 0 },
     "update_interval": "1d",
     "update_schedule": { "start": "06:00", "end": "20:00" },
-    "flag": 2147483648,
-    "config": {
-        "function": "GOLD_SILVER_HISTORY",
-        "symbol": "XAU",
-        "interval": "daily",
-        "apikey": "",
-        "units": ""
-    },
-    "layout": {
-        "display": "flex",
-        "flex_direction": "column",
-        "main_axis_alignment": "flex-start",
-        "cross_axis_alignment": "flex-start",
-        "flex_grow": 1,
-        "padding": 5
-    },
-    "elements": [
-        {
-            "label": "row_checkbox",
-            "element_type": "icon",
-            "mock_data": "\uf201"
-        }
+    "requires": { "wifi": true },
+    "settings": [
+        { "key": "symbol", "type": "string", "label": "Symbol", "help": "Ticker, for example XAU.", "required": true, "default": "XAU" },
+        { "key": "interval", "type": "string", "label": "Interval", "default": "daily" },
+        { "key": "apikey", "type": "string", "label": "API key", "secret": true, "required": true, "default": "" },
+        { "key": "function", "type": "string", "internal": true, "default": "GOLD_SILVER_HISTORY" }
     ]
 }

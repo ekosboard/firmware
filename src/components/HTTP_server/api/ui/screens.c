@@ -1,5 +1,6 @@
 #include "API_ui.h"
 #include "UI.h"
+#include "widget.h"
 
 static const char *TAG = "/api/ui/screens";
 
@@ -24,15 +25,16 @@ esp_err_t get_screens_handler(httpd_req_t *req)
         cJSON_AddNumberToObject(screen_json, "screen_id", i);
         cJSON_AddBoolToObject(screen_json, "active", i == active_screen);
 
-        cJSON *widget_ids = cJSON_CreateArray();
+        /* widget_type names (same strings as `id` in PUT /api/ui/widgets), not the firmware's enumeration numbers */
+        cJSON *widgets = cJSON_CreateArray();
         screen_t *screen = &get_main_display()->screen[i];
         widget_node_t *current = screen->widget_display_list;
         while (current != NULL)
         {
-            cJSON_AddItemToArray(widget_ids, cJSON_CreateNumber(current->widget->type));
+            cJSON_AddItemToArray(widgets, cJSON_CreateString(get_widget_type_to_string(current->widget->type)));
             current = current->next;
         }
-        cJSON_AddItemToObject(screen_json, "widget_ids", widget_ids);
+        cJSON_AddItemToObject(screen_json, "widgets", widgets);
         cJSON_AddItemToArray(screens_array, screen_json);
     }
     cJSON_AddItemToObject(response, "screens", screens_array);

@@ -20,6 +20,7 @@ file(GLOB ALL_WIDGET_SOURCES "${CMAKE_CURRENT_LIST_DIR}/widget/*.c")
 file(GLOB WIDGET_HEADERS     "${CMAKE_CURRENT_LIST_DIR}/include/widget/*.h")
 
 set(WIDGET_SOURCES "")
+set(TEMPLATE_DIR ${CMAKE_CURRENT_LIST_DIR}/../../littlefs/template)
 
 if(EXISTS ${SDKCONFIG})
     file(STRINGS ${SDKCONFIG} SDKCONFIG_LINES)
@@ -38,6 +39,14 @@ else()
     set(WIDGET_SOURCES ${ALL_WIDGET_SOURCES})
 endif()
 
+# Les gabarits des widgets compilés sont embarqués dans l'image applicative (un gabarit par widget,
+# mêmes widgets que les sources) : widget_templates_sync() les écrit dans LittleFS au démarrage.
+set(WIDGET_TEMPLATES "")
+foreach(SRC ${WIDGET_SOURCES})
+    get_filename_component(WIDGET_NAME ${SRC} NAME_WE)
+    list(APPEND WIDGET_TEMPLATES ${TEMPLATE_DIR}/${WIDGET_NAME}.json)
+endforeach()
+
 message(STATUS "EKOS widgets enabled: ${WIDGET_SOURCES}")
 
 idf_component_register(
@@ -51,9 +60,13 @@ idf_component_register(
     "widget_utils/widget_template_loader.c"
     "widget_utils/widget_config_list.c"
     "widget_utils/widget_template_interval.c"
+    "widget_utils/widget_template_sync.c"
 
     INCLUDE_DIRS
     "include"
+
+    EMBED_TXTFILES
+    ${WIDGET_TEMPLATES}
 
     REQUIRES
     UI

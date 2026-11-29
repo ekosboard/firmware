@@ -37,14 +37,15 @@ static void remove_stale_tmp(const char *dir_path)
     closedir(d);
 }
 
-/* A LittleFS that was not flashed (or was just formatted) has no widget templates and the
- * widgets silently do not work: say it loudly. Production must check this line. */
+/* The widget templates are embedded in the application image: widget_templates_sync() writes them to
+ * template/ right after the mount. A missing or empty template/ is therefore normal on a board whose
+ * LittleFS was never flashed or was just formatted: only report what is there. */
 static void check_templates(void)
 {
     DIR *d = opendir(LFS_BASE_PATH "/" LFS_TEMPLATE_DIR);
     if (d == NULL)
     {
-        ESP_LOGE("MOUNT LittleFS", "%s/%s is missing: the LittleFS image was not flashed, no widget template is available",
+        ESP_LOGW("MOUNT LittleFS", "%s/%s is missing: the firmware writes its widget templates at start",
                  LFS_BASE_PATH, LFS_TEMPLATE_DIR);
         return;
     }
@@ -59,7 +60,7 @@ static void check_templates(void)
     closedir(d);
 
     if (count == 0)
-        ESP_LOGE("MOUNT LittleFS", "%s/%s is empty: the LittleFS image was not flashed, no widget template is available",
+        ESP_LOGW("MOUNT LittleFS", "%s/%s is empty: the firmware writes its widget templates at start",
                  LFS_BASE_PATH, LFS_TEMPLATE_DIR);
     else
         ESP_LOGI("MOUNT LittleFS", "%d widget template files in %s/%s", count, LFS_BASE_PATH, LFS_TEMPLATE_DIR);
