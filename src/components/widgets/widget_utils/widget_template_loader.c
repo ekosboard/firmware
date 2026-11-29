@@ -42,7 +42,7 @@ static esp_err_t validate_template_json(const cJSON *root, const char *expected_
     const cJSON *schema = cJSON_GetObjectItemCaseSensitive(root, "schema");
     if (!cJSON_IsNumber(schema))
     {
-        ESP_LOGE(TAG, "%s: no 'schema' key, this is an old template (schema 0). The LittleFS image is out of date: flash it again",
+        ESP_LOGE(TAG, "%s: no 'schema' key, this is an old template (schema 0). The template embedded in this firmware is out of date: rebuild and flash the application",
                  expected_name);
         return ESP_FAIL;
     }
@@ -124,7 +124,7 @@ static esp_err_t read_template_file(const char *json_path, const char *expected_
     cJSON *root = read_json_file(template_path);
     if (!root)
     {
-        ESP_LOGE(TAG, "%s: template missing or not valid JSON (is the LittleFS image flashed?)", json_path);
+        ESP_LOGE(TAG, "%s: template missing or not valid JSON (the start-up sync writes it from the application image: see the widget_templates_sync lines above)", json_path);
         return ESP_FAIL;
     }
 
