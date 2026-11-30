@@ -2,10 +2,16 @@
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_ota_ops.h"
+#include "esp_timer.h"
 #include <string.h>
 #include <stdio.h>
 
 static const char *TAG = "ota_ctx";
+
+/* A session that has not received a byte for this long, and that another client replaces by a start
+ * with a different session id, is abandoned (the board has no route to cancel an update). A session
+ * that is still receiving data is never taken over. */
+#define OTA_STALE_SESSION_MS 30000
 static ota_context_t s_ctx;
 
 void ota_context_init(void)
@@ -26,9 +32,26 @@ esp_err_t ota_context_start(size_t total_size, const char *session_id)
 
     if (s_ctx.in_progress)
     {
-        _unlock();
-        ESP_LOGW(TAG, "OTA already in progress");
-        return ESP_ERR_INVALID_STATE;
+        const char *new_id = session_id ? session_id : "";
+        int64_t idle_ms = (esp_timer_get_time() - s_ctx.last_activity_us) / 1000;
+
+        if (strcmp(s_ctx.session_id, new_id) != 0 && idle_ms >= OTA_STALE_SESSION_MS)
+        {
+            /* esp_ota_abort() frees the handle of the interrupted session */
+            ESP_LOGW(TAG, "stale session aborted: no data for %lld ms, %u bytes had been written, a new session starts",
+                     (long long)idle_ms, (unsigned)s_ctx.offset);
+            esp_ota_abort(s_ctx.handle);
+            s_ctx.in_progress = false;
+            s_ctx.offset = 0;
+            s_ctx.total_size = 0;
+            s_ctx.session_id[0] = '\0';
+        }
+        else
+        {
+            _unlock();
+            ESP_LOGW(TAG, "OTA already in progress");
+            return ESP_ERR_INVALID_STATE;
+        }
     }
 
     const esp_partition_t *update_partition = esp_ota_get_next_update_partition(NULL);
@@ -51,6 +74,7 @@ esp_err_t ota_context_start(size_t total_size, const char *session_id)
     s_ctx.offset = 0;
     s_ctx.total_size = total_size;
     s_ctx.in_progress = true;
+    s_ctx.last_activity_us = esp_timer_get_time();
     if (session_id)
     {
         strncpy(s_ctx.session_id, session_id, sizeof(s_ctx.session_id)-1);
@@ -96,6 +120,7 @@ esp_err_t ota_context_write(size_t offset, const uint8_t *data, size_t len, size
     }
 
     s_ctx.offset += len;
+    s_ctx.last_activity_us = esp_timer_get_time();
     if (written)
         *written = len;
 
@@ -116,7 +141,13 @@ esp_err_t ota_context_commit(void)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "esp_ota_end failed: %s", esp_err_to_name(err));
-        // keep in_progress true so we can abort/respond properly
+        /* esp_ota_end() releases the handle whether or not the image is valid (IDF 6.0.1,
+         * esp_ota_ops.c): the session is over. Leaving it "in progress" would make every later
+         * start answer ESP_ERR_INVALID_STATE until the next restart. */
+        s_ctx.in_progress = false;
+        s_ctx.offset = 0;
+        s_ctx.total_size = 0;
+        s_ctx.session_id[0] = '\0';
         _unlock();
         return err;
     }
@@ -126,6 +157,11 @@ esp_err_t ota_context_commit(void)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: %s", esp_err_to_name(err));
+        /* the handle was released by esp_ota_end() above: the session is over as well */
+        s_ctx.in_progress = false;
+        s_ctx.offset = 0;
+        s_ctx.total_size = 0;
+        s_ctx.session_id[0] = '\0';
         _unlock();
         return err;
     }
@@ -146,8 +182,7 @@ esp_err_t ota_context_abort(void)
         _unlock();
         return ESP_ERR_INVALID_STATE;
     }
-    // Not much to do: we simply mark not in progress and reset handle
-    // esp_ota_abort is not part of IDF API; to discard we just mark it aborted.
+    esp_ota_abort(s_ctx.handle);   // frees the handle of the session
     s_ctx.in_progress = false;
     s_ctx.offset = 0;
     s_ctx.total_size = 0;

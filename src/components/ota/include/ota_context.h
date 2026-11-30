@@ -13,6 +13,7 @@ typedef struct {
     size_t                  offset;        // bytes written so far
     size_t                  total_size;    // 0 if unknown
     bool                    in_progress;
+    int64_t                 last_activity_us; // esp_timer time of the start or of the last data written
     char                    session_id[33];  // null-terminated session id (optional)
     SemaphoreHandle_t       lock;
 } ota_context_t;
