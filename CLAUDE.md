@@ -96,14 +96,16 @@ a blank otadata (0x12000) and the app at `ota_0` (0x40000); a blank otadata make
 `ota_0`. It does not touch `nvs` or `littlefs`. The widget templates travel inside the app image:
 `widget_templates_sync()` (see "Widget templates and instances") checks them at every start and writes
 the ones that changed, so the LittleFS image is no longer needed for the templates: an app written
-with esptool (below) did it on 2026-11-29 (`idf.py flash` and an OTA update should too, not tried). The image is still built (`littlefs_create_partition_image` in `main/CMakeLists.txt`)
+with esptool (below) did it on 2026-11-29, and so did an OTA update on 2026-11-30 (image with one
+template description changed: `5 up to date, 1 written` after the OTA, no `littlefs-flash`);
+`idf.py flash` should too, not tried. The image is still built (`littlefs_create_partition_image` in `main/CMakeLists.txt`)
 but is not part of `flash`. A board whose LittleFS was never flashed (blank partition) has not been
 tried with this firmware; the code logs a warning, `... the firmware writes its widget templates at
 start`, and creates `template/` and `instance/` (read in `lfs_init.c` and `widget_template_sync.c`).
 
 To write only the app and keep everything stored on the board (instances, screen lists, wifi), use
 esptool from the build dir (done three times on 2026-11-29, about 33 s each; `--after no-reset` when a
-serial capture opens the port next, because opening it resets the board):
+serial capture opens the port next, because opening it resets the board, see "Serial log"):
 
 ```bash
 python -m esptool --chip esp32s3 -p /dev/ttyUSB0 -b 460800 --before default-reset --after no-reset \
@@ -152,12 +154,21 @@ reset unless the app has marked it valid.
 - The light sleep is manual (`esp_light_sleep_start()`, no tickless idle), so the FreeRTOS ticks do
   not advance while asleep (+0.19 s over a 47 s sleep): a window or timeout timed in ticks never
   elapses during a sleep.
-- While an image is pending, `esp_ota_begin()` refuses a new update
-  (`ESP_ERR_OTA_ROLLBACK_INVALID_STATE`; read in the IDF sources, not seen on a board), so
-  `ota/start` should answer an error for about the first half minute after an update.
+- While an image is pending, `esp_ota_begin()` refuses a new update: `ota/start` answers
+  `ESP_ERR_OTA_ROLLBACK_INVALID_STATE` ("Running app has not confirmed state"; seen on 2026-11-30).
+  The image stays `PENDING_VERIFY` for about 30 s after an OTA reboot: the healthy point at about
+  10 s, then `image marked valid` 20 s later (seen 2026-11-30).
 
 Seen on the board: an image that is never validated followed by a reset, a boot that hangs (guard at
-120 s) and a crash after the healthy point each went back to the previous slot.
+120 s) and a crash after the healthy point each went back to the previous slot. Seen again on
+2026-11-30 with an image that calls `abort()` early in `app_main` (about 212 KB, installed by OTA): the
+boot log shows `OTA_VALIDATION: running image: ota_0, state PENDING_VERIFY`, `abort() was called`,
+reset `RTC_SW_CPU_RST`, then the bootloader loads the previous image from the other slot (about 6 s)
+and the log says `state VALID`. After a rollback the board boots normally and goes to sleep as usual
+(no config window, see "HTTP smoke test"), so the app only sees the rollback after a button press.
+Not done: detecting a rollback without a press (idea: a second criterion,
+`esp_ota_get_last_invalid_partition()`, plus a one-shot NVS marker, otherwise the window would reopen
+at every boot for days).
 
 LittleFS (`components/filesystem_interface/lfs/`) is mounted at the start of `app_main()`, before
 any task runs; `mount_lfs()` is idempotent and nothing unmounts it, so do not mount and unmount
@@ -182,7 +193,11 @@ while time.time() < end:
 EOF
 ```
 
-Opening the port resets the board (CH340 DTR/RTS), so a read always shows a fresh boot. The boot
+Opening the port reset the board on 2026-11-29 (CH340 DTR/RTS), so a read showed a fresh boot. On
+2026-11-30 (reading with the `pyserial` of the IDF environment, zsh alias `get_idf_v6-0-1`, so
+`zsh -ic`) opening the port did NOT reset it: the uptime kept counting (18 374 s). Both are
+observations; the cause of the difference was not looked into. Do not count on either: to be sure
+of a fresh boot, reset explicitly as in the script above. The boot
 log prints the stored wifi password in clear (`wifi STA_mode: READ: SSID: ... PASS:...`): never
 paste or commit raw logs.
 
@@ -198,7 +213,12 @@ templates of this firmware), one
 `widget_template: <name>: loaded (N settings, wifi required|not needed, user values applied from the
 instance | no instance yet, template defaults)` per compiled widget,
 `GT911: TouchPad_ID` (GT911 build), `OTA_VALIDATION: healthy point reached N s after boot`,
-`INIT_WIFI_CHECK: STA_CONNECTED`, `Got IP:`, `INIT_END: Need config`. With no stored wifi the board
+`INIT_WIFI_CHECK: STA_CONNECTED`, `Got IP:`, `INIT_END: Need config`. After an OTA reboot (seen
+2026-11-30): `OTA_VALIDATION: running image: ota_0, state PENDING_VERIFY`, `INIT_END: Need config = no,
+but this image was just installed by OTA: config window of 5 min`, `CONFIG_BEGIN_POST_UPDATE: config
+window of 5 min after an OTA update`, then `image marked valid (stable), rollback cancelled`; at the
+end of the window `CONFIG_TIMEOUT: Timeout atteint, retour à l'état IDLE`, `CONFIG_EXIT: ENTER`,
+`Stop webserver` (see "HTTP smoke test"). With no stored wifi the board
 stays in AP config mode (`STA_CONNECTED = NOT!`, `ESP_ERR_NVS_NOT_FOUND`). Error lines to look for:
 `MOUNT LittleFS: Mount failed: FORMATTING the partition` (the partition was blank or damaged, everything
 on it is lost). From the code, not seen on a board: `widget_template: <name>: ...` errors followed by
@@ -221,7 +241,26 @@ state in AP mode instead. Plan tests inside one session.
 One press keeps the HTTP server up for about an hour, not 35 s: on 2026-11-29 `timeout_ms` was
 3 600 000 and `remaining_ms` 3 549 236 shortly after a press; the 35 s is only the delay before light
 sleep when nobody presses. After any restart (`POST /api/system/config/reboot`, a flash) the board
-goes back to sleep and needs a new press (seen on 2026-11-29). Opening the serial port resets it too.
+goes back to sleep and needs a new press (seen on 2026-11-29). Opening the serial port reset it on
+2026-11-29 but not on 2026-11-30 (see "Serial log").
+
+Exception, the 5 minute window after an OTA (commit `5308f64`). After the reboot of an OTA update the
+board answers HTTP again about 18 s later, without any press, and stays reachable 5 minutes
+(`GET /api/system/config/timeout`: `timeout_ms` 300000; seen 2026-11-30). Log lines are in "Serial
+log". `POST /api/system/config/timeout/extend` gives 5 more minutes
+(`{"status":"extended","timeout_ms":300000}`, seen). At the end of the window (seen): `CONFIG_TIMEOUT`,
+`CONFIG_EXIT`, `Stop webserver`, the screen is redrawn and the widgets are updated, then the power
+manager cuts wifi and the board sleeps; no more HTTP answers, and the `sleep start` line is not
+printed on the serial port in that case. During the window the update scheduler does not run, so the
+widget data are only updated at the end of it (seen). The window does NOT open after a normal reset
+(image `VALID`) nor after a rollback: the board boots as usual, the power manager puts it to sleep
+about 46 s later and there is no HTTP without a press (seen). Read in the code, not tried:
+`ota_validation_booted_pending()` (`ota_validation.c`); the event `CONFIG_BEGIN_POST_UPDATE`
+(`state_manager.h`) and `POST_UPDATE_WINDOW_MS` (`main.h`); `state_init_handler.c` posts the event at
+`INIT_END` instead of `CONFIG_EXIT` when `need_config` is false and the image was pending;
+`state_config_handler.c` starts the `http_server` task, arms the existing timer at 5 minutes, draws
+the widgets (`draw_active_screen()`, factored out of `CONFIG_EXIT`) and does not post what
+`CONFIG_EXIT` posts next, so the board does not sleep during the window.
 
 The device IP is in the `Got IP:` boot line and in the `ip` field of `device-info`. Read-only:
 
@@ -242,16 +281,57 @@ checks of 2026-11-29 compared parsed JSON). Avoid POST/PUT/PATCH/DELETE on a rea
 is the point of the test (`reboot`, `ota/*`, `wifi/*` and `config/complete` have side effects).
 
 OTA through the API (verified on a GT911 board, 2026-11-12, `ota_0` to `ota_1` and back with the
-image it was already running): `POST /api/system/ota/start` `{"size":N,"session_id":"..."}` (erases
-the inactive slot, `ota/info.next_partition`), then `POST /api/system/ota/upload` with 4096-byte
-chunks (`Content-Type: application/octet-stream`, header `X-OTA-Offset: <offset>`; reply carries
-`written` and `next_offset`), then `POST /api/system/ota/commit` (`{"status":"verifying"}`) and
-`POST /api/system/ota/reboot`. A 2.25 MB image went up in 30 to 81 s over wifi, depending on the
-run (23 s on the old 3 MB layout). The board then boots the other slot (`ota/info.active_partition`,
-boot log `Loaded app from partition at offset 0x640000` when updating from `ota_0`), the new image
-is validated by the rollback described below, and widgets stored on LittleFS survive. Errors come
-back as HTTP 200 with `{"status":"error","error":...}`. `idf.py flash` writes the app to `ota_0`
-and a blank otadata, so it puts the board back on `ota_0`.
+image it was already running; replayed on 2026-11-30 with about ten installs of 2.3 MB images):
+
+- `GET /api/system/ota/info`: `{"device_id":"esp32-s3","current_version":"0.3.0","active_partition":"ota_1",
+  "next_partition":"ota_0","max_payload":4096}` (seen). `current_version` is the version of the
+  APPLICATION: two different images with the same version report the same value, only
+  `active_partition` proves the image changed. There is no slot size in it (idea, additive, not done).
+- `GET /api/system/ota/status`: `{"state":"idle"|"writing","offset":N,"total":N,"progress":P}` (seen).
+- `POST /api/system/ota/start` `{"size":N,"session_id":"app-..."}` erases the inactive slot
+  (`ota/info.next_partition`; 3 to 7 s, seen). Read in the code: it reads only `size` and
+  `session_id`; there is no SHA field on the board side (fw#4 not done on the board) and `size` is
+  never compared with the slot size.
+- `POST /api/system/ota/upload`, `Content-Type: application/octet-stream`, header
+  `X-OTA-Offset: <offset>`, chunks of 4096 bytes; the reply carries `written` and `next_offset`.
+  Seen on 2026-11-30: 2.34 MB in 29 to 39 s (about 80 KB/s), free internal heap steady at about
+  84 KB (largest block 31.7 KB), no reset and no watchdog in about ten installs (fw#3 not reproduced).
+  On 2026-11-12 a 2.25 MB image took 30 to 81 s depending on the run (23 s on the old 3 MB layout).
+- `POST /api/system/ota/commit` answers `{"status":"verifying"}` or an error, then
+  `POST /api/system/ota/reboot` answers `{"status":"rebooting"}`. Errors of all these routes come back
+  as HTTP 200 with `{"status":"error","error":"ESP_ERR_..."}`. There is no `abort` route.
+- The board then boots the other slot (`ota/info.active_partition`, boot log `Loaded app from
+  partition at offset 0x640000` when updating from `ota_0`), the new image is validated by the
+  rollback described above, and widgets stored on LittleFS survive. `idf.py flash` writes the app to
+  `ota_0` and a blank otadata, so it puts the board back on `ota_0`.
+
+What the board checks (seen 2026-11-30): a corrupted image (one byte changed in the middle) is
+refused at the COMMIT by `esp_ota_end` (`Checksum failed. Calculated 0x49 read 0xb6`,
+`ESP_ERR_OTA_VALIDATE_FAILED`) and the boot partition does not change. An image larger than the slot
+(6 295 552 bytes) is refused DURING the write, at offset 6 291 456 (the slot size, 0x600000), with
+`ESP_ERR_INVALID_SIZE` for every following chunk; the failure comes after about 85 s. What does not
+exist: any check of a SHA sent by the app, any comparison of `size` with the slot, and any refusal
+under a battery threshold (fw#31, not done).
+
+OTA session context (commit `5f64c67`, `ota_context.c`). Seen on 2026-11-30: after a failed commit
+`ota/status` goes back to `idle` and a new `start` is accepted without restarting the board; a
+`start` with ANOTHER `session_id` replaces a session that has written no byte for 30 s, and is
+refused (`ESP_ERR_INVALID_STATE`, `OTA already in progress`) before that. Read in the code, not
+tried: `OTA_STALE_SESSION_MS` is 30 000, the replacement logs `stale session aborted`, a session that
+still receives data is never taken over, and `esp_ota_end` always frees the handle (read in IDF
+6.0.1).
+
+How the OTA was tested end to end (2026-11-30, GT911 board, IDF 6.0.1), to repeat:
+
+- Test images, each from a NEW build dir (GT911): T0 = `dev` as is; T1 = T0 with one template
+  description changed TEMPORARILY (source restored afterwards, sha256 checked); T2 = T1 with one byte
+  changed; T3 = T1 padded with zeros beyond the slot size; T4 = an `abort()` temporarily added early in
+  `app_main` (about 212 KB). Restore the sources and check that `git status` shows nothing of it.
+- Install from the mobile app ("Firmware from an address", served with
+  `python3 -m http.server 8000 --bind <IP of the machine>`), or replay the protocol above with a small
+  script (`urllib`: start, 4096-byte chunks, commit, reboot, then a ping every second on
+  `/api/system/config/ping`). The window of 5 minutes after the reboot is the time to run the checks.
+- Serial capture: see "Serial log" (and its caveat on the reset).
 
 ## Commits
 
@@ -326,8 +406,9 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
 ## HTTP API contract
 
 The contract is the OpenAPI file `api/openapi.yaml` in this repo (OpenAPI 3.1.0 and `info.version`
-0.5.0 on `feat/template-lot1`, uncommitted on 2026-11-29; OpenAPI 3.0.0 and `info.version` 0.3.0 when
-it was added, copied unchanged from `static/openapi.yaml` in `ekos-docs`, branch `dev`). The docs repo
+0.6.0 on `dev` on 2026-11-30 (read in the file); it was 0.5.0 on `feat/template-lot1`, uncommitted on
+2026-11-29; OpenAPI 3.0.0 and `info.version` 0.3.0 when it was added, copied unchanged from
+`static/openapi.yaml` in `ekos-docs`, branch `dev`). The docs repo
 still serves its own copy to the public site: do not edit that repo from here; moving the docs site over
 to this file comes later. Rules:
 
@@ -339,6 +420,14 @@ to this file comes later. Rules:
 - Devices in the field run different firmware versions and the app must work with firmware N-1,
   so a new field may be absent from older devices.
 - Update `api/openapi.yaml` first, then the handler, then the app.
+
+0.6.0 (commit `efbc56d`, fw#37 in part): `GET /api/system/config/device-info` also returns
+`api_version` (string `x.y.z`, equal to `info.version` of `api/openapi.yaml`, read at configure time
+by `src/components/HTTP_server/api_version.cmake`; the configure step FAILS if it is not a semver) and
+`touch` (boolean, true for the GT911 variant). Both are optional: a firmware older than 0.6.0 does not
+send them, so the app must treat them as absent. Seen on the GT911 board on 2026-11-30:
+`"api_version":"0.6.0","touch":true`. Not done: the sensor list of fw#37 (BME280, BME690); fw#37 stays
+open for it.
 
 State from the audit of 2026-11-06 against spec 0.3.0, run on a board flashed with `fb1fc76`
 (checked on a device) and compared afterwards with the code of `origin/dev` (`df97d4c`) by reading
@@ -457,8 +546,10 @@ handle on error paths; it does not add a `cJSON_IsString` check.
   - `POST /ui/screens/active {"screen_id":257}` is accepted and switches to screen 1 (cast to
     `uint8_t` before the range check); `1.5` is accepted as 1.
   - `POST /wifi/credentials` accepts a 40-character SSID (no length check).
-  - `ota/start` with a string `size` is accepted; once a session is started there is no abort,
-    so `ota/start` answers `ESP_ERR_INVALID_STATE` (as HTTP 200) until the next reboot.
+  - `ota/start` with a string `size` is accepted. The "no abort, `ESP_ERR_INVALID_STATE` until the
+    next reboot" measured on `fb1fc76` is out of date since `5f64c67`: a failed commit or a stale
+    session (30 s without data) no longer blocks the next start (see "HTTP smoke test"). There is
+    still no `abort` route, and a live session with another `session_id` is refused.
   - Query strings: `GET /api/system/config/ping?x=1` answers 404, `GET /api/ui/screens?x=1` 501.
 - With an empty NVS the board starts in AP mode (`EKOS-Connect`, `192.168.4.1`), `device-info`
   gets defaults derived from the MAC (`device_name` `EKOS-<MAC>`, `serial` `S3-<MAC>`), and
@@ -466,3 +557,8 @@ handle on error paths; it does not add a `cJSON_IsString` check.
 - The boot log prints the stored wifi password in clear (`components/wifi/STA_mode.c`).
 - `W EPD: epd_wait_flush_complete: TIMEOUT` was seen once, about 6 s after `config/complete`
   following the erase of the last widget on the active screen (not seen in other captures).
+
+Not done around the OTA (state of 2026-11-30): detecting a rollback without a button press; refusing
+an OTA under a battery threshold (fw#31); a SHA field in `ota/start` checked by the board (fw#4, board
+side); the slot size in `ota/info` (idea, additive); the sensor list in `device-info` (fw#37); a power
+cut during an OTA (never tried); the standard (non-GT911) variant has never run on a board.
