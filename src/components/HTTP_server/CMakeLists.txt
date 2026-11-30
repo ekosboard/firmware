@@ -1,5 +1,11 @@
+# Version of the API the firmware announces (device-info, api_version): the `info.version` of the spec.
+include(${CMAKE_CURRENT_LIST_DIR}/api_version.cmake)
+set(EKOS_API_SPEC ${CMAKE_CURRENT_LIST_DIR}/../../../api/openapi.yaml)
+ekos_read_api_version(${EKOS_API_SPEC} EKOS_API_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${EKOS_API_SPEC})
+
 idf_component_register(
-    SRCS 
+    SRCS
     "HTTP_server.c"
     "api/system/config_dispatcher.c"
     "api/system/config/cfg_auth_mode.c"
@@ -52,3 +58,5 @@ idf_component_register(
     ota
     screen_scheduler
 )
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE EKOS_API_VERSION="${EKOS_API_VERSION}")

@@ -73,6 +73,16 @@ esp_err_t device_info_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "screen_count", MAX_SCREEN);
     cJSON_AddNumberToObject(root, "current_screen", get_main_display()->active_screen);
 
+    /* Optional fields, added in API 0.6.0 (a firmware without them is an older one):
+     * the contract version this firmware was built from (api/openapi.yaml info.version, see
+     * api_version.cmake) and whether this variant drives the GT911 touch controller. */
+    cJSON_AddStringToObject(root, "api_version", EKOS_API_VERSION);
+#ifdef CONFIG_USE_GT911
+    cJSON_AddBoolToObject(root, "touch", true);
+#else
+    cJSON_AddBoolToObject(root, "touch", false);
+#endif
+
     /* cJSON_AddNumberToObject(root, "screen_width", lv_disp_get_hor_res(NULL)); */
     /* cJSON_AddNumberToObject(root, "screen_height", lv_disp_get_ver_res(NULL)); */
 

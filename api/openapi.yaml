@@ -63,7 +63,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.5.0
+  version: 0.6.0
   contact:
     url: https://ekosboard.com
   license:
@@ -1185,6 +1185,21 @@ components:
         current_screen:
           type: integer
           example: 0
+        api_version:
+          type: string
+          pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+          description: |
+            Version of this contract that the firmware implements (semver, the `info.version` of the
+            `openapi.yaml` the firmware was built from). Optional: firmware older than 0.6.0 does not
+            send it, and a client treats its absence as an older firmware.
+          example: "0.6.0"
+        touch:
+          type: boolean
+          description: |
+            `true` when the firmware is the variant that drives the GT911 touch controller, `false`
+            for the standard variant. Optional: firmware older than 0.6.0 does not send it, and a
+            client treats its absence as unknown.
+          example: true
 
     Diagnostic:
       type: object
