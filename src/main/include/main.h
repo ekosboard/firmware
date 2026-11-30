@@ -17,6 +17,8 @@
 
 // Default timeout value for setup_timeout_task
 #define DEFAULT_TIMEOUT_MS (60 * 60 * 1000) // 60 min par défaut
+// Config window offered after an OTA update, so that the app can read the new version
+#define POST_UPDATE_WINDOW_MS (5 * 60 * 1000)
 
 typedef enum {
     SETUP_UI_TASK = 0,

@@ -16,6 +16,18 @@
 #include "gt911.h"
 #endif
 
+/* Draws the widgets of the active screen: a draw, then a forced refresh of the e-paper. */
+static void draw_active_screen(display_t *display)
+{
+    xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
+    notify_screen_manager(SCREEN_ACTION_DRAW_ONLY, display->active_screen);
+    epd_wait_flush_complete(pdMS_TO_TICKS(5000));
+
+    xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
+    notify_screen_manager(SCREEN_ACTION_FORCE_REFRESH, display->active_screen);
+    epd_wait_flush_complete(pdMS_TO_TICKS(12000));
+}
+
 void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, void* event_data)
 {
     TaskHandle_t *setup_task_handle = (TaskHandle_t*)handler_arg;
@@ -85,6 +97,27 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 #endif
             break;
 
+        case CONFIG_BEGIN_POST_UPDATE:
+            /* Boot of an image just installed by OTA (see INIT_END): the config state, like after a
+             * press on a switch, but entered from the boot and for POST_UPDATE_WINDOW_MS only. The widgets
+             * are drawn as CONFIG_EXIT does, without going to sleep: the timeout task posts CONFIG_EXIT when
+             * the window ends (POST /api/system/config/timeout/extend restarts it), which stops the
+             * server and lets the board sleep as usual. */
+            ESP_LOGW("CONFIG_BEGIN_POST_UPDATE", "config window of %d min after an OTA update", POST_UPDATE_WINDOW_MS / 60000);
+            xTaskCreate(http_server,
+                    "http_server",
+                    4096,
+                    NULL,
+                    4,
+                    NULL
+                    );
+
+            config_timeout_ctx_set_timeout(POST_UPDATE_WINDOW_MS);
+            xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], POST_UPDATE_WINDOW_MS, eSetValueWithOverwrite);
+
+            draw_active_screen(display);
+            break;
+
         case CONFIG_EXIT:
             ESP_LOGI("CONFIG_EXIT", "ENTER");
             if (get_server_handler() != NULL) 
@@ -93,13 +126,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                 ESP_LOGI("CONFIG_EXIT", "Stop webserver");
             }
 
-            xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
-            notify_screen_manager(SCREEN_ACTION_DRAW_ONLY, display->active_screen);
-            epd_wait_flush_complete(pdMS_TO_TICKS(5000));
-
-            xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
-            notify_screen_manager(SCREEN_ACTION_FORCE_REFRESH, display->active_screen);
-            epd_wait_flush_complete(pdMS_TO_TICKS(12000));
+            draw_active_screen(display);
 
             suspend_input_manager_task();
 #ifdef CONFIG_USE_GT911

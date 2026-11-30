@@ -48,6 +48,9 @@ extern "C" {
 #endif
 
     void        ota_validation_init(void);
+    /* True when the image that is running was PENDING_VERIFY when it booted, that is, an OTA update
+     * has just been installed. Stays true until the next reset, even once the image is validated. */
+    bool        ota_validation_booted_pending(void);
     /* Call once the system is up: NVS and LittleFS mounted, LVGL running, first frame sent.
      * Must not depend on Wi-Fi or on the HTTP server. Logs the boot duration; starts the validation
      * only if the image is pending. */

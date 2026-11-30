@@ -28,7 +28,8 @@ typedef enum {
     CONFIG_BEGIN_ISR, // Entrée en mode config depuis un ISR
     CONFIG_SAVE,      // Sauvegarde de la config
     CONFIG_APPLY,     // Appliquer la config
-    CONFIG_EXIT       // Quitter CONFIG vers IDLE
+    CONFIG_EXIT,      // Quitter CONFIG vers IDLE
+    CONFIG_BEGIN_POST_UPDATE // Entrée en mode config après une mise à jour OTA (durée limitée)
 } config_state_event_t;
 
 typedef enum {

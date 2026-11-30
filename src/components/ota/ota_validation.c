@@ -12,6 +12,7 @@ static const char *TAG = "OTA_VALIDATION";
 static TaskHandle_t s_task;             /* NULL when nothing is pending */
 static SemaphoreHandle_t s_lock;        /* serialises the marking */
 static volatile bool s_healthy;
+static bool s_booted_pending;           /* the running image was PENDING_VERIFY at boot */
 static volatile bool s_done;
 static volatile int64_t s_healthy_us;     /* esp_timer time of the healthy point */
 
@@ -88,6 +89,7 @@ void ota_validation_init(void)
     ESP_LOGI(TAG, "running image: %s, state %s", running->label, state_name(state));
     if (state != ESP_OTA_IMG_PENDING_VERIFY)
         return;
+    s_booted_pending = true;
 
     if (xTaskCreate(validation_task, "ota_validation", 3072, NULL, 2, &s_task) != pdPASS)
     {
@@ -95,6 +97,11 @@ void ota_validation_init(void)
         s_task = NULL;
         ESP_LOGE(TAG, "cannot create the validation task");
     }
+}
+
+bool ota_validation_booted_pending(void)
+{
+    return s_booted_pending;
 }
 
 void ota_validation_healthy(void)

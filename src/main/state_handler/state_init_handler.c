@@ -209,6 +209,19 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                         0,
                         portMAX_DELAY);
             }
+            else if (ota_validation_booted_pending())
+            {
+                /* An OTA update was just installed: stay in the config state for POST_UPDATE_WINDOW_MS so
+                 * that the app can read the new version, instead of sleeping ~35 s after the boot. */
+                ESP_LOGW("INIT_END", "Need config = no, but this image was just installed by OTA: config window of %d min",
+                        POST_UPDATE_WINDOW_MS / 60000);
+                esp_event_post_to(state_manager_loop,
+                        CONFIG_EVENT,
+                        CONFIG_BEGIN_POST_UPDATE,
+                        NULL,
+                        0,
+                        portMAX_DELAY);
+            }
             else 
             {
                 ESP_LOGI("INIT_END", "Need config = no");
