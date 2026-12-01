@@ -236,7 +236,9 @@ start`) and is unreachable until woken. Press one of the two switches to wake it
 `CONFIG_BEGIN_ISR`, then the HTTP server starts). The config session lasts `timeout_ms`
 (3 600 000 ms, see `GET /api/system/config/timeout`; `POST .../timeout/extend` restarts it), and
 `POST /api/system/config/complete` ends it at once. A board with no stored wifi stays in config
-state in AP mode instead. Plan tests inside one session.
+state in AP mode instead. Exception since slice 2: when the station is not connected 10 s after
+the press, the board opens its setup access point and the session lasts 5 minutes, not an hour
+(see "Setup access point"). Plan tests inside one session.
 
 One press keeps the HTTP server up for about an hour, not 35 s: on 2026-11-29 `timeout_ms` was
 3 600 000 and `remaining_ms` 3 549 236 shortly after a press; the 35 s is only the delay before light
@@ -336,7 +338,7 @@ How the OTA was tested end to end (2026-11-30, GT911 board, IDF 6.0.1), to repea
 ## Board recovery (Wi-Fi not reachable at boot), slice 1
 
 On `feat/board-recovery`, API 0.7.0, tested on the GT911 board on 2026-11-30 (GT911 image only; the
-standard variant compiles but never ran on a board). Marked *seen* (observed on the board) or *read*.
+standard variant did not run on a board in slice 1; it did in slice 2, see below). Marked *seen* (observed on the board) or *read*.
 
 - Boot with a saved network that cannot be joined (`INIT_WIFI_CHECK`, `WIFI_STA_FAIL_BIT`, 23 to 29 s after
   boot): nothing is erased, `network_status` and the credentials are untouched, no access point is
@@ -357,10 +359,43 @@ standard variant compiles but never ran on a board). Marked *seen* (observed on 
   authentication-class code during the attempt (205 alone is not one). A watchdog of 40 s ends an attempt
   that never ends (`timeout`, or `no_ip`): *read*, not seen.
 - `PUT /api/system/wifi/connect` returns at once (`connecting`) and the HTTP task stays free (*seen*, in
-  AP mode; the radio stalls the AP for about 2 s at each scan). Its result is written to `network_status` when
-  the attempt ends, as before: a failed `PUT connect` makes the next boot open the access point (*seen*).
+  AP mode; the radio stalls the AP for about 2 s at each scan). A success is written to `network_status` when
+  the attempt ends; a failure is not any more (slice 2): it used to make the next boot open the access point,
+  which the "opens on a gesture only" decision forbids (*seen*, see "Setup access point").
   `status` is only reachable when the board has an address: in AP mode, or on a network.
 - Opening the serial port reset the board again on 2026-11-30 (20:35); reset explicitly and wait.
+
+## Setup access point (slice 2)
+
+On `feat/board-recovery`, API 0.7.0 (no contract change). Tested on 2026-12-01 on a NEW board, **standard variant** (MAC
+`44:b1:76:c6:0b:b0`, blank flash). The GT911 variant compiles (same 22 warnings) but did not run on a board in this slice.
+*seen* = observed on the board or a phone, *read* = only in the code.
+
+- **Identity** (`wifi/ap_identity.c`, pure part `ap_password.c`). SSID `EKOS-Connect-XXXX`, XXXX = last 4 hex digits of the
+  station base MAC, uppercase (`EKOS-Connect-0BB0`, *seen*). Password: 10 characters from 31 symbols (`a-z` without `o l i`,
+  plus `2-9`), rejection sampling, WPA2-PSK, channel 1, 4 clients. Kept in NVS, namespace `ap_setup`, key `password` (its own
+  namespace, so that the "network and access" reset can leave it alone), created the first time the access point is needed,
+  written and read back before the access point starts or a screen shows it. Identical after a reset, a power cut and an
+  app-only reflash (*seen*), never logged (*seen*, 0 occurrences in the captured logs). `ap_identity_regenerate()` is for the
+  factory reset (slice 2b); nothing calls it. The password is drawn after the station is started
+  (`wifi_sta_is_started()`): `esp_random()` is a true random source only while the radio runs.
+- **Screen**: `draw_screen_wifi_pairing()` (the designed `system/wifi_pairing.c`: SSID, password, QR). Its PASSWORD column moved
+  from x 269 to 298 for the longer name. Legible and not cut (*seen*). Old `wifi_config.c` is no longer called.
+- **Opening (O4).** First boot of a board that never joined a network: opens by itself, as before (*seen*). After a failure,
+  on a press only: `CONFIG_BEGIN_ISR` waits 10 s for the station; if `wifi_link` is not CONNECTED, `wifi_ap_open()` opens
+  AP+STA, drops the attempt, shows the screen and the window is `SETUP_AP_WINDOW_MS` = 5 min, extended by
+  `timeout/extend` (*seen*). Station connected: nothing changes (*seen*). A boot or a timer wake with a wrong password opens
+  nothing (*seen*). While the access point is open the station is on hold (`wifi_event_hold_sta()`: no connect, no retry);
+  `PUT /wifi/connect` releases it.
+- **End of the window** (`CONFIG_EXIT`): `wifi_stop_ap()` goes back to station only; a station not connected tries the saved
+  network at once (one attempt, about 11 s with a wrong password), then the normal cycle (*seen*); a connected one is left alone (*seen*).
+- **A failed `PUT connect` no longer changes `network_status`**: a configured board whose attempt failed boots on "No Wi-Fi"
+  and no access point (*seen*). A board that never joined a network still opens it at its first boot.
+- "No Wi-Fi" screen: one more line, "To use another network: wait 2 minutes, then press a button." (the board sleeps about 70 s
+  after the screen appears, *seen*; a press while the screen is up only loads the next screen, *read*). Not the validated design.
+- **Not tested**: GT911 on a board; two boards in setup mode together (SSIDs differ by construction); a phone that kept the
+  old fixed `EKOS-Connect` profile; the `wifi_success` screen after a setup through the access point; a power cut while the
+  password is written; the factory reset (slice 2b).
 
 ## Commits
 
@@ -583,7 +618,8 @@ handle on error paths; it does not add a `cJSON_IsString` check.
     session (30 s without data) no longer blocks the next start (see "HTTP smoke test"). There is
     still no `abort` route, and a live session with another `session_id` is refused.
   - Query strings: `GET /api/system/config/ping?x=1` answers 404, `GET /api/ui/screens?x=1` 501.
-- With an empty NVS the board starts in AP mode (`EKOS-Connect`, `192.168.4.1`), `device-info`
+- With an empty NVS the board starts in AP mode (`EKOS-Connect-XXXX` and a password of its own since slice 2,
+  `192.168.4.1`), `device-info`
   gets defaults derived from the MAC (`device_name` `EKOS-<MAC>`, `serial` `S3-<MAC>`), and
   `PUT /wifi/connect` still answers 200 `connecting`.
 - The boot log prints the stored wifi password in clear (`components/wifi/STA_mode.c`).
@@ -593,4 +629,4 @@ handle on error paths; it does not add a `cJSON_IsString` check.
 Not done around the OTA (state of 2026-11-30): detecting a rollback without a button press; refusing
 an OTA under a battery threshold (fw#31); a SHA field in `ota/start` checked by the board (fw#4, board
 side); the slot size in `ota/info` (idea, additive); the sensor list in `device-info` (fw#37); a power
-cut during an OTA (never tried); the standard (non-GT911) variant has never run on a board.
+cut during an OTA (never tried); the standard (non-GT911) variant ran on a board only for the setup access point tests of 2026-12-01 (OTA never tried on it).
