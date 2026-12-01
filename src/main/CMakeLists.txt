@@ -3,6 +3,8 @@ idf_component_register(
     "main.c"
     "board_reset.c"
     "input_manager_task.c"
+    "input_chord.c"
+    "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"
     "update_manager_task.c"

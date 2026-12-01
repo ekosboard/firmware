@@ -6,6 +6,7 @@
 #include "esp_wifi.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
+#include "input_chord.h"
 #include "input_manager.h"
 #include "main.h"
 #include "state_manager.h"
@@ -57,6 +58,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             if (wifi_event_bits & WIFI_STA_CONNECTED_BIT)
             {
+                ui_modal_wait_end(30000);   /* a reset confirmation on the display is not replaced */
                 if (lvgl_lock(-1))
                 {
                     wifi_ap_record_t ap_info;
@@ -75,6 +77,11 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
         case CONFIG_BEGIN_ISR:
         {
             ESP_LOGI("CONFIG_BEGIN_ISR", "");
+            /* A user who woke the board with both buttons held is in the middle of the reset gesture: its confirmation
+             * screen owns the display, so wait for the answer before the Wi-Fi wait and the setup screen. A
+             * cancelled gesture goes on below as any wake-up. */
+            input_chord_wait_idle(90000);
+
             /* Waits for the end of the attempt that clean_start_wifi() started: connected, or failed for good
              * (retries used up), whichever comes first, but not more than SETUP_STA_WAIT_MS (the attempt is then
              * dropped by wifi_ap_open()). Both bits are clear when the Wi-Fi starts, so an old one cannot end

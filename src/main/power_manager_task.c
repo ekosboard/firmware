@@ -5,6 +5,7 @@
 #include "esp_sleep.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
+#include "input_chord.h"
 #include "lvgl_tick.h"
 #include "main.h"
 #include "ota_validation.h"
@@ -46,6 +47,12 @@ static void disable_gpio_wakeup()
     while (gpio_get_level(GPIO_NUM_3) == 0 || \
             gpio_get_level(GPIO_NUM_4) == 0)
     {
+        /* Both buttons are held: the reset gesture (input_chord.c) counts the hold from the wake-up, and the
+         * wake-up must not wait for the release, or the e-paper would not be restored (about 8 s) and the
+         * confirmation screen could not come up while the user is still holding. The input task is not
+         * running yet, and what it sees later of this press is dropped (input_chord_swallow). */
+        if (gpio_get_level(GPIO_NUM_3) == 0 && gpio_get_level(GPIO_NUM_4) == 0)
+            break;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
@@ -97,6 +104,10 @@ void power_manager_task(void *pvParameters)
                     timer_value,
                     wifi_needed_to_start);
 
+            /* No sleep in the middle of a reset gesture (its confirmation screen is up and waits for a press) */
+            input_chord_wait_idle(60000);
+
+            ui_display_set_ready(false);
             if (lvgl_tick_stop() != ESP_OK)
                 ESP_LOGE("POWER MANAGER", "LVGL timer stop errorr");
 
@@ -131,6 +142,7 @@ void power_manager_task(void *pvParameters)
                 ESP_LOGE("POWER MANAGER", "LVGL timer start errorr");
 
             display->display_driver->set_basemap(epd_get_basemap());
+            ui_display_set_ready(true);     /* the e-paper can be drawn on again */
 
             if (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) // ISR
             {
