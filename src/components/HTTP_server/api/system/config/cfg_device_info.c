@@ -119,11 +119,20 @@ esp_err_t device_info_patch_handler(httpd_req_t *req)
 
     esp_err_t err = ESP_OK;
 
-    // device_name
+    // device_name: 1 to 31 bytes (device_info_t holds 32 with the terminator), checked before anything
+    // is written; a longer name used to be stored and then read back as the default one.
     cJSON *device_name = cJSON_GetObjectItem(root, "device_name");
-    if (cJSON_IsString(device_name)) {
+    if (device_name != NULL)
+    {
+        size_t name_len = cJSON_IsString(device_name) ? strlen(device_name->valuestring) : 0;
+        if (name_len < 1 || name_len >= sizeof(((device_info_t *)0)->device_name))
+        {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "device_name must be 1 to 31 bytes");
+            return ESP_FAIL;
+        }
         err = device_info_set_name(device_name->valuestring);
-        if (err != ESP_OK) 
+        if (err != ESP_OK)
             goto fail;
     }
 
