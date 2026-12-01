@@ -9,6 +9,14 @@ static const char *TAG_STA = "WiFi event STA";
 
 EventGroupHandle_t s_wifi_event_group;
 
+/* Number of automatic retries done since the last start of an attempt (see wifi_event_reset_retry()). */
+static int s_retry_num = 0;
+
+void wifi_event_reset_retry(void)
+{
+    s_retry_num = 0;
+}
+
 
 /* Handles various Wi-Fi and IP events for both Access Point (AP) and Station (STA) modes. */
 /* @Parameters: */
@@ -24,8 +32,6 @@ EventGroupHandle_t s_wifi_event_group;
 /* - IP_EVENT_STA_GOT_IP: Logs the IP address obtained by the station and sets the event group bit indicating the connection was successful. */
 void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
-    static int s_retry_num = 0;
-
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STACONNECTED)
     {
         wifi_event_ap_staconnected_t *event = (wifi_event_ap_staconnected_t *) event_data;
@@ -40,12 +46,26 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
     {
         if (wifi_init_sta() == ESP_OK)
         {
+            s_retry_num = 0;
+            wifi_link_attempt_begin();
             esp_wifi_connect();
             ESP_LOGI(TAG_STA, "Station started");
         }
     }
+    else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_STOP)
+    {
+        wifi_link_stopped();
+    }
+    else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED)
+    {
+        wifi_link_note_associated();
+    }
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED)
     {
+        wifi_event_sta_disconnected_t *event = (wifi_event_sta_disconnected_t *) event_data;
+        ESP_LOGI(TAG_STA, "disconnected, reason %d", event->reason);
+        wifi_link_note_disconnect(event->reason);
+
         if (check_wifi_is_switching() == true)
         {
             ESP_LOGI(TAG_STA, "Switching WiFi: skip auto-reconnect");
@@ -62,6 +82,7 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
         else
         {
             s_retry_num = 0;
+            wifi_link_attempt_failed();
             xEventGroupSetBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
         }
         ESP_LOGI(TAG_STA,"connect to the AP fail");
@@ -71,6 +92,8 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
         s_retry_num = 0;
         ip_event_got_ip_t *event = (ip_event_got_ip_t *) event_data;
         ESP_LOGI(TAG_STA, "Got IP:" IPSTR, IP2STR(&event->ip_info.ip));
+        wifi_link_connected();
+        xEventGroupClearBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT);
 
         // Set timezone to Europe/Paris
@@ -88,6 +111,7 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
 void init_wifi_event_group()
 {
     s_wifi_event_group = xEventGroupCreate();
+    wifi_link_init();
 
     ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
                     ESP_EVENT_ANY_ID,

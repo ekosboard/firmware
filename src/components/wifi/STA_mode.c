@@ -52,7 +52,14 @@ esp_err_t wifi_init_sta(void)
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "READ: SSID: %s\tPASS:%s", wifi_config.sta.ssid, wifi_config.sta.password);
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    /* No ESP_ERROR_CHECK: a stored value the driver refuses (a password it finds too short, say) must
+     * not make the board abort at every boot. */
+    err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "esp_wifi_set_config refused the saved network: %s", esp_err_to_name(err));
+        return err;     /* not ESP_FAIL, which means "nothing saved" above */
+    }
     return ESP_OK;
 }
 
@@ -80,6 +87,9 @@ esp_err_t wifi_start_sta(void)
     if (err != ESP_OK)
         return ESP_FAIL;
 
+    xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
+    wifi_event_reset_retry();
+    wifi_link_attempt_begin();
     esp_wifi_connect();
 
     /* Waiting until either the connection is established (WIFI_STA_CONNECTED_BIT) or connection failed for the maximum
@@ -107,4 +117,59 @@ esp_err_t wifi_start_sta(void)
         ESP_LOGE(TAG, "UNEXPECTED EVENT");
         return ESP_FAIL;
     }
+}
+
+/* Checks that a network is saved and hands it to the driver. Nothing is started.
+ * @Return:
+ * - ESP_OK: the saved network is loaded, wifi_connect_begin() can follow.
+ * - ESP_ERR_NOT_FOUND: nothing saved.
+ * - other: the driver refuses what is saved. */
+esp_err_t wifi_connect_prepare(void)
+{
+    esp_err_t err = wifi_init_sta();
+    return (err == ESP_FAIL) ? ESP_ERR_NOT_FOUND : err;
+}
+
+/* Starts a connection attempt with the network wifi_connect_prepare() loaded, and returns at once:
+ * the result is read with wifi_link_get() (GET /api/system/wifi/status). The stored network status is
+ * written when the attempt ends (wifi_link.c), as wifi_start_sta() does after waiting.
+ * @Return:
+ * - ESP_OK: attempt started, or the station is already connected to this network.
+ * - other: esp_wifi_connect() failed (driver not started). */
+esp_err_t wifi_connect_begin(void)
+{
+    wifi_config_t wifi_config;
+    esp_err_t err = esp_wifi_get_config(WIFI_IF_STA, &wifi_config);
+    if (err != ESP_OK)
+        return err;
+
+    if (wifi_connected_to((char*)wifi_config.sta.ssid) != ESP_OK)
+    {
+        wifi_link_api_connect_already_connected();
+        return ESP_OK;
+    }
+
+    xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
+    wifi_event_reset_retry();
+    wifi_link_api_connect_requested();
+    wifi_link_attempt_begin();
+
+    wifi_ap_record_t ap_info;
+    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
+    {
+        /* Linked to another network: esp_wifi_connect() would do nothing. The disconnection event
+         * makes the event handler connect again, with the network wifi_connect_prepare() loaded. */
+        err = esp_wifi_disconnect();
+    }
+    else
+    {
+        err = esp_wifi_connect();
+    }
+    if (err != ESP_OK && err != ESP_ERR_WIFI_CONN)
+    {
+        ESP_LOGE(TAG, "esp_wifi_connect failed: %s", esp_err_to_name(err));
+        wifi_link_attempt_failed();
+        return err;
+    }
+    return ESP_OK;
 }

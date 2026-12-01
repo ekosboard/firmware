@@ -21,6 +21,7 @@
 
 #include "UI.h"
 #include "filesystem_interface.h"
+#include "wifi_link.h"
 
 
 #define WIFI_AP_SSID                "EKOS-Connect"
@@ -119,12 +120,15 @@ extern "C" {
     ////////////////////////////////////////////////////////////////////////////////
     esp_err_t   wifi_init_sta(void);
     esp_err_t   wifi_start_sta(void);
+    esp_err_t   wifi_connect_prepare(void);
+    esp_err_t   wifi_connect_begin(void);
     esp_err_t   wifi_connected_to(char *ssid);
 
     ////////////////////////////////////////////////////////////////////////////////
     //  WIFI EVENT
     ////////////////////////////////////////////////////////////////////////////////
     void        init_wifi_event_group(void);
+    void        wifi_event_reset_retry(void);
     void        wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 
     ////////////////////////////////////////////////////////////////////////////////
