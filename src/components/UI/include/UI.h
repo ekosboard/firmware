@@ -84,6 +84,9 @@ extern "C" {
     //  DRAW/SCREEN
     ////////////////////////////////////////////////////////////////////////////////
     void            draw_screen_wifi_config(const char *data);
+    /* The setup screen of the access point (ssid, password, qr string of the board): builds it, loads it so
+     * that LVGL sends it to the e-paper; the caller waits for the flush (epd_wait_flush_complete). */
+    void            draw_screen_wifi_pairing(const char *ssid, const char *password, const char *qr);
     void            draw_screen_wifi_success(const char *data);
     void            draw_screen_wifi_failed(const char *ssid, const char *reason);
     bool            screen_wifi_failed_is_shown(void);

@@ -23,6 +23,7 @@ idf_component_register(
     "draw/btn_bottom_left.c"
     "draw/btn_bottom_right.c"
     "draw/screen/wifi_config.c"
+    "draw/screen/wifi_pairing.c"
     "draw/screen/wifi_success.c"
     "draw/screen/wifi_failed.c"
     "draw/screen/splash_screen.c"

@@ -16,7 +16,8 @@ extern "C" {
 
     void        system_screen_splash(lv_obj_t *scr);
     void        system_screen_get_app(lv_obj_t *scr);
-    void        system_screen_wifi_pairing(lv_obj_t *scr);
+    /* The access point of the board: its SSID, its password and the QR string that holds both. */
+    void        system_screen_wifi_pairing(lv_obj_t *scr, const char *ssid, const char *password, const char *qr);
     void        system_screen_wifi_connected(lv_obj_t *scr);
     void        system_screen_ready(lv_obj_t *scr);
     void        system_screen_battery_low(lv_obj_t *scr);
