@@ -87,6 +87,9 @@ extern "C" {
      * ui_modal_end() releases the display; it returns true when the screen that was under it was a system screen
      * that is still alive and has been loaded again (the caller waits for the flush), and false when it was a
      * widget screen: the caller redraws the active screen through the screen manager. */
+    /* The longest a modal screen can stay up (the hold, the screen, the 30 s window of the user, the redraw) with
+     * margin: what the screens that must not replace it wait for. */
+#define UI_MODAL_WAIT_MS        (120 * 1000)
     void            ui_modal_begin(void);
     bool            ui_modal_active(void);
     bool            ui_modal_end(void);

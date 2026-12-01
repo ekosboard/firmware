@@ -6,8 +6,8 @@
  *
  *   both buttons held 5 s   "network and access" reset      (a confirmation screen appears)
  *   both still held at 15 s "factory reset"                  (the screen is replaced)
- *   release, then ONE SHORT PRESS on the top button (switch 2, GPIO4) within 15 s: confirmed.
- *   the other button, a longer press, both buttons again, or 15 s without a press: cancelled, the screen that
+ *   release, then ONE SHORT PRESS on the top button (switch 2, GPIO4) within 30 s: confirmed.
+ *   the other button, a longer press, both buttons again, or 30 s without a press: cancelled, the screen that
  *   was up is drawn again and nothing is erased.
  *
  * It does not use the classification of input_manager_task.c (short / long / very long at release) and does not
@@ -25,7 +25,14 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "chord_core.h"
 #include "input_manager.h"
+
+/* The longest a gesture can last, for the callers that wait for it to end: a factory hold (CHORD_FACTORY_MS and a
+ * little more), the screen (about 12 s from a wake-up), the answer (CHORD_CONFIRM_MS) and the redraw of the previous
+ * screen (17 s for a widget screen), with some margin. About 72 s in the worst case (computed, not measured); 120 s
+ * at the time of writing. */
+#define INPUT_CHORD_WAIT_MS     (CHORD_FACTORY_MS + CHORD_CONFIRM_MS + 75000)
 
 #ifdef __cplusplus
 extern "C" {

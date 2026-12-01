@@ -13,7 +13,7 @@ static lv_obj_t *s_wifi_pairing_screen = NULL;
 void draw_screen_wifi_pairing(const char *ssid, const char *password, const char *qr)
 {
     /* A reset confirmation owns the display: wait for the answer rather than replace it (see UI.h) */
-    ui_modal_wait_end(30000);
+    ui_modal_wait_end(UI_MODAL_WAIT_MS);
 
     if (!lvgl_lock(-1))
         return;

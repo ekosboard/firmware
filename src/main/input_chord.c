@@ -93,7 +93,7 @@ static void handle_event(chord_event_t ev, chord_level_t level)
             post(CMD_CANCEL, level, "both buttons again");
             break;
         case CHORD_EV_CANCEL_TIMEOUT:
-            ESP_LOGW(TAG, "no press within 15 s: %s reset cancelled", level_name(level));
+            ESP_LOGW(TAG, "no press within %d s: %s reset cancelled", CHORD_CONFIRM_MS / 1000, level_name(level));
             post(CMD_CANCEL, level, "timeout");
             break;
         case CHORD_EV_CANCEL_NO_SCREEN:

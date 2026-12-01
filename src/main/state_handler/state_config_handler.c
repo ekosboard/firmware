@@ -58,7 +58,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             if (wifi_event_bits & WIFI_STA_CONNECTED_BIT)
             {
-                ui_modal_wait_end(30000);   /* a reset confirmation on the display is not replaced */
+                ui_modal_wait_end(UI_MODAL_WAIT_MS);   /* a reset confirmation on the display is not replaced */
                 if (lvgl_lock(-1))
                 {
                     wifi_ap_record_t ap_info;
@@ -80,7 +80,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             /* A user who woke the board with both buttons held is in the middle of the reset gesture: its confirmation
              * screen owns the display, so wait for the answer before the Wi-Fi wait and the setup screen. A
              * cancelled gesture goes on below as any wake-up. */
-            input_chord_wait_idle(90000);
+            input_chord_wait_idle(INPUT_CHORD_WAIT_MS);
 
             /* Waits for the end of the attempt that clean_start_wifi() started: connected, or failed for good
              * (retries used up), whichever comes first, but not more than SETUP_STA_WAIT_MS (the attempt is then

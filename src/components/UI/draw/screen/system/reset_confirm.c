@@ -2,7 +2,8 @@
  * Not in the design spec of 2026-11-09 (ws#4 is open): written for the board recovery (ekos-firmware#56, #28)
  * in the grammar of "Wi-Fi failed": same header, rules, fonts and margins, only glyphs the other system screens
  * use. To be replaced by the designed screen.
- * When: the user holds both buttons for 5 s (network) or 15 s (factory), then answers with one short press.
+ * When: the user holds both buttons for 5 s (network) or 15 s (factory), then answers with one short press
+ * within 30 s.
  * Data: the level (UI_RESET_*), nothing else. The confirm button is the top one of the board (switch 2). */
 
 #include "UI.h"
@@ -47,7 +48,7 @@ void system_screen_reset_confirm(lv_obj_t *scr, int mode)
     {
         /* The answer: one short press. The top button is switch 2 (GPIO4). */
         draw_label(scr, "confirm", &roboto_bold_28, "Press the TOP button to confirm.", 40, 292, 416, 33);
-        draw_label(scr, "cancel", &roboto_reg_24, "Press the other button, or wait 15 s, to cancel.", 40, 336, 487, 29);
+        draw_label(scr, "cancel", &roboto_reg_24, "Press the other button, or wait 30 s, to cancel.", 40, 336, 487, 29);
         /* rule above the footer */
         draw_rect(scr, "foot_rule", 40, 400, 720, 2);
         draw_label(scr, "foot_hint_label", &roboto_bold_18, "NOTHING IS ERASED UNLESS YOU CONFIRM", 40, 418, 366, 22);

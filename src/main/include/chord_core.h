@@ -7,9 +7,9 @@
  *
  *   hold both buttons 5 s   -> level NETWORK: the confirmation screen of the network reset is asked for
  *   still both at 15 s      -> level FACTORY: the screen is replaced by the factory reset one
- *   release both            -> confirm mode: a SHORT press (< 500 ms) on the confirm button within 15 s runs the
+ *   release both            -> confirm mode: a SHORT press (< 500 ms) on the confirm button within 30 s runs the
  *                              reset; a short press on the other button, a longer press, both buttons again,
- *                              or 15 s without a press cancels. Nothing is erased in any other case.
+ *                              or 30 s without a press cancels. Nothing is erased in any other case.
  * One button alone never does anything here, however long it is held.
  *
  * Measured WHILE held (not at release), from the first sample where both are low; a release shorter than
@@ -25,7 +25,9 @@
 #define CHORD_RELEASE_GRACE_MS      120
 #define CHORD_NETWORK_MS            5000
 #define CHORD_FACTORY_MS            15000
-#define CHORD_CONFIRM_MS            15000
+/* The window to answer, from the moment the confirmation screen is on the display AND both buttons are up
+ * (it was 15 s: the e-paper takes about 5 s to draw and the text has to be read) */
+#define CHORD_CONFIRM_MS            30000
 #define CHORD_SHORT_PRESS_MS        500
 /* The confirmation screen did not come up within this time of the request (display not usable): give up */
 #define CHORD_SHOW_TIMEOUT_MS       60000
@@ -55,7 +57,7 @@ typedef enum {
     CHORD_EV_CANCEL_OTHER,      /* short press on the other button */
     CHORD_EV_CANCEL_LONG,       /* a press that was not short */
     CHORD_EV_CANCEL_BOTH,       /* both buttons pressed again */
-    CHORD_EV_CANCEL_TIMEOUT,    /* 15 s without a press */
+    CHORD_EV_CANCEL_TIMEOUT,    /* CHORD_CONFIRM_MS without a press */
     CHORD_EV_CANCEL_NO_SCREEN,  /* the confirmation screen never came up */
 } chord_event_t;
 

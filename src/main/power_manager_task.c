@@ -105,7 +105,7 @@ void power_manager_task(void *pvParameters)
                     wifi_needed_to_start);
 
             /* No sleep in the middle of a reset gesture (its confirmation screen is up and waits for a press) */
-            input_chord_wait_idle(60000);
+            input_chord_wait_idle(INPUT_CHORD_WAIT_MS);
 
             ui_display_set_ready(false);
             if (lvgl_tick_stop() != ESP_OK)
