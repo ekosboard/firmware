@@ -23,6 +23,9 @@ void system_screen_wifi_failed(lv_obj_t *scr, const char *ssid, const char *reas
     draw_label(scr, "ssid", &roboto_bold_32, (ssid != NULL && ssid[0] != '\0') ? ssid : "-", 84, 218, 200, 37);
     draw_label_wrap(scr, "reason", &roboto_reg_24, (reason != NULL) ? reason : "", 40, 276, 720, 30);
     draw_label_wrap(scr, "body", &roboto_reg_24, "EKOS keeps this network saved and tries again later.", 40, 322, 720, 30);
+    /* The gesture that opens the setup network (O4): a press on a switch wakes a sleeping board, which
+     * then opens it if the network is still out of reach. A press while this screen is up only changes screen. */
+    draw_label_wrap(scr, "gesture", &roboto_reg_24, "To use another network: wait 2 minutes, then press a button.", 40, 360, 720, 30);
     /* rule above the footer */
     draw_rect(scr, "foot_rule", 40, 400, 720, 2);
     draw_label(scr, "foot_hint_label", &roboto_bold_18, "PRESS A BUTTON TO SEE YOUR SCREENS", 40, 418, 330, 22);

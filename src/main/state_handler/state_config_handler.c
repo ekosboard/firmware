@@ -73,6 +73,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             break;
 
         case CONFIG_BEGIN_ISR:
+        {
             ESP_LOGI("CONFIG_BEGIN_ISR", "");
             xEventGroupWaitBits(
                     s_wifi_event_group,
@@ -80,6 +81,21 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                     pdFALSE,
                     pdTRUE,
                     pdMS_TO_TICKS(10000));
+
+            uint32_t window_ms = DEFAULT_TIMEOUT_MS;
+            wifi_link_info_t link;
+            wifi_link_get(&link);
+            if (link.state != WIFI_LINK_CONNECTED)
+            {
+                /* A press on a switch, and the saved network was not joined within the wait (router off,
+                 * password changed, nothing saved): this is the user's gesture that opens the setup access
+                 * point, for a bounded window. Nothing else opens it after a failure (O4). A server without
+                 * an address would be of no use. */
+                ESP_LOGW("CONFIG_BEGIN_ISR", "no Wi-Fi (%s): opening the setup access point for %d min",
+                        wifi_link_state_str(link.state), SETUP_AP_WINDOW_MS / 60000);
+                window_ms = SETUP_AP_WINDOW_MS;
+                wifi_ap_open();
+            }
 
             xTaskCreate(http_server,
                     "http_server",
@@ -89,13 +105,14 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                     NULL
                     );
 
-            config_timeout_ctx_set_timeout(DEFAULT_TIMEOUT_MS);
-            xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], DEFAULT_TIMEOUT_MS, eSetValueWithOverwrite);
+            config_timeout_ctx_set_timeout(window_ms);
+            xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], window_ms, eSetValueWithOverwrite);
             resume_input_manager_task();
 #ifdef CONFIG_USE_GT911
             gt911_exit_sleep(gt911_get());
 #endif
             break;
+        }
 
         case CONFIG_BEGIN_POST_UPDATE:
             /* Boot of an image just installed by OTA (see INIT_END): the config state, like after a
@@ -125,6 +142,10 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                 stop_webserver();
                 ESP_LOGI("CONFIG_EXIT", "Stop webserver");
             }
+
+            /* The setup window is over (or the setup is done): station only again, and a station that is
+             * not joined tries its saved network, so that the cycle below goes on as at any other wake. */
+            wifi_stop_ap();
 
             draw_active_screen(display);
 
