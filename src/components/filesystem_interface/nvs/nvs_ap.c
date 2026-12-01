@@ -42,3 +42,22 @@ esp_err_t nvs_ap_read_password(char *buf, size_t buf_size)
     nvs_close(handle);
     return err;
 }
+
+/* Removes the password (factory reset): the next opening of the setup access point draws a new one,
+ * with the radio running (see ap_identity.c). A board that has none is already in that state. */
+esp_err_t nvs_ap_erase_password(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(AP_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK)
+        return err;
+
+    err = nvs_erase_key(handle, AP_NVS_KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND)
+        err = ESP_OK;
+    if (err == ESP_OK)
+        err = nvs_commit(handle);
+
+    nvs_close(handle);
+    return err;
+}
