@@ -110,7 +110,8 @@ esp_err_t wifi_start_sta(void)
     else if (bits & WIFI_STA_FAIL_BIT)
     {
         ESP_LOGI(TAG, "Failed to connect to SSID:%s, password:%s", wifi_config.sta.ssid, wifi_config.sta.password);
-        nvs_setup_state_write_network_status(STA_DISCONNECTED);
+        /* network_status is left alone: a failure does not make the board open its setup access point
+         * by itself at the next boot (see api_connect_done() in wifi_link.c). */
         return ESP_FAIL;
     }
     else

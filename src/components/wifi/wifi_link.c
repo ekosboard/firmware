@@ -89,8 +89,12 @@ static wifi_link_reason_t reason_of_failure(void)
     return WIFI_LINK_REASON_TIMEOUT;
 }
 
-/* The attempt asked by PUT /wifi/connect ends: the stored network status says how it went
- * (what wifi_start_sta() wrote after waiting for the result, now that nobody waits). */
+/* The attempt asked by PUT /wifi/connect ends. A success is recorded in the stored network status
+ * (what wifi_start_sta() does after waiting for the result, now that nobody waits). A failure is NOT:
+ * network_status says "this board has joined a network once", and a failed attempt must not turn a
+ * configured board into one that opens its setup access point by itself at the next boot (O4: that
+ * access point opens on a user gesture only). A board that was never configured is not STA_CONNECTED
+ * either, so it still opens it at its first boot. */
 static void api_connect_done(bool ok)
 {
     bool pending;
@@ -99,8 +103,8 @@ static void api_connect_done(bool ok)
     s_api_connect = false;
     taskEXIT_CRITICAL(&s_lock);
 
-    if (pending)
-        nvs_setup_state_write_network_status(ok ? STA_CONNECTED : STA_DISCONNECTED);
+    if (pending && ok)
+        nvs_setup_state_write_network_status(STA_CONNECTED);
 }
 
 static void watchdog_cb(void *arg)
