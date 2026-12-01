@@ -21,6 +21,8 @@ extern "C" {
     void        system_screen_ready(lv_obj_t *scr);
     void        system_screen_battery_low(lv_obj_t *scr);
     void        system_screen_battery_empty(lv_obj_t *scr);
+    /* Not in the design spec: the boot failure screen, in the grammar of wifi_connected. */
+    void        system_screen_wifi_failed(lv_obj_t *scr, const char *ssid, const char *reason);
 
 #ifdef __cplusplus
 } /*extern "C"*/

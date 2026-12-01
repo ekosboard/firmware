@@ -29,6 +29,21 @@
 
 static const char *TAG = "STATE_INIT_HANDLER";
 
+/* One line for the "Wi-Fi failed" screen, from what the Wi-Fi event handler recorded. */
+static const char *wifi_failed_reason_text(const wifi_link_info_t *link, char *buf, size_t len)
+{
+    switch (link->reason)
+    {
+        case WIFI_LINK_REASON_WRONG_PASSWORD:       return "Wrong password, or the network refused EKOS.";
+        case WIFI_LINK_REASON_NETWORK_NOT_FOUND:    return "Network not found. Is the router on?";
+        case WIFI_LINK_REASON_TIMEOUT:              return "The network did not answer in time.";
+        case WIFI_LINK_REASON_NO_IP:                return "Connected, but the network gave no address.";
+        default:
+            snprintf(buf, len, "Could not connect (code %d).", link->reason_code);
+            return buf;
+    }
+}
+
 /* This function handles the initialization state of the system.
  * It is triggered by events posted to the state_manager_loop
  * and ensures that all required components (hardware, UI, and network)
@@ -189,11 +204,35 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                 }
                 else if (wifi_event_bits & WIFI_STA_FAIL_BIT)
                 {
-                    //display message d'erreur
-                    //Comment gerer le manque de connection ?
-                    display_t *display = get_main_display();
-                    notify_screen_manager(SCREEN_ACTION_CLEAR_WITH_DRIVER, display->active_screen);
-                    ESP_LOGW("INIT_WIFI_CHECK", "STA FAIL");
+                    /* The saved network cannot be joined (router off or not back yet, password changed).
+                     * Nothing is erased and the access point is not opened: the credentials and
+                     * network_status stay as they are, the board goes on with its normal cycle
+                     * (widgets, sleep) and tries the Wi-Fi again at its next wake. The screen says why. */
+                    wifi_link_info_t link;
+                    char ssid[WIFI_STA_SSID_MAX_LEN];
+                    char reason[48];
+                    wifi_link_get(&link);
+                    wifi_link_get_ssid(ssid, sizeof(ssid));
+                    ESP_LOGW("INIT_WIFI_CHECK", "STA FAIL: %s (code %d), the saved network is kept",
+                            wifi_link_reason_str(link.reason), link.reason_code);
+
+                    draw_screen_wifi_failed(ssid, wifi_failed_reason_text(&link, reason, sizeof(reason)));
+                    epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+
+                    /* Keeps it up WIFI_FAILED_SCREEN_HOLD_MS so that it can be read, or until a press
+                     * on a switch loads another screen. The switches work during the hold. */
+                    for (uint32_t waited = 0;
+                            waited < WIFI_FAILED_SCREEN_HOLD_MS && screen_wifi_failed_is_shown();
+                            waited += 200)
+                    {
+                        vTaskDelay(pdMS_TO_TICKS(200));
+                    }
+
+                    esp_event_post_to(state_manager_loop,
+                            INIT_EVENT,
+                            INIT_END,
+                            NULL,
+                            0, portMAX_DELAY);
                 }
             }
             break;

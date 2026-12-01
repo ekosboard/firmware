@@ -10,7 +10,8 @@ set(system_screens_srcs)
         "draw/screen/system/wifi_connected.c"
         "draw/screen/system/ready.c"
         "draw/screen/system/battery_low.c"
-        "draw/screen/system/battery_empty.c")
+        "draw/screen/system/battery_empty.c"
+        "draw/screen/system/wifi_failed.c")
 # endif()
 
 idf_component_register(
@@ -23,6 +24,7 @@ idf_component_register(
     "draw/btn_bottom_right.c"
     "draw/screen/wifi_config.c"
     "draw/screen/wifi_success.c"
+    "draw/screen/wifi_failed.c"
     "draw/screen/splash_screen.c"
     "font/font_C/roboto_bold_14.c"
     "font/font_C/roboto_bold_16.c"
