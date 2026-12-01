@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "screen_manager.h"
 #include "wake_coordinator.h"
 #include "widget.h"
@@ -18,6 +19,10 @@
 
 static void do_update(widget_t *widget, bool *wifi_required);
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required);
+static uint32_t time_retry_delay_ms(void);
+static void time_retry_advance(void);
+static void time_retry_reset(void);
+static void wait_time_synced(uint32_t timeout_ms);
 
 /**
  * @brief Task responsible for managing widget updates.
@@ -51,6 +56,15 @@ void update_manager_task(void *pvParameters)
         if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) != 0)
         {
             ESP_LOGI("UPDATE MANAGER", "GET NOTIF");
+
+            bool time_was_synced = widget_schedule_time_is_synced();
+            wifi_mode_t wifi_mode;
+            if (!time_was_synced && esp_wifi_get_mode(&wifi_mode) == ESP_OK)
+            {
+                /* No valid time and the Wi-Fi driver is up (boot, wake of the retry below, press of a
+                 * switch): this cycle waits for the connection, whatever the widgets need. */
+                wifi_required_for_update = true;
+            }
 
             next_update_delay = UINT32_MAX;
             current_time = esp_timer_get_time() / 1000;
@@ -121,6 +135,35 @@ void update_manager_task(void *pvParameters)
                 do_wifi_update(current_time, &next_update_delay, &wifi_required_for_update);
             }
 
+            if (widget_schedule_time_is_synced())
+            {
+                time_retry_reset();
+                if (!time_was_synced)
+                {
+                    /* The time became valid during this cycle: the delays above were computed with the
+                     * fake 00:00 and the screen scheduler ran without a real time. Wake again at once so
+                     * that both are redone. */
+                    ESP_LOGW("UPDATE MANAGER", "Time synced in this cycle: wake again in %d ms", TIME_RESYNC_DELAY_MS);
+                    next_update_delay = TIME_RESYNC_DELAY_MS;
+                    wifi_required_next_update = false;
+                }
+            }
+            else
+            {
+                /* Still no valid time: ask for a Wi-Fi attempt at the next wake, not later than the
+                 * retry delay (5, 10, 20, 40 then 60 minutes), so that a router that was not back yet
+                 * at the boot is joined when it is. A widget due earlier wakes the board earlier,
+                 * without Wi-Fi. */
+                uint32_t retry_ms = time_retry_delay_ms();
+                if ((next_update_delay & TIMER_MASK) >= retry_ms)
+                {
+                    next_update_delay = retry_ms;
+                    wifi_required_next_update = true;
+                    time_retry_advance();
+                }
+                ESP_LOGW("UPDATE MANAGER", "Time not synced: next Wi-Fi attempt in at most %" PRIu32 " ms", retry_ms);
+            }
+
             if (wifi_required_next_update)
             {
                 next_update_delay |= WIFI_REQUIRED;
@@ -188,6 +231,9 @@ static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, b
 
     if (wifi_event_bits & WIFI_STA_CONNECTED_BIT)
     {
+        /* SNTP runs in the Wi-Fi event handler, after the bit is set: the windows below need its result. */
+        wait_time_synced(TIME_SYNC_WAIT_MS);
+
         current = get_active_screen()->widget_display_list;
         while (current != NULL)
         {
@@ -205,4 +251,30 @@ static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, b
         }
     }
     *wifi_required_for_update = false;
+}
+
+/* Delay of the next Wi-Fi attempt while the time is not valid: TIME_RETRY_FIRST_MS, doubled each time. */
+static uint32_t s_time_retry_ms = TIME_RETRY_FIRST_MS;
+
+static uint32_t time_retry_delay_ms(void)
+{
+    return s_time_retry_ms;
+}
+
+static void time_retry_advance(void)
+{
+    s_time_retry_ms = (s_time_retry_ms * 2 > TIME_RETRY_MAX_MS) ? TIME_RETRY_MAX_MS : s_time_retry_ms * 2;
+}
+
+static void time_retry_reset(void)
+{
+    s_time_retry_ms = TIME_RETRY_FIRST_MS;
+}
+
+static void wait_time_synced(uint32_t timeout_ms)
+{
+    for (uint32_t waited = 0; waited < timeout_ms && !widget_schedule_time_is_synced(); waited += 100)
+    {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 }

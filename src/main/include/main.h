@@ -20,6 +20,17 @@
 // Config window offered after an OTA update, so that the app can read the new version
 #define POST_UPDATE_WINDOW_MS (5 * 60 * 1000)
 
+// Without a valid time (the Wi-Fi was never joined since the boot) the update manager asks for a Wi-Fi attempt
+// at a wake of its own: first after TIME_RETRY_FIRST_MS, then twice as late each time up to TIME_RETRY_MAX_MS
+#define TIME_RETRY_FIRST_MS (5 * 60 * 1000)
+#define TIME_RETRY_MAX_MS (60 * 60 * 1000)
+// How long a cycle waits for SNTP once the Wi-Fi is connected (SNTP runs in the Wi-Fi event handler after the IP)
+#define TIME_SYNC_WAIT_MS (12 * 1000)
+// Wake after the time became valid in a cycle: delays and screen schedule are computed again with the real time
+#define TIME_RESYNC_DELAY_MS (1000)
+// How long the "Wi-Fi failed" screen of the boot stays up before the widgets are drawn (a switch press ends it)
+#define WIFI_FAILED_SCREEN_HOLD_MS (30 * 1000)
+
 typedef enum {
     SETUP_UI_TASK = 0,
     SETUP_TIMEOUT_TASK,

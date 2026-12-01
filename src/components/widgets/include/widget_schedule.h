@@ -22,6 +22,16 @@ extern "C" {
 #endif
 
     /**
+     * @brief Tells whether the system clock holds a real date (SNTP did run since the boot).
+     *
+     * The clock keeps counting through light sleep but starts at epoch 0 after a reset, so a
+     * board that never joined its Wi-Fi since it was powered has no valid time.
+     * widget_schedule_minutes_now() returns 0 in that case, which is also what it returns at
+     * exactly 00:00: use this function, not `minutes_now() == 0`, to tell the two apart.
+     */
+    bool widget_schedule_time_is_synced(void);
+
+    /**
      * @brief Returns the number of minutes elapsed since midnight (local time).
      *
      * Uses gettimeofday() — reliable after SNTP initialization.

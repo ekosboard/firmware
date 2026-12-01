@@ -45,6 +45,13 @@ static uint16_t minutes_until(uint16_t now, uint16_t target)
         return (WIDGET_SCHEDULE_MINUTES_DAY - now) + target;
 }
 
+bool widget_schedule_time_is_synced(void)
+{
+    struct timeval tv;
+    // Epoch 0 signifie que le SNTP n'a pas encore synchronisé
+    return gettimeofday(&tv, NULL) == 0 && tv.tv_sec >= 1000000;
+}
+
 uint16_t widget_schedule_minutes_now(void)
 {
     struct timeval tv;
