@@ -22,10 +22,10 @@
 #include "UI.h"
 #include "filesystem_interface.h"
 #include "wifi_link.h"
+#include "ap_identity.h"
 
 
-#define WIFI_AP_SSID                "EKOS-Connect"
-#define WIFI_AP_PASS                "123456789"
+/* The SSID and the password of the setup access point are per board (ap_identity.h): no constant here. */
 #define WIFI_AP_CHANNEL             1
 #define WIFI_AP_MAX_STA_CONN        4
 
@@ -112,8 +112,38 @@ extern "C" {
     ////////////////////////////////////////////////////////////////////////////////
     //  AP MODE
     ////////////////////////////////////////////////////////////////////////////////
-    void        wifi_init_ap(void);
+    /**
+     * @brief Boot of a board that was never set up: starts the radio and opens the setup access point.
+     *
+     * Called by INIT_WIFI_CHECK when the board has no network to join. Starts the station idle, opens the
+     * access point with wifi_ap_open() and starts mDNS.
+     */
     void        wifi_start_ap(void);
+
+    /**
+     * @brief Opens the setup access point on a Wi-Fi driver whose station is started.
+     *
+     * Reads (or draws, the first time) the SSID and password of this board (ap_identity.h), switches to
+     * AP+STA, applies WPA2-PSK on WIFI_AP_CHANNEL, puts the station on hold (no connection attempt and no
+     * retry until PUT /wifi/connect or wifi_stop_ap()), drops an attempt in progress, shows the pairing
+     * screen (SSID, password and QR) and waits for it to be drawn on the e-paper.
+     * Used at the first boot and, on a button wake without a network, by CONFIG_BEGIN_ISR.
+     *
+     * @return ESP_OK, or the error that prevented the identity (nothing is opened then).
+     */
+    esp_err_t   wifi_ap_open(void);
+
+    /**
+     * @brief Closes the setup access point (end of the setup window, CONFIG_EXIT).
+     *
+     * Back to station only. A station that is not connected is released and tries the saved network
+     * at once, so that the normal cycle that follows goes on with the state of the network.
+     * Does nothing when the access point is not open.
+     */
+    void        wifi_stop_ap(void);
+    bool        wifi_ap_is_open(void);
+    /* The Wi-Fi driver was stopped (clean_stop_wifi()): the access point is gone with it. */
+    void        wifi_ap_driver_stopped(void);
 
     ////////////////////////////////////////////////////////////////////////////////
     //  STA MODE
@@ -129,6 +159,12 @@ extern "C" {
     ////////////////////////////////////////////////////////////////////////////////
     void        init_wifi_event_group(void);
     void        wifi_event_reset_retry(void);
+    /* true: the station neither connects at its start nor retries (the setup access point is open);
+     * false: normal behaviour. An attempt asked on purpose releases it. */
+    void        wifi_event_hold_sta(bool hold);
+    /* True while the station is started, so while the radio runs (what esp_random() needs). */
+    bool        wifi_sta_is_started(void);
+    void        wifi_event_driver_stopped(void);
     void        wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 
     ////////////////////////////////////////////////////////////////////////////////

@@ -12,9 +12,34 @@ EventGroupHandle_t s_wifi_event_group;
 /* Number of automatic retries done since the last start of an attempt (see wifi_event_reset_retry()). */
 static int s_retry_num = 0;
 
+/* True between the start and the stop of the Wi-Fi station (STA_START / STA_STOP): the radio runs. */
+static volatile bool s_sta_started = false;
+
+/* While the setup access point is open the station stays idle: it neither connects at its start nor
+ * retries after a disconnection (a station that keeps scanning degrades the access point, seen in
+ * slice 1). An attempt asked on purpose (PUT /wifi/connect, the end of the setup window) releases it. */
+static volatile bool s_sta_hold = false;
+
 void wifi_event_reset_retry(void)
 {
     s_retry_num = 0;
+}
+
+void wifi_event_hold_sta(bool hold)
+{
+    s_sta_hold = hold;
+}
+
+bool wifi_sta_is_started(void)
+{
+    return s_sta_started;
+}
+
+void wifi_event_driver_stopped(void)
+{
+    /* The STA_STOP event may reach the handler after the driver is gone: do not wait for it. */
+    s_sta_started = false;
+    s_sta_hold = false;
 }
 
 
@@ -44,7 +69,12 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
     }
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START)
     {
-        if (wifi_init_sta() == ESP_OK)
+        s_sta_started = true;
+        if (s_sta_hold)
+        {
+            ESP_LOGI(TAG_STA, "Station started, left idle: the setup access point is open");
+        }
+        else if (wifi_init_sta() == ESP_OK)
         {
             s_retry_num = 0;
             wifi_link_attempt_begin();
@@ -54,6 +84,7 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
     }
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_STOP)
     {
+        s_sta_started = false;
         wifi_link_stopped();
     }
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED)
@@ -65,6 +96,12 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
         wifi_event_sta_disconnected_t *event = (wifi_event_sta_disconnected_t *) event_data;
         ESP_LOGI(TAG_STA, "disconnected, reason %d", event->reason);
         wifi_link_note_disconnect(event->reason);
+
+        if (s_sta_hold)
+        {
+            ESP_LOGI(TAG_STA, "setup access point open: no retry");
+            return;
+        }
 
         if (check_wifi_is_switching() == true)
         {

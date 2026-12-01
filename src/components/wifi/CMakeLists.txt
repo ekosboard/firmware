@@ -4,6 +4,8 @@ idf_component_register(
     "mDNS.c"
     "STA_mode.c"
     "AP_mode.c"
+    "ap_identity.c"
+    "ap_password.c"
     "event.c"
     "wifi_link.c"
     "SNTP.c"

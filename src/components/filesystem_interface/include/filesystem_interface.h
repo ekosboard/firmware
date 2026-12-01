@@ -34,6 +34,9 @@ extern "C" {
     esp_err_t   nvs_init_interface(void);
     esp_err_t   nvs_wifi_write_credential(char *ssid, char *password);
     esp_err_t   nvs_wifi_read_credential(char *ssid_buf, size_t ssid_buf_size, char *password_buf, size_t password_buf_size);
+    /* Password of the setup access point of the board (own namespace, see nvs/nvs_ap.c) */
+    esp_err_t   nvs_ap_write_password(const char *password);
+    esp_err_t   nvs_ap_read_password(char *buf, size_t buf_size);
     esp_err_t   nvs_setup_state_write_magic_key();
     esp_err_t   nvs_setup_state_read_all(setup_state_t *setup_state);
     esp_err_t   nvs_setup_state_write_all(setup_state_t *setup_state);

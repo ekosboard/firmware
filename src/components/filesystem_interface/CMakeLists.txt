@@ -4,6 +4,7 @@ idf_component_register(
     "fs_json_utils.c"
     "nvs/nvs_init.c"
     "nvs/nvs_wifi.c"
+    "nvs/nvs_ap.c"
     "nvs/nvs_setup_state.c"
     "nvs/nvs_device_info.c"
     "nvs/nvs_auth.c"

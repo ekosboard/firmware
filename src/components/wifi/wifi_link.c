@@ -242,6 +242,25 @@ void wifi_link_stopped(void)
     watchdog_stop();
 }
 
+void wifi_link_attempt_cancelled(void)
+{
+    /* An attempt in progress is dropped (the setup access point opens): nothing failed, so no reason
+     * either. A failure or a success already recorded stays. */
+    taskENTER_CRITICAL(&s_lock);
+    if (s_state == WIFI_LINK_CONNECTING)
+    {
+        s_state = WIFI_LINK_IDLE;
+        s_reason = WIFI_LINK_REASON_NONE;
+        s_reason_code = 0;
+        s_auth_fail_code = 0;
+        s_associated = false;
+    }
+    s_api_connect = false;
+    taskEXIT_CRITICAL(&s_lock);
+
+    watchdog_stop();
+}
+
 void wifi_link_api_connect_requested(void)
 {
     taskENTER_CRITICAL(&s_lock);

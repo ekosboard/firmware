@@ -89,6 +89,7 @@ esp_err_t wifi_start_sta(void)
 
     xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
     wifi_event_reset_retry();
+    wifi_event_hold_sta(false);     /* asked on purpose: the setup access point does not stop it */
     wifi_link_attempt_begin();
     esp_wifi_connect();
 
@@ -151,6 +152,7 @@ esp_err_t wifi_connect_begin(void)
 
     xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
     wifi_event_reset_retry();
+    wifi_event_hold_sta(false);     /* asked on purpose (the app): the setup access point does not stop it */
     wifi_link_api_connect_requested();
     wifi_link_attempt_begin();
 

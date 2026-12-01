@@ -58,9 +58,12 @@ extern "C" {
     void                wifi_link_connected(void);
     /* The Wi-Fi driver was stopped. */
     void                wifi_link_stopped(void);
+    /* The attempt in progress is dropped on purpose (the setup access point opens): back to IDLE. */
+    void                wifi_link_attempt_cancelled(void);
 
     /* The next end of attempt (IP obtained, or failure) comes from PUT /api/system/wifi/connect:
-     * it is then recorded in the stored network status, as wifi_start_sta() does. */
+     * a success is then recorded in the stored network status, as wifi_start_sta() does; a failure is
+     * not (see api_connect_done()). */
     void                wifi_link_api_connect_requested(void);
     /* The station is already connected to the saved network: same record as a success. */
     void                wifi_link_api_connect_already_connected(void);
