@@ -413,10 +413,13 @@ the confirmation screens now use). *seen* = observed on the board, *read* = only
 - **Gesture** (`main/input_chord.c`, decision logic in `main/chord_core.c`, no ESP-IDF call, host test in the notes of the
   slice). Both switches held **5 s** = "network and access" reset, still held at **15 s** = factory reset (the screen is replaced),
   measured while held: 5.03 s and 15.05 s after the first sample with both low (*seen*). Then release, and ONE SHORT press
-  (< 500 ms) on the **top button, switch 2, GPIO4** within 15 s confirms; the other button, a longer press, both buttons again,
-  or 15 s without a press cancels (*seen*, each) and the screen that was up is drawn again (a widget screen: 17 s; a system
-  screen such as the pairing one: 4 s). The 15 s start when the screen is on the display AND both buttons are up. One button
-  held alone does nothing (*seen*: 13.9 s and 31.4 s), nor both for 4.4 s (*seen*).
+  (< 500 ms) on the **top button, switch 2, GPIO4** within **30 s** (`CHORD_CONFIRM_MS`; 15 s until 2026-12-01, which the
+  user missed) confirms; the other button, a longer press, both buttons again, or 30 s without a press cancels (*seen*, each)
+  and the screen that was up is drawn again (a widget screen: 17 s; a system screen such as the pairing one: 4 s). The 30 s
+  start when the screen is on the display AND both buttons are up (*seen*: 29.95 s from the screen to the cancel; a confirm
+  26.5 s after the screen was accepted). The guards that wait for a gesture to end follow it: `INPUT_CHORD_WAIT_MS` and
+  `UI_MODAL_WAIT_MS`, 120 s (worst case about 72 s, computed). One button held alone does nothing (*seen*: 13.9 s and
+  31.4 s), nor both for 4.4 s (*seen*).
 - **Independent of the input task.** `input_manager_task.c` (classification at release, `handle_switch_1/2`) is unchanged,
   except one line: `input_event_task` drops an event whose press belongs to a gesture (`input_chord_swallow()`), so the confirm
   and cancel presses do not also change screen or end the config session (*seen*, `event dropped`). A task of its own
