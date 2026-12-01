@@ -63,7 +63,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.6.0
+  version: 0.7.0
   contact:
     url: https://ekosboard.com
   license:
@@ -145,6 +145,11 @@ paths:
               properties:
                 device_name:
                   type: string
+                  minLength: 1
+                  description: |
+                    Name shown by the app. Since 0.7.0 the firmware checks it: 1 to 31 **bytes** (UTF-8, so
+                    fewer characters when some are not ASCII), otherwise `400` and nothing is saved. Older
+                    firmware accepted any length and lost a name that did not fit.
                   example: "My EKOS"
                 hostname:
                   type: string
@@ -157,7 +162,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/StatusOk"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: |
+            Invalid JSON, or `device_name` present but not a string of 1 to 31 bytes (0.7.0). The body is
+            plain text on the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: device_name must be 1 to 31 bytes
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: device_name must be 1 to 31 bytes
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -621,10 +641,19 @@ paths:
   /api/system/wifi/status:
     get:
       tags: [wifi]
-      summary: Get current Wi-Fi connection status
+      summary: Get the state of the Wi-Fi station (idle, connecting, connected, failed)
       operationId: getWifiStatus
-      x-ekos-status: stub
-      description: The current firmware answers `{"status":"ok"}` and does not fill `connected`, `ssid` and `rssi` yet.
+      description: |
+        State of the station, as the firmware knows it (since 0.7.0; before, the route was a stub that
+        answered `{"status":"ok"}` only, so a client treats a body without `state` as an older firmware).
+
+        Typical use: after `PUT /api/system/wifi/connect` (which returns at once) poll this route every
+        second or two until `state` is `connected` or `failed`. An attempt ends within about 40 s at most
+        (8 to 16 s measured for a wrong password or an absent network).
+
+        The device can only answer while it is reachable: in AP mode during the setup, or connected to a
+        network during a configuration session. A board that failed to join its network at boot has no
+        address and cannot be asked; its screen says so.
       responses:
         "200":
           description: Wi-Fi status
@@ -689,9 +718,16 @@ paths:
       tags: [wifi]
       summary: Connect to the saved Wi-Fi network
       operationId: connectWifi
+      description: |
+        Starts a connection attempt with the saved credentials and answers at once, before the result is
+        known. Since 0.7.0 the HTTP server keeps answering while the station connects (before, it was
+        blocked for up to about 25 s). The result is read with `GET /api/system/wifi/status`.
+
+        When the station is already connected to the saved network the answer is the same and
+        `GET /api/system/wifi/status` says `connected`.
       responses:
         "200":
-          description: Connection attempt started (the current firmware answers before the result is known)
+          description: Connection attempt started (the answer comes before the result is known)
           content:
             application/json:
               schema:
@@ -701,7 +737,7 @@ paths:
                     type: string
                     example: connecting
         "400":
-          description: No saved credentials found (not returned by the current firmware)
+          description: No saved credentials found (returned since 0.7.0; before, the board answered 200 and then sent a 500 on the same connection)
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1252,21 +1288,65 @@ components:
 
     WifiStatus:
       type: object
+      description: |
+        Every field except `status` is new in 0.7.0 and optional for a client: firmware older than 0.7.0
+        answers `{"status":"ok"}` and nothing else.
       properties:
+        status:
+          type: string
+          description: Always `ok` (kept from the stub of older firmware, which sent only this field)
+          example: ok
+        state:
+          type: string
+          enum: [idle, connecting, connected, failed]
+          description: |
+            - `idle`: the station is stopped or has not tried yet (also while the radio is off between two
+              wake-ups, and in AP mode before any attempt).
+            - `connecting`: an attempt is running, automatic retries included. It ends in `connected` or
+              `failed` within about 40 s (the firmware gives up then, with `timeout` or `no_ip`).
+            - `connected`: the station has an IP address.
+            - `failed`: the last attempt ended without a link. `reason` and, most of the time, `reason_code`
+              say why. The state stays until the next attempt.
+          example: connected
         connected:
           type: boolean
+          description: "`true` exactly when `state` is `connected`"
           example: true
         ssid:
           type: string
+          description: Network joined, being joined, or tried last. Absent when no network is saved.
           example: "MyNetwork"
+        ip:
+          type: string
+          description: IPv4 address of the station. Only when `state` is `connected`.
+          example: "192.168.1.42"
         rssi:
           type: integer
-          description: Signal strength in dBm
+          description: Signal strength in dBm. Only when `state` is `connected`.
           example: -62
-        status:
+        reason:
           type: string
-          description: Only field returned by the current stub
-          example: ok
+          enum: [wrong_password, network_not_found, timeout, no_ip, other]
+          description: |
+            Why the last attempt failed. Only when `state` is `failed`. A small stable set; the raw code is
+            in `reason_code`.
+            - `wrong_password`: the access point refused the credentials (authentication or 4-way handshake
+              failed). This is the most likely cause of such a refusal, not a certainty: an access point that
+              filters devices gives the same answer.
+            - `network_not_found`: no access point with this name answered.
+            - `timeout`: no result within the time limit, or the beacons of the access point were lost.
+            - `no_ip`: the link was established but no address was obtained.
+            - `other`: any other code; look at `reason_code`.
+          example: wrong_password
+        reason_code:
+          type: integer
+          description: |
+            Raw reason (`wifi_err_reason_t` of ESP-IDF) of the disconnection event that explains `reason`:
+            the last event of the attempt, or the first authentication failure when there was one (on a WPA3
+            network a wrong password alternates 202 `AUTH_FAIL` and 205 `CONNECTION_FAIL`). Only when `state`
+            is `failed` and the firmware saw such an event (absent for a `timeout` or `no_ip` without any
+            event). For diagnosis; do not branch on it, use `reason`.
+          example: 202
 
     WidgetAction:
       type: integer
