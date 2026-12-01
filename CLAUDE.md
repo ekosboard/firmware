@@ -376,8 +376,9 @@ On `feat/board-recovery`, API 0.7.0 (no contract change). Tested on 2026-12-01 o
   plus `2-9`), rejection sampling, WPA2-PSK, channel 1, 4 clients. Kept in NVS, namespace `ap_setup`, key `password` (its own
   namespace, so that the "network and access" reset can leave it alone), created the first time the access point is needed,
   written and read back before the access point starts or a screen shows it. Identical after a reset, a power cut and an
-  app-only reflash (*seen*), never logged (*seen*, 0 occurrences in the captured logs). `ap_identity_regenerate()` is for the
-  factory reset (slice 2b); nothing calls it. The password is drawn after the station is started
+  app-only reflash (*seen*), never logged (*seen*, 0 occurrences in the captured logs). `ap_identity_regenerate()` is still not
+  called: the factory reset (slice 2b) erases the key instead, so that the next opening draws a new one with the radio
+  running (see "Gestures and resets"). The password is drawn after the station is started
   (`wifi_sta_is_started()`): `esp_random()` is a true random source only while the radio runs.
 - **Screen**: `draw_screen_wifi_pairing()` (the designed `system/wifi_pairing.c`: SSID, password, QR). Its PASSWORD column moved
   from x 269 to 298 for the longer name. Legible and not cut (*seen*). Old `wifi_config.c` is no longer called.
@@ -401,7 +402,65 @@ On `feat/board-recovery`, API 0.7.0 (no contract change). Tested on 2026-12-01 o
   after the screen appears, *seen*; a press while the screen is up only loads the next screen, *read*). Not the validated design.
 - **Not tested**: GT911 on a board; two boards in setup mode together (SSIDs differ by construction); a phone that kept the
   old fixed `EKOS-Connect` profile; the `wifi_success` screen after a setup through the access point; a power cut while the
-  password is written; the factory reset (slice 2b).
+  password is written. The factory reset was tested in slice 2b (next section).
+
+## Gestures and resets (slice 2b)
+
+On `feat/board-recovery`, API 0.7.0 (no contract change). Tested on 2026-12-01 on the NEW board (MAC `44:b1:76:c6:0b:b0`),
+**standard variant**, image 2 601 072 bytes (GT911: 2 615 072, compiled only; both +60 KB from the 64 px and 28 px fonts that
+the confirmation screens now use). *seen* = observed on the board, *read* = only in the code.
+
+- **Gesture** (`main/input_chord.c`, decision logic in `main/chord_core.c`, no ESP-IDF call, host test in the notes of the
+  slice). Both switches held **5 s** = "network and access" reset, still held at **15 s** = factory reset (the screen is replaced),
+  measured while held: 5.03 s and 15.05 s after the first sample with both low (*seen*). Then release, and ONE SHORT press
+  (< 500 ms) on the **top button, switch 2, GPIO4** within 15 s confirms; the other button, a longer press, both buttons again,
+  or 15 s without a press cancels (*seen*, each) and the screen that was up is drawn again (a widget screen: 17 s; a system
+  screen such as the pairing one: 4 s). The 15 s start when the screen is on the display AND both buttons are up. One button
+  held alone does nothing (*seen*: 13.9 s and 31.4 s), nor both for 4.4 s (*seen*).
+- **Independent of the input task.** `input_manager_task.c` (classification at release, `handle_switch_1/2`) is unchanged,
+  except one line: `input_event_task` drops an event whose press belongs to a gesture (`input_chord_swallow()`), so the confirm
+  and cancel presses do not also change screen or end the config session (*seen*, `event dropped`). A task of its own
+  (`chord`, 50 ms, priority 5) samples GPIO3/4 always, including while the input task is suspended (from `CONFIG_EXIT` until the
+  end of the wake path of `CONFIG_BEGIN_ISR`, 8 to 28 s after a wake): the hold counts from the wake-up. A second task
+  (`reset_ui`) draws and runs, so the sampling never waits for the e-paper.
+- **From sleep** (*seen*): the power manager no longer waits for the release when BOTH buttons are low at the wake-up
+  (`disable_gpio_wakeup()`: one button alone still waits, as before). Wake at t0, gesture at t0+5.0 s, e-paper basemap restored
+  at t0+7.4 s (`ui_display_ready()`: nothing is drawn before), confirmation on the display at t0+11.4 s. `CONFIG_BEGIN_ISR`
+  waits for the gesture to end (`input_chord_wait_idle()`) before the Wi-Fi wait and the setup screen, and the power manager does
+  not sleep during a gesture.
+- **Boot ghosts.** The two phantom `INPUT_EVENT_LONG_LONG` at every cold boot come from `input_manager_task.c`: `prev_event_type`
+  is zero-initialised and 0 is `INPUT_EVENT_PRESS`, so the first poll sees a release with `press_start_ms == 0` (*read*, not
+  changed, they only log). The detector starts DISARMED at every start and needs both buttons seen released for 300 ms.
+- **OTA**: a hold during an OTA session (`ota_context_get_status().in_progress`) is refused, once, for the whole hold (*seen*,
+  19.7 s with an open session: `gesture refused`, no screen). Config window and setup access point: the gesture works.
+- **What each reset does** (`main/board_reset.c`, header `board_reset.h`). Nothing is erased when the user confirms: the code
+  writes a marker (NVS namespace `board_reset`, key `pending` 1 or 2, key `tries`), shows "Resetting...", and restarts.
+  `board_reset_resume_pending()`, first thing in `app_main()` after the LittleFS mount and before any task, does the erase and
+  clears the marker last (*seen*: all steps in about 0.1 s at boot + 1.6 s). Steps, each idempotent: `network_status` -1 (the
+  board comes up "not configured" and opens its setup AP by itself, the first-boot path), `wifi_info` namespace erased, the
+  Wi-Fi driver's own cache (`nvs.net80211`, which keeps a copy of the SSID and password) erased, authentication `DISABLED` with
+  a new token (`nvs_auth_config_set_defaults`: `esp_random()` without the radio, like the first-boot token). Factory reset
+  adds: active screen 0, `ap_setup/password` erased (a new one is drawn at the next opening: *seen*, new fingerprint, phone
+  with the old password refused), `device_name` "EKOS" and `hostname` "ekos.local" (what `device_info_load()` falls back to; a
+  board without a production serial used to get `EKOS-<MAC>`), every file of `instance/`, the `widget_index_screen_N.json`
+  lists, `screens_schedule.json` and `.tmp` leftovers (`lfs_erase_user_data()`; `.gitkeep` and `template/` stay). Never touched:
+  `device_info/serial` (written at production), `fw_version`, the PHY calibration, `ektest` (production test firmware).
+  A reset that fails 5 boots in a row is given up (marker dropped, logged).
+- **Seen**: network reset keeps the name, widgets, schedule and the AP password (same NVS fingerprint, same `nvs.net80211`
+  AP entries, phone joined); forgets the network; new token, mode `disabled`; setup through the AP afterwards works. Factory
+  reset: name `EKOS`, no widget, no schedule, serial and calibration intact, 6 templates "up to date". Power cuts: on the
+  confirmation screen (nothing erased); after the marker, before the restart; in the middle of the LittleFS erase (3 files
+  removed): each time the next boot finished the reset, no boot loop. Two more interruptions were RTS resets, not power cuts
+  (opening the serial port resets this board): after `network_status`, and before the marker is cleared.
+- **Not tested**: GT911 on a board; a battery board; a production serial `EK-nnnn` (the board had `S3-<MAC>`; the code never
+  writes it, and the name staying `EKOS` shows `device_info` was not regenerated); a hold that is still on when the input task
+  resumes (the swallow rule, *read* and host-tested); a gesture during a timer wake, the first boot or the Wi-Fi wait of a slow
+  router; two boards; the reset giving up after 5 tries; a power cut INSIDE one NVS write.
+- **Temporary test build** for the cuts: pauses of 150 s at each point, patch kept outside the repo
+  (`~/ekos-recovery/s2b/tools/cut-test-TEMP.patch`), never in a commit.
+- Found on the way, not from this slice: a widget placed on a screen that is not the active one and never drawn
+  (`simple_date` on screen 0, active screen 1) panics at the first update cycle (`widget_date_update`, `simple_date.c:126`,
+  `child` NULL), like the erase-undrawn-widget panic of "Known issues".
 
 ## Commits
 
