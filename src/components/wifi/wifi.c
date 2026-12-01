@@ -49,6 +49,10 @@ void clean_stop_wifi(void)
 
 void clean_start_wifi(void)
 {
+    /* A new Wi-Fi session: what the previous one left in the event group (the power manager clears it when it
+     * stops the Wi-Fi, this makes it true by construction) must not end the wait of whoever waits for this one. */
+    xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
+
     init_wifi_config();
     esp_netif_sta = esp_netif_create_default_wifi_sta();
     esp_netif_set_default_netif(esp_netif_sta);

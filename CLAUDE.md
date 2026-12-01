@@ -236,9 +236,9 @@ start`) and is unreachable until woken. Press one of the two switches to wake it
 `CONFIG_BEGIN_ISR`, then the HTTP server starts). The config session lasts `timeout_ms`
 (3 600 000 ms, see `GET /api/system/config/timeout`; `POST .../timeout/extend` restarts it), and
 `POST /api/system/config/complete` ends it at once. A board with no stored wifi stays in config
-state in AP mode instead. Exception since slice 2: when the station is not connected 10 s after
-the press, the board opens its setup access point and the session lasts 5 minutes, not an hour
-(see "Setup access point"). Plan tests inside one session.
+state in AP mode instead. Exception since slice 2: when the station has not connected after the
+wait (up to 20 s, ended at once by a definitive failure), the board opens its setup access point
+and the session lasts 5 minutes, not an hour (see "Setup access point"). Plan tests inside one session.
 
 One press keeps the HTTP server up for about an hour, not 35 s: on 2026-11-29 `timeout_ms` was
 3 600 000 and `remaining_ms` 3 549 236 shortly after a press; the 35 s is only the delay before light
@@ -382,9 +382,15 @@ On `feat/board-recovery`, API 0.7.0 (no contract change). Tested on 2026-12-01 o
 - **Screen**: `draw_screen_wifi_pairing()` (the designed `system/wifi_pairing.c`: SSID, password, QR). Its PASSWORD column moved
   from x 269 to 298 for the longer name. Legible and not cut (*seen*). Old `wifi_config.c` is no longer called.
 - **Opening (O4).** First boot of a board that never joined a network: opens by itself, as before (*seen*). After a failure,
-  on a press only: `CONFIG_BEGIN_ISR` waits 10 s for the station; if `wifi_link` is not CONNECTED, `wifi_ap_open()` opens
-  AP+STA, drops the attempt, shows the screen and the window is `SETUP_AP_WINDOW_MS` = 5 min, extended by
-  `timeout/extend` (*seen*). Station connected: nothing changes (*seen*). A boot or a timer wake with a wrong password opens
+  on a press only: `CONFIG_BEGIN_ISR` waits for the station, at most `SETUP_STA_WAIT_MS` = 20 s, and stops at the first
+  `WIFI_STA_CONNECTED_BIT` or `WIFI_STA_FAIL_BIT` (retries used up; both bits are cleared when the Wi-Fi starts); if `wifi_link`
+  is not CONNECTED then, `wifi_ap_open()` opens AP+STA, drops the attempt if it is still running, shows the screen and the
+  window is `SETUP_AP_WINDOW_MS` = 5 min, extended by `timeout/extend` (*seen*). Measured from `CONFIG_BEGIN_ISR` (about 8 s
+  after the GPIO wake, e-paper restore included; log: `station <state> after N ms of waiting`): connected 1.6 s on the home
+  network; wrong password: failure 8.6 s, AP open 8.6 s, screen 12.5 s; router absent: 6 scans, failure 14.5 s, AP open
+  14.5 s, screen 18.4 s; hotspot switched on late: joined at 9.3 s and at 13.5 s with no access point (*seen*). The patience
+  for an absent router is the retries (6 x 2.4 s), not the 20 s: the cap only covers a slow association or DHCP. A board with
+  no saved network never starts an attempt, so it should wait the whole 20 s (*read*, not tried). Station connected: nothing changes (*seen*). A boot or a timer wake with a wrong password opens
   nothing (*seen*). While the access point is open the station is on hold (`wifi_event_hold_sta()`: no connect, no retry);
   `PUT /wifi/connect` releases it.
 - **End of the window** (`CONFIG_EXIT`): `wifi_stop_ap()` goes back to station only; a station not connected tries the saved

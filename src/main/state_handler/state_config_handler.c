@@ -75,16 +75,24 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
         case CONFIG_BEGIN_ISR:
         {
             ESP_LOGI("CONFIG_BEGIN_ISR", "");
+            /* Waits for the end of the attempt that clean_start_wifi() started: connected, or failed for good
+             * (retries used up), whichever comes first, but not more than SETUP_STA_WAIT_MS (the attempt is then
+             * dropped by wifi_ap_open()). Both bits are clear when the Wi-Fi starts, so an old one cannot end
+             * the wait at once. */
+            TickType_t wait_start = xTaskGetTickCount();
             xEventGroupWaitBits(
                     s_wifi_event_group,
-                    WIFI_STA_CONNECTED_BIT,
+                    WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT,
                     pdFALSE,
-                    pdTRUE,
-                    pdMS_TO_TICKS(10000));
+                    pdFALSE,
+                    pdMS_TO_TICKS(SETUP_STA_WAIT_MS));
 
             uint32_t window_ms = DEFAULT_TIMEOUT_MS;
             wifi_link_info_t link;
             wifi_link_get(&link);
+            ESP_LOGI("CONFIG_BEGIN_ISR", "station %s after %lu ms of waiting",
+                    wifi_link_state_str(link.state),
+                    (unsigned long)((xTaskGetTickCount() - wait_start) * portTICK_PERIOD_MS));
             if (link.state != WIFI_LINK_CONNECTED)
             {
                 /* A press on a switch, and the saved network was not joined within the wait (router off,

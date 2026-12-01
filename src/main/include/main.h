@@ -22,6 +22,10 @@
 // Setup window: a press on a switch wakes a board that cannot join its network, which then opens its setup
 // access point for this long (POST /api/system/config/timeout/extend gives the same time again)
 #define SETUP_AP_WINDOW_MS (5 * 60 * 1000)
+// How long CONFIG_BEGIN_ISR waits for the station before it opens the setup access point. It stops earlier when
+// the attempt ends for good (WIFI_STA_CONNECTED_BIT, or WIFI_STA_FAIL_BIT once the retries are used up), so a
+// wrong password or a router that is off does not wait the whole time, and a slow router has time to answer
+#define SETUP_STA_WAIT_MS (20 * 1000)
 
 // Without a valid time (the Wi-Fi was never joined since the boot) the update manager asks for a Wi-Fi attempt
 // at a wake of its own: first after TIME_RETRY_FIRST_MS, then twice as late each time up to TIME_RETRY_MAX_MS
