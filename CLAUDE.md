@@ -333,6 +333,35 @@ How the OTA was tested end to end (2026-11-30, GT911 board, IDF 6.0.1), to repea
   `/api/system/config/ping`). The window of 5 minutes after the reboot is the time to run the checks.
 - Serial capture: see "Serial log" (and its caveat on the reset).
 
+## Board recovery (Wi-Fi not reachable at boot), slice 1
+
+On `feat/board-recovery`, API 0.7.0, tested on the GT911 board on 2026-11-30 (GT911 image only; the
+standard variant compiles but never ran on a board). Marked *seen* (observed on the board) or *read*.
+
+- Boot with a saved network that cannot be joined (`INIT_WIFI_CHECK`, `WIFI_STA_FAIL_BIT`, 23 to 29 s after
+  boot): nothing is erased, `network_status` and the credentials are untouched, no access point is
+  opened. The board draws the "No Wi-Fi" screen (`draw_screen_wifi_failed()`, saved SSID and one line of
+  reason), keeps it `WIFI_FAILED_SCREEN_HOLD_MS` (30 s, or until a switch press loads another screen), then
+  posts `INIT_END`: the normal cycle runs and the board sleeps (*seen*). Log: `INIT_WIFI_CHECK: STA FAIL:
+  <reason> (code N), the saved network is kept`.
+- Without a valid time (`widget_schedule_time_is_synced()` false: the Wi-Fi was not joined since the power
+  came) the screen scheduler no longer stops the cycle: it notifies the update manager, which asks for a Wi-Fi
+  attempt at its next wake, after 5, then 10, 20, 40, 60 minutes (`TIME_RETRY_*` in `main.h`; 300 000,
+  600 000, 1 200 000 ms *seen*). When the Wi-Fi comes back, SNTP runs, the cycle waits for it, then the
+  board wakes again 1 s later to redo the delays and the screen schedule with the real time (*seen* with
+  a phone hotspot switched on after the failure). A press on a switch wakes the board and the exit of the
+  config state puts it back to sleep (*seen*; it was a dead end before).
+- The state of the station is `wifi_link.c` (`GET /api/system/wifi/status`): `idle|connecting|connected|failed`,
+  `reason` and the raw `reason_code`. Codes *seen*: wrong password on the WPA3 home network 202 and 205
+  alternate; on a phone hotspot 202/205 or 2/205; absent network 201. `wrong_password` is any
+  authentication-class code during the attempt (205 alone is not one). A watchdog of 40 s ends an attempt
+  that never ends (`timeout`, or `no_ip`): *read*, not seen.
+- `PUT /api/system/wifi/connect` returns at once (`connecting`) and the HTTP task stays free (*seen*, in
+  AP mode; the radio stalls the AP for about 2 s at each scan). Its result is written to `network_status` when
+  the attempt ends, as before: a failed `PUT connect` makes the next boot open the access point (*seen*).
+  `status` is only reachable when the board has an address: in AP mode, or on a network.
+- Opening the serial port reset the board again on 2026-11-30 (20:35); reset explicitly and wait.
+
 ## Commits
 
 Conventional Commits, in English: `type(scope): imperative subject`, lowercase, about 100
@@ -436,8 +465,9 @@ than the JSON `{"error": ...}` the spec describes. The Bearer auth endpoints and
 were missing at `fb1fc76` (404) are implemented since: `check_auth()` runs in every dispatcher and
 the open routes match the spec; this is on `dev`/`main` after the v0.3.0 tag, not in v0.3.0.
 `firmware_version` now comes from the application description (same value as
-`ota/info.current_version`, since v0.3.0). Still true in the code of `df97d4c`:
-`GET /api/system/wifi/status` is a stub; `GET /api/ui/widgets/available` returns template *file
+`ota/info.current_version`, since v0.3.0). Still true in the code of `df97d4c`
+(`GET /api/system/wifi/status`, a stub then, answers for real since API 0.7.0 on `feat/board-recovery`,
+see "Board recovery" below): `GET /api/ui/widgets/available` returns template *file
 names* (`simple_date.json`) and `/api/ui/widgets/{name}` needs that exact name, both served as
 `text/html`; `GET /api/ui/widgets/shown` returns the same list as `available`;
 `PUT /api/ui/widgets` always reports `"success_count":0` even when widgets were drawn. Check the
@@ -522,8 +552,9 @@ handle on error paths; it does not add a `cJSON_IsString` check.
   panics the board (`LoadProhibited`, `nvs_set_str(NULL)` from `nvs_wifi_write_credential`); it
   reboots by itself 5 s later with the NVS intact. `wifi/switch` has the same unchecked
   `valuestring` use. Both handlers also never free the request body.
-- `PUT /api/system/wifi/connect` while already on the stored network sends `200` and then a second
-  `500` response on the same connection. `POST /api/system/wifi/switch` to an unreachable network
+- `PUT /api/system/wifi/connect` while already on the stored network sent `200` and then a second
+  `500` response on the same connection (measured on `fb1fc76`; since API 0.7.0 it answers `200` once
+  and no longer blocks the HTTP task). `POST /api/system/wifi/switch` to an unreachable network
   takes about 20 s (HTTP down), then falls back to the stored network; the NVS is only rewritten
   on success.
 - Hostile-input tests on `fb1fc76` (board in config mode, then in AP mode with an empty NVS), each
@@ -535,7 +566,8 @@ handle on error paths; it does not add a `cJSON_IsString` check.
     non-active screen (`lv_obj_delete(NULL)` in `widget_simple_date_erase`).
   - No crash: `action` outside 0..2, extreme widget positions and sizes (including `INT_MAX`),
     wrong types in widget fields, 50 widgets in one request, 30 idle connections, malformed
-    headers, an 8 MB body. `PATCH device-info` with a numeric `device_name` answers 200.
+    headers, an 8 MB body. `PATCH device-info` with a numeric `device_name` answered 200 (since API 0.7.0
+    a `device_name` that is not a string of 1 to 31 bytes answers 400).
   - `wifi/credentials` and `wifi/switch` never free the request body: 20 requests of 20 KB leak
     about 400 KB of PSRAM each, and a few multi-MB bodies take PSRAM from 8.2 MB to 2.1 MB until
     the next reboot.
