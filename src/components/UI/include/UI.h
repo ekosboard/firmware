@@ -74,6 +74,25 @@ extern "C" {
     uint8_t         *epd_get_basemap(void);
 
     ////////////////////////////////////////////////////////////////////////////////
+    //  DISPLAY STATE
+    ////////////////////////////////////////////////////////////////////////////////
+    /* False from the moment the power manager takes the e-paper to sleep until it has restored its basemap after the
+     * wake-up: nothing may be drawn in between (the restore takes about 8 s). True at the start. */
+    void            ui_display_set_ready(bool ready);
+    bool            ui_display_ready(void);
+
+    /* A "modal" screen (the confirmation of a reset) owns the display: while it is up, notify_screen_manager() takes
+     * no request and the pairing / "Wi-Fi failed" screens wait for it to end (ui_modal_wait_end), so that nothing
+     * replaces a warning the user has to answer. ui_modal_begin() remembers the screen that is on the display.
+     * ui_modal_end() releases the display; it returns true when the screen that was under it was a system screen
+     * that is still alive and has been loaded again (the caller waits for the flush), and false when it was a
+     * widget screen: the caller redraws the active screen through the screen manager. */
+    void            ui_modal_begin(void);
+    bool            ui_modal_active(void);
+    bool            ui_modal_end(void);
+    void            ui_modal_wait_end(uint32_t timeout_ms);
+
+    ////////////////////////////////////////////////////////////////////////////////
     //  DRAW
     ////////////////////////////////////////////////////////////////////////////////
     void            fullscreen_qrcode(const char *data);
@@ -90,6 +109,12 @@ extern "C" {
     void            draw_screen_wifi_success(const char *data);
     void            draw_screen_wifi_failed(const char *ssid, const char *reason);
     bool            screen_wifi_failed_is_shown(void);
+    /* Confirmation of a reset (UI_RESET_*), built and loaded like the other system screens; the caller waits for
+     * the flush. Not the designed screen (ws#4 is open). */
+#define UI_RESET_NETWORK        1
+#define UI_RESET_FACTORY        2
+#define UI_RESET_RESTARTING     3
+    void            draw_screen_reset_confirm(int mode);
     void            draw_splash_screen(void);
     void            splash_screen_set_wifi_state(const char *ssid);
 

@@ -94,6 +94,15 @@ void screen_manager_task(void *pvParameters)
 /*     - None */
 void notify_screen_manager(uint8_t action, uint8_t screen_id)
 {
+    /* A reset confirmation owns the display (ui_modal_begin): nothing replaces it. The screen that was there is
+     * drawn again when it ends, whatever was asked in between. */
+    if (ui_modal_active())
+    {
+        ESP_LOGW("SCREEN_MANAGER_TASK", "request %u for screen %u dropped: a reset confirmation is on the display",
+                (unsigned)action, (unsigned)screen_id);
+        return;
+    }
+
     uint32_t notification_value = screen_id | (action << 8);
     TaskHandle_t screen_manager_task_handle = xTaskGetHandle("screen_manager_task");
     if (screen_manager_task_handle != NULL)
