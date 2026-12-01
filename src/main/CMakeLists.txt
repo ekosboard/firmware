@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS 
     "main.c"
+    "board_reset.c"
     "input_manager_task.c"
     "widget_manager_task.c"
     "power_manager_task.c"

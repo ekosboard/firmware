@@ -1,4 +1,5 @@
 #include "main.h"
+#include "board_reset.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "filesystem_interface.h"
@@ -23,6 +24,10 @@ void app_main(void)
      * does nothing. */
     if (mount_lfs() != ESP_OK)
         ESP_LOGE("APP_MAIN", "LittleFS mount failed");
+
+    /* A reset the user confirmed with the two-button gesture and that a power cut interrupted is finished here, before
+     * any task exists: the screen scheduler reads its schedule from LittleFS as soon as it starts. */
+    board_reset_resume_pending();
 
     xTaskCreate(power_manager_task,
             "power_manager_task",
