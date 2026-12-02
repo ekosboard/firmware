@@ -51,7 +51,7 @@ esp_err_t wifi_init_sta(void)
         ESP_LOGI(TAG, "ERREUR: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
-    ESP_LOGI(TAG, "READ: SSID: %s\tPASS:%s", wifi_config.sta.ssid, wifi_config.sta.password);
+    ESP_LOGI(TAG, "READ: SSID: %s", wifi_config.sta.ssid);
     /* No ESP_ERROR_CHECK: a stored value the driver refuses (a password it finds too short, say) must
      * not make the board abort at every boot. */
     err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
@@ -103,13 +103,13 @@ esp_err_t wifi_start_sta(void)
 
     if (bits & WIFI_STA_CONNECTED_BIT)
     {
-        ESP_LOGI(TAG, "Connected to ap SSID:%s password:%s", wifi_config.sta.ssid, wifi_config.sta.password);
+        ESP_LOGI(TAG, "Connected to ap SSID:%s", wifi_config.sta.ssid);
         nvs_setup_state_write_network_status(STA_CONNECTED);
         return ESP_OK;
     }
     else if (bits & WIFI_STA_FAIL_BIT)
     {
-        ESP_LOGI(TAG, "Failed to connect to SSID:%s, password:%s", wifi_config.sta.ssid, wifi_config.sta.password);
+        ESP_LOGI(TAG, "Failed to connect to SSID:%s", wifi_config.sta.ssid);
         /* network_status is left alone: a failure does not make the board open its setup access point
          * by itself at the next boot (see api_connect_done() in wifi_link.c). */
         return ESP_FAIL;
