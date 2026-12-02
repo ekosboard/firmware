@@ -197,9 +197,10 @@ Opening the port reset the board on 2026-11-29 (CH340 DTR/RTS), so a read showed
 2026-11-30 (reading with the `pyserial` of the IDF environment, zsh alias `get_idf_v6-0-1`, so
 `zsh -ic`) opening the port did NOT reset it: the uptime kept counting (18 374 s). Both are
 observations; the cause of the difference was not looked into. Do not count on either: to be sure
-of a fresh boot, reset explicitly as in the script above. The boot
-log prints the stored wifi password in clear (`wifi STA_mode: READ: SSID: ... PASS:...`): never
-paste or commit raw logs.
+of a fresh boot, reset explicitly as in the script above. Images older than
+`fix/api-auth-methods` print the stored wifi password in clear in the boot log (`wifi STA_mode: READ:
+SSID: ... PASS:...`), the content of every file `write_file_lfs()` writes (widget instances with their API
+keys) and each key and value of a `PUT /api/ui/widgets`: never paste or commit raw logs of such an image.
 
 Boot lines worth checking: `App version`, `OTA_VALIDATION: running image: ota_0, state VALID`,
 `MOUNT LittleFS: mounted in N ms`, `MOUNT LittleFS: N widget template files in /littlefs/template`
@@ -525,9 +526,11 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
   is none before the first PUT (log: `no instance yet, template defaults`). ERASE keeps it. A `config`
   key that the template does not declare, or marks `internal`, is ignored with a
   `widget_list: <name>: ignoring config key '<key>'` warning (seen on 2026-11-29, also with the payload
-  shape the mobile app sends, replayed with curl). `write_file_lfs()` prints the whole content of
-  the files it writes, instances with their API keys included, on the serial port (seen on 2026-11-29);
-  the `PUT` handler prints each key and value (read in `widgets.c`).
+  shape the mobile app sends, replayed with curl). Before `fix/api-auth-methods`,
+  `write_file_lfs()` printed the whole content of the files it writes, instances with their API keys included, on
+  the serial port (seen on 2026-11-29), and the `PUT` handler each key and value; now the first prints the path and
+  the size (`WRITE LFS: Path: ... (N bytes)`) and the second `config key '<key>' = *** (N bytes)`, never a value
+  (read in the code, built, not seen on a board).
 - Add a widget: from `src/components/widgets/scripts/`, `./create_widget_file.sh <name>` creates
   `include/widget/<name>.h`, `widget/<name>.c` and `src/littlefs/template/<name>.json` from `template.h`,
   `template.c` and `template.json` (the template is schema 1 with an empty `settings` list; read in the
@@ -560,6 +563,21 @@ by `src/components/HTTP_server/api_version.cmake`; the configure step FAILS if i
 send them, so the app must treat them as absent. Seen on the GT911 board on 2026-11-30:
 `"api_version":"0.6.0","touch":true`. Not done: the sensor list of fw#37 (BME280, BME690); fw#37 stays
 open for it.
+
+Access control (`fix/api-auth-methods`, #34, no change of `info.version`: 0.7.0 is not released). The rule is
+per route AND per method, in one table, `components/HTTP_server/utils/http_auth_policy.c` (no ESP-IDF call,
+checked on the host), applied by `http_auth_guard()` (`http_auth.c`), the first call of the five dispatchers
+and of `widgets_put_handler` (the only handler registered on its own besides the CORS `OPTIONS` one). Anything
+not in the table needs the token (default deny). In the table: `GET config/ping`, `GET config/device-info` and
+`GET wifi/scan` always open; `POST wifi/credentials` and `PUT wifi/connect` need no token when the auth mode is
+disabled (`check_auth()`) or when the request comes in on the open setup access point
+(`request_on_setup_ap()`: `wifi_ap_get_addr()` says the AP is open, the socket's local address is the AP's
+address and the peer is another host of its subnet; the listening socket is IPv6, so a client appears as
+`::ffff:a.b.c.d`, read in lwIP). `PATCH device-info` and `PUT /api/ui/widgets` need the token. Spec: global
+`security: bearerAuth`, `security: []` on the open GETs, `security: [{}, bearerAuth]` on the two setup routes.
+`GET /api/ui/widgets/{name}` answers `400` unless the name is a plain file name (`widget_name.c`). Read in the
+code, built (both variants), host test of the rule; not run on a board. A route kept open must be added to the
+table AND to `security` in the spec.
 
 State from the audit of 2026-11-06 against spec 0.3.0, run on a board flashed with `fb1fc76`
 (checked on a device) and compared afterwards with the code of `origin/dev` (`df97d4c`) by reading
@@ -597,7 +615,8 @@ None of this was re-run after the merge of the 16 MB table, LittleFS and rollbac
 (`available.c`, `{name}.c`), which now call `read_json_file(path)` without mounting and unmounting
 LittleFS around it. Widgets are now restored from LittleFS (`/littlefs/instance`), not from FATFS.
 
-- **`PUT /api/ui/widgets` bypasses authentication entirely.** `register_widgets()` registers it as
+- **`PUT /api/ui/widgets` bypasses authentication entirely** (fixed on `fix/api-auth-methods`, see "HTTP API
+  contract": `widgets_put_handler` calls `http_auth_guard()` first; not run on a board). `register_widgets()` registers it as
   a *separate* `httpd_uri_t` (`widgets_put_handler` in `widgets.c`) directly on the server, with no
   `check_auth()` call. The dispatcher that does carry the auth check
   (`widgets_dispatcher_handler`) only ever receives GET/DELETE on that prefix. Confirmed live: with
@@ -631,10 +650,10 @@ LittleFS around it. Widgets are now restored from LittleFS (`/littlefs/instance`
   after a wipe): `nvs_auth_config_load()` creates the `auth` namespace with `AUTH_MODE_DISABLED` and
   a fresh random token the first time it is read. With auth disabled (the default), every documented
   route answers normally with no `Authorization` header at all — this is what the mobile app sends.
-  With auth enabled, the open routes match the spec (`ping`, `device-info` GET, `wifi/scan`,
+  With auth enabled, the open routes matched the spec (`ping`, `device-info` GET, `wifi/scan`,
   `wifi/connect`, `wifi/credentials` POST) plus the `PUT /api/ui/widgets` bypass above;
-  `PATCH /config/device-info` is also open in practice because the open-route check matches by URI
-  only, not by method.
+  `PATCH /config/device-info` was also open in practice because the open-route check matched by URI
+  only, not by method (all of it fixed on `fix/api-auth-methods`: per-method table, see "HTTP API contract").
 
 The following, unless marked "re-confirmed" above, were measured on `fb1fc76` only. The code
 involved is byte-identical in `df97d4c`/`fbdab0d`, so they are expected to persist, but were not
@@ -677,7 +696,8 @@ handle on error paths; it does not add a `cJSON_IsString` check.
   - A client that sends `Content-Length: 100` and then stalls blocks the whole HTTP server until
     it closes the socket (`read_http_request_content` loops forever on timeouts).
   - `GET /api/ui/widgets/../screens_schedule.json` serves a file outside the template directory;
-    percent-encoded `..` does not work.
+    percent-encoded `..` does not work (fixed on `fix/api-auth-methods`: `400` unless the name is a plain
+    file name; not run on a board).
   - `POST /ui/screens/active {"screen_id":257}` is accepted and switches to screen 1 (cast to
     `uint8_t` before the range check); `1.5` is accepted as 1.
   - `POST /wifi/credentials` accepts a 40-character SSID (no length check).
@@ -690,7 +710,9 @@ handle on error paths; it does not add a `cJSON_IsString` check.
   `192.168.4.1`), `device-info`
   gets defaults derived from the MAC (`device_name` `EKOS-<MAC>`, `serial` `S3-<MAC>`), and
   `PUT /wifi/connect` still answers 200 `connecting`.
-- The boot log prints the stored wifi password in clear (`components/wifi/STA_mode.c`).
+- The boot log prints the stored wifi password in clear (`components/wifi/STA_mode.c`; the three lines are
+  gone on `fix/api-auth-methods`, the SSID is still printed; the content of the files `write_file_lfs()`
+  writes and the values of a `PUT /api/ui/widgets` (`widgets.c`) are no longer printed either).
 - `W EPD: epd_wait_flush_complete: TIMEOUT` was seen once, about 6 s after `config/complete`
   following the erase of the last widget on the active screen (not seen in other captures).
 
