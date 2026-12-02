@@ -45,6 +45,7 @@ idf_component_register(
     "utils/config_timeout_ctx.c"
     "utils/http_auth.c"
     "utils/http_auth_policy.c"
+    "utils/widget_name.c"
 
     INCLUDE_DIRS 
     "include"
