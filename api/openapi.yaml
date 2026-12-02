@@ -9,15 +9,31 @@ info:
     or its IP address. No cloud dependency — all communication is direct.
 
     ## Authentication
-    Authentication is optional and disabled by default. When enabled, all endpoints
-    except the ones listed below require a Bearer token in the `Authorization` header: `Authorization: Bearer <token>`
+    Authentication is optional and disabled by default. When enabled, every operation except the ones
+    listed below requires a Bearer token in the `Authorization` header: `Authorization: Bearer <token>`.
+    The rule is per route **and per method**: only the operations named here are exempt, any other method
+    on the same path needs the token. A missing or wrong token answers `401`.
 
-    Open endpoints (no token required regardless of auth mode):
+    Open operations (no token required, whatever the auth mode):
     - `GET /api/system/config/ping`
-    - `GET /api/system/config/device-info`
+    - `GET /api/system/config/device-info` (but `PATCH` on the same path needs the token)
     - `GET /api/system/wifi/scan`
-    - `PUT /api/system/wifi/connect`
+
+    Operations that need the token only when the request does not come in on the setup access point
+    (the board's own `EKOS-Connect-XXXX` network, see `PUT /api/system/wifi/connect`) and authentication
+    is enabled:
     - `POST /api/system/wifi/credentials`
+    - `PUT /api/system/wifi/connect`
+
+    Without the token they are accepted when authentication is disabled (the default, and the state a
+    reset from the two switches puts the board back in) or when the request is sent to the board
+    through its setup access point, which is open at the first boot of a board that was never set up
+    and for a few minutes after a deliberate press on a switch when the board cannot join its network. Everything else, `PUT /api/ui/widgets` and `PATCH /api/system/config/device-info` included,
+    needs the token as soon as authentication is enabled.
+
+    Development builds made before this rule was enforced (none was released; they report the same
+    `api_version` 0.7.0) exempted every method of the five routes above and did not check the token on
+    `PUT /api/ui/widgets`; a client must not rely on that.
 
     The token is generated at first boot and displayed in the AP configuration UI.
     It can be retrieved via `GET /api/system/config/auth` while auth is disabled,
@@ -80,6 +96,11 @@ servers:
         default: 192.168.1.100
         description: IP address of the EKOS device
 
+# Every operation needs the Bearer token while authentication is enabled (see "Authentication" above);
+# the operations that do not say so with their own `security`.
+security:
+  - bearerAuth: []
+
 tags:
   - name: config
     description: Device configuration and system state
@@ -105,6 +126,7 @@ paths:
       tags: [config]
       summary: Ping — check device reachability
       operationId: ping
+      security: []
       responses:
         "200":
           description: Device is reachable
@@ -122,6 +144,7 @@ paths:
       tags: [config]
       summary: Get device information
       operationId: getDeviceInfo
+      security: []
       responses:
         "200":
           description: Device info
@@ -136,6 +159,11 @@ paths:
       tags: [config]
       summary: Update device name and/or hostname
       operationId: patchDeviceInfo
+      description: |
+        Needs the Bearer token while authentication is enabled, unlike `GET` on the same path, which is
+        always open. Development builds made before this rule was enforced answered it without a token.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -178,6 +206,8 @@ paths:
                 type: string
                 description: Plain-text message sent by the current firmware (not JSON)
                 example: device_name must be 1 to 31 bytes
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -613,6 +643,7 @@ paths:
       tags: [wifi]
       summary: Scan for available Wi-Fi networks
       operationId: scanWifi
+      security: []
       responses:
         "200":
           description: List of visible SSIDs
@@ -669,6 +700,14 @@ paths:
       tags: [wifi]
       summary: Save Wi-Fi credentials (SSID + password)
       operationId: saveWifiCredentials
+      description: |
+        Token optional (see "Authentication"): accepted without a token when authentication is disabled or
+        when the request comes in on the board's setup access point; with authentication enabled and the
+        request coming from a network, the token is required (`401` otherwise). With a token it works
+        everywhere.
+      security:
+        - {}
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -695,6 +734,8 @@ paths:
           description: Credentials saved
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -725,6 +766,14 @@ paths:
 
         When the station is already connected to the saved network the answer is the same and
         `GET /api/system/wifi/status` says `connected`.
+
+        Token optional (see "Authentication"): accepted without a token when authentication is disabled or
+        when the request comes in on the board's setup access point; with authentication enabled and the
+        request coming from a network, the token is required (`401` otherwise). With a token it works
+        everywhere.
+      security:
+        - {}
+        - bearerAuth: []
       responses:
         "200":
           description: Connection attempt started (the answer comes before the result is known)
@@ -738,6 +787,8 @@ paths:
                     example: connecting
         "400":
           description: No saved credentials found (returned since 0.7.0; before, the board answered 200 and then sent a 500 on the same connection)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -986,6 +1037,11 @@ paths:
       tags: [widgets]
       summary: Draw, update or erase widgets on a screen
       operationId: updateWidgets
+      description: |
+        Needs the Bearer token while authentication is enabled. Development builds made before this rule
+        was enforced did not check it on this route.
+      security:
+        - bearerAuth: []
       parameters:
         - name: screen
           in: query
@@ -1043,6 +1099,8 @@ paths:
                           example: Widget ID not found
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1100,6 +1158,11 @@ paths:
 
         The body is a widget template, schema 1. Clients must ignore the keys they do not know.
         A widget that is not built into the firmware answers `404`.
+
+        `name` is a file name, not a path: only letters, digits, `_`, `-` and `.`, with a `.` only between
+        two other characters (so no `..`, no leading or trailing `.`), at most 63 characters. Anything
+        else, a `/` or `..` included, answers `400` (development builds made before this rule served any
+        file that the path reached under the LittleFS root).
       externalDocs:
         description: JSON Schema of the widget template
         url: schema/widget-template.schema.json
@@ -1107,10 +1170,12 @@ paths:
         - name: name
           in: path
           required: true
-          description: Widget identifier (e.g. `clock`, `weather`)
+          description: Widget template file name, as listed by `GET /api/ui/widgets/available` (e.g. `simple_date.json`)
           schema:
             type: string
-            example: clock
+            maxLength: 63
+            pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+            example: simple_date.json
       responses:
         "200":
           description: Widget JSON template
@@ -1118,6 +1183,8 @@ paths:
             application/json:
               schema:
                 $ref: "schema/widget-template.schema.json"
+        "400":
+          description: The name is not a plain file name (`/`, `..`, a character outside the set above, empty or too long)
         "404":
           description: Widget not found, or not built into this firmware
         "500":
