@@ -151,7 +151,8 @@ static SemaphoreHandle_t write_lock(void)
 /*     - ESP_FAIL: Failed to write data to the file. */
 esp_err_t write_file_lfs(const char *path, char *data)
 {
-    ESP_LOGI("WRITE LFS", "Path: %s\nData:%s", path, data);
+    /* Not the content: instances hold API keys and passwords, and the serial port is read by anyone. */
+    ESP_LOGI("WRITE LFS", "Path: %s (%u bytes)", path, (unsigned)strlen(data));
 
     char tmp_path[MAX_PATH_LEN + 8];
     int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
