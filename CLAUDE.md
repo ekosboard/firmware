@@ -564,20 +564,35 @@ send them, so the app must treat them as absent. Seen on the GT911 board on 2026
 `"api_version":"0.6.0","touch":true`. Not done: the sensor list of fw#37 (BME280, BME690); fw#37 stays
 open for it.
 
-Access control (`fix/api-auth-methods`, #34, no change of `info.version`: 0.7.0 is not released). The rule is
-per route AND per method, in one table, `components/HTTP_server/utils/http_auth_policy.c` (no ESP-IDF call,
-checked on the host), applied by `http_auth_guard()` (`http_auth.c`), the first call of the five dispatchers
-and of `widgets_put_handler` (the only handler registered on its own besides the CORS `OPTIONS` one). Anything
-not in the table needs the token (default deny). In the table: `GET config/ping`, `GET config/device-info` and
-`GET wifi/scan` always open; `POST wifi/credentials` and `PUT wifi/connect` need no token when the auth mode is
-disabled (`check_auth()`) or when the request comes in on the open setup access point
-(`request_on_setup_ap()`: `wifi_ap_get_addr()` says the AP is open, the socket's local address is the AP's
-address and the peer is another host of its subnet; the listening socket is IPv6, so a client appears as
-`::ffff:a.b.c.d`, read in lwIP). `PATCH device-info` and `PUT /api/ui/widgets` need the token. Spec: global
-`security: bearerAuth`, `security: []` on the open GETs, `security: [{}, bearerAuth]` on the two setup routes.
-`GET /api/ui/widgets/{name}` answers `400` unless the name is a plain file name (`widget_name.c`). Read in the
-code, built (both variants), host test of the rule; not run on a board. A route kept open must be added to the
-table AND to `security` in the spec.
+Access control (`fix/api-auth-methods`, #34, then D1 on `fix/auth-d1-and-layout-redraw`; no change of `info.version`:
+0.7.0 is not released). The rule is per route AND per method, in one table,
+`components/HTTP_server/utils/http_auth_policy.c` (no ESP-IDF call, checked on the host), applied by
+`http_auth_guard()` (`http_auth.c`), the first call of the five dispatchers and of `widgets_put_handler` (the only
+handler registered on its own besides the CORS `OPTIONS` one). Anything not in the table needs the token (default
+deny). In the table, always open: `GET config/ping`, `GET config/device-info` and `GET wifi/scan`; nothing else.
+D1 (Raphaël, 2026-12-02): there is NO exemption for the setup access point. While the auth mode is disabled
+`check_auth()` lets everything through, so a fresh board, or one reset from its switches, is set up through its
+access point with no token; once authentication is enabled `POST wifi/credentials`, `PUT wifi/connect`,
+`PATCH device-info` and `PUT /api/ui/widgets` answer 401 without the token, on the access point as on the home
+network. A board with authentication enabled, a lost token and a lost network is recovered by the two-switch
+gesture (5 s, then one short press on the top switch): the "network and access" reset puts the authentication
+back to `DISABLED` with a new token (`board_reset.c`, read; seen on the other board in slice 2b). The code that
+told the access point from the home network (`wifi_ap_get_addr()`, `request_on_setup_ap()`) is gone. Spec:
+global `security: bearerAuth`, `security: []` on the three open GETs, nothing else. `GET /api/ui/widgets/{name}`
+answers `400` unless the name is a plain file name (`widget_name.c`). Built (both variants), host test of the rule
+(`test_auth_policy.c`: 0 failure). Seen on the desk GT911 board on 2026-12-02, image installed with esptool (the
+standard variant did not run on a board): with authentication enabled, through the home network, 98 requests
+(112 with the destructive ones: `reboot`, `ota/*`, `config/complete`, ...) answered as the table says, 0 failure
+(no token and a wrong token: 401 everywhere except the three open GETs); through the setup access point, 25 of 25
+(`credentials` and `connect` included: 401 without the token, 400/200 with it); authentication disabled: 23 of 23
+(everything passes, `..` and `%2e%2e` give 400); `PATCH device-info` and `PUT /api/ui/widgets` without a token
+answer 401 and change nothing (the old bypass script); the safe cases of the hostile suite (h01 to h13) without a
+token end in a 401 (one finding, already known: a query string on `ping` gives 401 instead of 404). 100 cold boots, 0 panic. Log hygiene:
+no password, token or API key in the captured boot and PUT logs. Recovery: a board whose authentication was
+enabled, with a lost network, was reset by the maintainer's 5 s two-switch gesture, opened its access point with
+authentication `disabled` and a new token, and the setup through the access point worked with no token (the guard
+rail of D1). Not played: the 15 s factory reset, the standard variant on a board. A route kept open must be added
+to the table AND to `security` in the spec.
 
 State from the audit of 2026-11-06 against spec 0.3.0, run on a board flashed with `fb1fc76`
 (checked on a device) and compared afterwards with the code of `origin/dev` (`df97d4c`) by reading
@@ -602,6 +617,40 @@ that draws answers `{"success_count":0,"failed_updates":[]}`, one for a widget t
 answers `failed_updates: [{"id":"foobar","reason":"Widget ID not found"}]`; `GET /api/ui/screens/layout`
 still returns every setting of a widget, `internal` ones and API keys included, in clear.
 
+## Widgets and the display after the setup wizard (fw#70)
+
+Cause, read in the code (branch `fix/auth-d1-and-layout-redraw`): `PUT /api/ui/widgets` queues the widgets and
+`widget_manager_task` draws each one into the LVGL screen of its own screen (`display.screen[N].lv_screen`) under
+`lvgl_lock`. LVGL only sends to the e-paper the screen that is **loaded** (`lv_screen_active()`). The system screens
+(`draw_screen_wifi_pairing()`, `draw_screen_wifi_failed()`) build a screen of their own and load it, and
+`draw_screen_wifi_success()` ("Wi-Fi connected", after the wizard) draws on that same screen; the widget screen is only
+loaded by `draw_active_screen()` at `CONFIG_EXIT` (and `CONFIG_BEGIN_POST_UPDATE`), i.e. when the board goes back to
+IDLE. Between the end of the wizard and that point the widgets exist (layout, JSON lists) but the display keeps the setup
+screen. `POST /api/ui/screens/refresh` did not help either: it invalidates the widget screen, which is not loaded.
+
+Fix: when the widget queue has been empty for 300 ms (`BATCH_QUIET_MS`) after updates of the active screen, and that
+screen is not the one LVGL shows, `widget_manager_task` sends `SCREEN_ACTION_SHOW` to the screen manager
+(`lvgl_show_screen()`: draw the missing widgets, `lv_screen_load()`, then the full refresh of
+`lvgl_force_refresh_screen()`); `POST /api/ui/screens/refresh` sends the same action for the active screen. Nothing is
+done when the active screen is already on the display (LVGL refreshes the changed areas by itself) or when a reset
+confirmation owns the display (`ui_modal_active()`). No contract change: same requests, same answers.
+
+Board test, 2026-12-02, desk GT911 board, image installed by OTA. The wizard itself was not replayed: a TEMPORARY hook
+(never committed, patch outside the repo) draws `draw_screen_wifi_pairing("FW70-TEST", ...)` at the start of the config
+state, which puts a system screen on the display as the wizard does. With the fix, a `PUT` that erases `simple_date` on
+the active screen 0 logs `screen 0 changed while another screen is on the display: showing it` 0.6 s after the request,
+then `SCREEN_MANAGER_TASK: Screen id: 0` and the full e-paper refresh (`update_display` twice, the last flush 11 s after
+the request). A second `PUT` that draws it again, with the widget screen now on the display, logs no `showing it` and
+gives the usual partial refresh. On the display (maintainer watching the board): after the erase the pairing screen
+was replaced by the widget screen (the weather widget alone), and the date appeared at the second `PUT`. Without the
+fix (same hook, image installed before): the pairing screen was still on the display after a `PUT` of `simple_date`.
+`POST /api/ui/screens/refresh` was not tested separately (same action, read in the code).
+
+Also seen while reading, not changed: `MAX_WIDGETS_QUEUE` is 4 and `widgets_put_handler` ignores the result of
+`push_widget_update_queue()` (100 ms wait, then the widget is dropped without an error in the answer), so a PUT of more
+than 4 widgets can lose some while the manager waits for the LVGL lock (the LVGL task holds it during an e-paper flush,
+which takes seconds). `success_count` stays 0.
+
 ## Known issues
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
@@ -616,7 +665,8 @@ None of this was re-run after the merge of the 16 MB table, LittleFS and rollbac
 LittleFS around it. Widgets are now restored from LittleFS (`/littlefs/instance`), not from FATFS.
 
 - **`PUT /api/ui/widgets` bypasses authentication entirely** (fixed on `fix/api-auth-methods`, see "HTTP API
-  contract": `widgets_put_handler` calls `http_auth_guard()` first; not run on a board). `register_widgets()` registers it as
+  contract": `widgets_put_handler` calls `http_auth_guard()` first; seen on a GT911 board on 2026-12-02: 401 `Missing token`,
+  widget list unchanged). `register_widgets()` registers it as
   a *separate* `httpd_uri_t` (`widgets_put_handler` in `widgets.c`) directly on the server, with no
   `check_auth()` call. The dispatcher that does carry the auth check
   (`widgets_dispatcher_handler`) only ever receives GET/DELETE on that prefix. Confirmed live: with
@@ -697,7 +747,7 @@ handle on error paths; it does not add a `cJSON_IsString` check.
     it closes the socket (`read_http_request_content` loops forever on timeouts).
   - `GET /api/ui/widgets/../screens_schedule.json` serves a file outside the template directory;
     percent-encoded `..` does not work (fixed on `fix/api-auth-methods`: `400` unless the name is a plain
-    file name; not run on a board).
+    file name; seen on a GT911 board on 2026-12-02: `..`, `../..`, `..%2f` and `%2e%2e` give 400).
   - `POST /ui/screens/active {"screen_id":257}` is accepted and switches to screen 1 (cast to
     `uint8_t` before the range check); `1.5` is accepted as 1.
   - `POST /wifi/credentials` accepts a 40-character SSID (no length check).
