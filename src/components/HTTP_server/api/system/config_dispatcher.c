@@ -6,7 +6,7 @@ static const char *TAG = "api/system/config/*";
 
 esp_err_t config_dispatcher_handler(httpd_req_t *req)
 {
-    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+    if (http_auth_guard(req) != ESP_OK)
         return ESP_FAIL;
 
     if (req->method == HTTP_GET)

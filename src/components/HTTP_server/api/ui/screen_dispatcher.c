@@ -10,7 +10,7 @@ static const char *TAG = "api/ui/screens*";
 
 esp_err_t screens_dispatcher_handler(httpd_req_t *req)
 {
-    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+    if (http_auth_guard(req) != ESP_OK)
         return ESP_FAIL;
 
     if (req->method == HTTP_GET)

@@ -2,6 +2,7 @@
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "http_auth.h"
 #include "widget.h"
 #include "widget_config_list.h"
 #include "widget_schedule.h"
@@ -19,6 +20,11 @@ static const char *TAG = "/api/ui/widgets";
 /*     - HTTPD_500_INTERNAL_SERVER_ERROR: Internal server error encountered. */
 esp_err_t widgets_put_handler(httpd_req_t *req)
 {
+    /* This handler is registered on its own (register_widgets()), not behind widgets_dispatcher: nothing
+     * checked the token for it before. */
+    if (http_auth_guard(req) != ESP_OK)
+        return ESP_FAIL;
+
     ESP_LOGI(TAG, "PUT");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
 
@@ -152,7 +158,9 @@ esp_err_t widgets_put_handler(httpd_req_t *req)
                 if (cJSON_IsString(entry))
                 {
                     widget.config = widget_config_list_create_node(widget.config, entry->string, entry->valuestring);
-                    ESP_LOGI("HTTP/Widget", "key: %s\n value: %s", widget.config->key, widget.config->value);
+                    /* The value is never printed: a setting can be an API key, a password or a token. */
+                    ESP_LOGI("HTTP/Widget", "config key '%s' = *** (%u bytes)", widget.config->key,
+                            (unsigned)strlen(widget.config->value));
                 }
             }
         }

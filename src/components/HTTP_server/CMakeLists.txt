@@ -44,12 +44,14 @@ idf_component_register(
     "utils/read_http_request_content.c"
     "utils/config_timeout_ctx.c"
     "utils/http_auth.c"
+    "utils/http_auth_policy.c"
 
     INCLUDE_DIRS 
     "include"
 
     REQUIRES
     wifi
+    lwip
     filesystem_interface
     esp-tls 
     esp_http_server 

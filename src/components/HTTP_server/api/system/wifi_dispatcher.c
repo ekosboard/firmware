@@ -6,7 +6,7 @@ static const char *TAG = "api/system/wifi/*";
 
 esp_err_t wifi_dispatcher_handler(httpd_req_t *req)
 {
-    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+    if (http_auth_guard(req) != ESP_OK)
         return ESP_FAIL;
 
     // Vérifier la méthode HTTP et router en interne
