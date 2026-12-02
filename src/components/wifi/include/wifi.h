@@ -142,15 +142,6 @@ extern "C" {
      */
     void        wifi_stop_ap(void);
     bool        wifi_ap_is_open(void);
-    /**
-     * @brief Address and netmask of the setup access point, while it is open (network byte order).
-     *
-     * Used by the HTTP server to tell a request that came in on the access point from one that came
-     * through the home network (http_auth.c). False when the access point is not open (it is false
-     * until the pairing screen is drawn, and again as soon as wifi_stop_ap() or the end of the Wi-Fi
-     * driver), `*ip` and `*mask` are then not written.
-     */
-    bool        wifi_ap_get_addr(uint32_t *ip, uint32_t *mask);
     /* The Wi-Fi driver was stopped (clean_stop_wifi()): the access point is gone with it. */
     void        wifi_ap_driver_stopped(void);
 

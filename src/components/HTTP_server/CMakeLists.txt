@@ -52,7 +52,6 @@ idf_component_register(
 
     REQUIRES
     wifi
-    lwip
     filesystem_interface
     esp-tls 
     esp_http_server 

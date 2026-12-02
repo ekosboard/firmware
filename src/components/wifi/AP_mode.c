@@ -16,20 +16,6 @@ void wifi_ap_driver_stopped(void)
     s_ap_open = false;
 }
 
-bool wifi_ap_get_addr(uint32_t *ip, uint32_t *mask)
-{
-    if (!s_ap_open || esp_netif_ap == NULL)
-        return false;
-
-    esp_netif_ip_info_t info;
-    if (esp_netif_get_ip_info(esp_netif_ap, &info) != ESP_OK || info.ip.addr == 0)
-        return false;
-
-    *ip = info.ip.addr;
-    *mask = info.netmask.addr;
-    return true;
-}
-
 /* The access point of this board: its own SSID and password, WPA2-PSK, the usual channel and client count. */
 static esp_err_t apply_ap_config(const ap_identity_t *id)
 {
