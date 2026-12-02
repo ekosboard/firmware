@@ -65,6 +65,10 @@ extern "C" {
     void            lvgl_draw_screen(screen_t *screen, void (*clear)(void));
     void            lvgl_switch_screen(screen_t *screen, void (*clear)(void));
     void            lvgl_force_refresh_screen(screen_t *screen, void (*clear)(void));
+    /* The screen is what the display shows: loaded in LVGL first if another one (a system screen) is up, then a
+     * full refresh. Widgets registered on a screen that is not loaded are only drawn into it (fw#70). */
+    void            lvgl_show_screen(screen_t *screen, void (*clear)(void));
+    bool            lvgl_screen_is_loaded(screen_t *screen);
 
     display_t       *get_main_display(void);
     screen_t        *get_active_screen(void);

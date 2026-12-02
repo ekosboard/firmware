@@ -49,6 +49,8 @@ extern "C" {
     void        delete_widget_update_queue(void);
     esp_err_t   push_widget_update_queue(widget_update_t *widget);
     esp_err_t   pop_widget_update_queue(widget_update_t *widget);
+    /* Same, waiting at most `timeout_ms` (portMAX_DELAY: for ever). ESP_ERR_TIMEOUT when nothing came. */
+    esp_err_t   pop_widget_update_queue_wait(widget_update_t *widget, uint32_t timeout_ms);
 
     ////////////////////////////////////////////////////////////////////////////////
     //  UTILS

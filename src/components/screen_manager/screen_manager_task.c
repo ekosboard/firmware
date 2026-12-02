@@ -21,6 +21,9 @@
 /*     - SCREEN_ACTION_DRAW_WITH_DRIVER: Draw the screen and clear the driver buffer. */
 /*     - SCREEN_ACTION_SWITCH_ONLY: Switch to a different screen without clearing. */
 /*     - SCREEN_ACTION_SWITCH_AND_CLEAR: Switch to a different screen and clear the driver buffer. */
+/*     - SCREEN_ACTION_FORCE_REFRESH: Full refresh of the screen that is loaded in LVGL. */
+/*     - SCREEN_ACTION_SHOW: Load the screen if another one is on the display (a system screen such as the */
+/*       setup one), then a full refresh. */
 void screen_manager_task(void *pvParameters)
 {
     uint32_t notif_value;
@@ -73,6 +76,10 @@ void screen_manager_task(void *pvParameters)
                 case SCREEN_ACTION_FORCE_REFRESH:
                     lvgl_force_refresh_screen(screen, display->display_driver->clear);
                     /* lvgl_force_refresh_screen(screen, NULL); */
+                    break;
+
+                case SCREEN_ACTION_SHOW:
+                    lvgl_show_screen(screen, display->display_driver->clear);
                     break;
 
                 default:

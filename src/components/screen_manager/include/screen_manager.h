@@ -13,6 +13,7 @@
 #define SCREEN_ACTION_DRAW                   0x04
 #define SCREEN_ACTION_SWITCH                 0x08
 #define SCREEN_ACTION_FORCE_REFRESH          0x10
+#define SCREEN_ACTION_SHOW                   0x20   /* put the screen on the display if another one is there, then a full refresh */
 
 
 // Composite actions

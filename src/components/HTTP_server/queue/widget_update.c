@@ -45,6 +45,20 @@ esp_err_t push_widget_update_queue(widget_update_t *widget)
     return ESP_FAIL;
 }
 
+/* Pop a widget update from the queue, waiting at most `timeout_ms` for one. */
+/* @Return: */
+/*     - ESP_OK: Successfully retrieved from the queue. */
+/*     - ESP_ERR_TIMEOUT: Nothing arrived within the timeout. */
+/*     - ESP_FAIL: Queue is uninitialized or unavailable. */
+esp_err_t pop_widget_update_queue_wait(widget_update_t *widget, uint32_t timeout_ms)
+{
+    if (widget_update_queue == NULL)
+        return ESP_FAIL;
+
+    TickType_t ticks = (timeout_ms == portMAX_DELAY) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
+    return xQueueReceive(widget_update_queue, widget, ticks) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
 /* Pop a widget update from the queue, blocking until an item is available. */
 /* @Parameters: */
 /*     - Pointer to the widget update where the dequeued item will be stored. */

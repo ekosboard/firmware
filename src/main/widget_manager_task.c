@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "freertos/projdefs.h"
 #include "main.h"
+#include "screen_manager.h"
 #include "widget.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -117,6 +118,28 @@ static esp_err_t unregister_widget(const widget_type_t widget_type, const uint8_
 }
 
 
+/* How long the queue must stay empty before a batch of updates counts as finished. A PUT pushes its widgets
+ * within a few milliseconds, the next request comes much later. */
+#define BATCH_QUIET_MS  300
+
+/* Widgets are drawn into the LVGL screen of their own screen. When another LVGL screen is loaded, the setup
+ * one ("Wi-Fi connected" after the wizard) or the "No Wi-Fi" one, nothing of it reaches the e-paper: it was
+ * only drawn when the board went back to IDLE (fw#70). Called when a batch is over: if the active screen
+ * changed and is not the one on the display, load it and refresh in full. Nothing is done when it is already
+ * on the display (LVGL has refreshed the areas that changed) or when a reset confirmation owns the display. */
+static void show_active_screen_if_hidden(void)
+{
+    if (ui_modal_active())
+        return;
+
+    screen_t *screen = get_active_screen();
+    if (lvgl_screen_is_loaded(screen))
+        return;
+
+    ESP_LOGI(TAG, "screen %u changed while another screen is on the display: showing it", (unsigned)screen->id);
+    notify_screen_manager(SCREEN_ACTION_SHOW, screen->id);
+}
+
 /* Manages widget registration and updates based on the widget update queue */
 /* @Parameters: */
 /*     - pvParameters: Pointer to the task handle for the display task, passed in during task creation. */
@@ -130,10 +153,12 @@ void widget_manager_task(void *pvParameters)
 {
     widget_update_t widget_update;
     esp_err_t err;
+    bool active_screen_changed = false;     /* since the last time the queue was empty for BATCH_QUIET_MS */
 
     while (42)
     {
-        if (pop_widget_update_queue(&widget_update) == ESP_OK)
+        err = pop_widget_update_queue_wait(&widget_update, active_screen_changed ? BATCH_QUIET_MS : portMAX_DELAY);
+        if (err == ESP_OK)
         {
             ESP_LOGI(TAG, "widget manager task get update from queue: %s", get_widget_type_to_string(widget_update.type));
             if (widget_update.action == WIDGET_ACTION_DRAW)
@@ -154,6 +179,14 @@ void widget_manager_task(void *pvParameters)
                 if (err != ESP_OK)
                     continue;
             }
+
+            if (widget_update.screen_id == get_main_display()->active_screen)
+                active_screen_changed = true;
+        }
+        else if (err == ESP_ERR_TIMEOUT && active_screen_changed)
+        {
+            active_screen_changed = false;
+            show_active_screen_if_hidden();
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
