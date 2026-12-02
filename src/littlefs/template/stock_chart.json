@@ -4,7 +4,7 @@
     "label": "Stock chart",
     "description": "Renders a price chart for any stock or crypto ticker.",
     "iconType": "",
-    "size": { "width": 400, "height": 200 },
+    "size": { "width": 400, "height": 200, "min": { "width": 300, "height": 140 } },
     "position": { "x": 200, "y": 0 },
     "update_interval": "1d",
     "update_schedule": { "start": "06:00", "end": "20:00" },
