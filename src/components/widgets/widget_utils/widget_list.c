@@ -195,6 +195,7 @@ esp_err_t update_widget_info(const widget_update_t *update)
             widget_info_list[i].update_schedule_start = update->update_schedule_start;
             widget_info_list[i].update_schedule_end   = update->update_schedule_end;
 
+            bool config_changed = false;
             for (widget_config_t *new_conf = update->config; new_conf; new_conf = new_conf->next)
             {
                 if (!widget_template_is_user_setting(tmpl, new_conf->key))
@@ -207,6 +208,9 @@ esp_err_t update_widget_info(const widget_update_t *update)
                 widget_config_t *current_conf = widget_config_list_find(widget_info_list[i].config, new_conf->key);
                 if (current_conf)
                 {
+                    if (current_conf->value == NULL || strcmp(current_conf->value, new_conf->value) != 0)
+                        config_changed = true;
+
                     char *copy = strdup(new_conf->value);
                     if (copy)
                     {
@@ -219,9 +223,17 @@ esp_err_t update_widget_info(const widget_update_t *update)
                     widget_config_t *head = widget_config_list_create_node(widget_info_list[i].config, new_conf->key, new_conf->value);
                     if (head)
                         widget_info_list[i].config = head;
+                    config_changed = true;
                 }
             }
             widget_config_list_free(update->config);
+
+            /* A new setting (a calendar address, a city, an API key) makes the data the widget shows obsolete.
+             * Its data are fetched by the update manager when update_data_timestamp is 0, otherwise only once
+             * update_data_interval_ms has elapsed since the last cycle: up to a day for the calendar, so the widget
+             * kept its "Loading..." until then (and after the next reset). */
+            if (config_changed)
+                widget_info_list[i].update_data_timestamp = 0;
 
             widget_instance_write(&widget_info_list[i], tmpl);
             cJSON_Delete(tmpl);

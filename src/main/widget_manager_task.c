@@ -34,6 +34,10 @@ static esp_err_t register_widget(const widget_update_t *widget_update)
     if (update_widget_info(widget_update) != ESP_OK)
         return ESP_FAIL;
 
+    /* A widget that is drawn again starts from its draw function (calendar: "Loading...", no events): ask the
+     * update manager for its data at its next cycle instead of after update_data_interval_ms. */
+    new_widget->update_data_timestamp = 0;
+
     screen_t *screen = &get_main_display()->screen[widget_update->screen_id];
     widget_node_t *new_node = create_widget_display_list_node(screen->widget_display_list, new_widget);
     if (new_node == NULL)
