@@ -75,7 +75,9 @@ static esp_err_t update_registered_widget(const widget_update_t *widget_update)
 
     if (lvgl_lock(-1))
     {
-        widget->update_function();
+        /* Never drawn (its screen was not shown since boot): no LVGL object yet, the new geometry is used by the draw. */
+        if (widget->lv_obj != NULL)
+            widget->update_function();
         lvgl_unlock();
     }
     return ESP_OK;
@@ -108,7 +110,9 @@ static esp_err_t unregister_widget(const widget_type_t widget_type, const uint8_
 
             if (lvgl_lock(-1))
             {
-                current->widget->erase_function();
+                /* Same guard as lvgl_clear_screen(): a widget never drawn has no LVGL object to delete. */
+                if (current->widget->lv_obj != NULL)
+                    current->widget->erase_function();
                 lvgl_unlock();
             }
             free(current);
