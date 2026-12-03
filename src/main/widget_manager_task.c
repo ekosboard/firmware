@@ -2,6 +2,7 @@
 #include "UI.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/projdefs.h"
 #include "main.h"
 #include "screen_manager.h"
@@ -144,6 +145,76 @@ static void show_active_screen_if_hidden(void)
     notify_screen_manager(SCREEN_ACTION_SHOW, screen->id);
 }
 
+/* Data of a widget that waits for them (update_data_timestamp 0: its settings changed, or it was just drawn) are
+ * fetched at once instead of at the end of the config session. The update manager does not run in the config
+ * state (it runs when the session ends), and a session lasts up to an hour: the calendar showed "Loading..." all
+ * that time. The request is made by a task of its own: an HTTPS request needs more stack than this task has
+ * (the update manager task, which makes the same requests, has 8 KB), and it must not hold up the queue. */
+#define DATA_REFRESH_STACK  (4096 * 2)
+
+typedef struct {
+    widget_t   *widgets[WIDGET_COUNT];
+    uint8_t     count;
+} data_refresh_job_t;
+
+static volatile bool s_data_refresh_running = false;
+
+static void data_refresh_task(void *arg)
+{
+    data_refresh_job_t *job = (data_refresh_job_t *)arg;
+
+    for (uint8_t i = 0; i < job->count; i++)
+    {
+        widget_t *widget = job->widgets[i];
+
+        /* Same rule as the update manager: the request is made with the LVGL lock held, so the two never run
+         * the update function of a widget at the same time. */
+        if (!lvgl_lock(-1))
+            continue;
+        esp_err_t err = widget->update_data_function();
+        lvgl_unlock();
+
+        if (err == ESP_OK)
+            widget->update_data_timestamp = (uint32_t)(esp_timer_get_time() / 1000);
+        else
+            ESP_LOGW(TAG, "%s: data not fetched now (%s), the update manager tries again when the session ends",
+                    get_widget_type_to_string(widget->type), esp_err_to_name(err));
+    }
+
+    free(job);
+    s_data_refresh_running = false;
+    vTaskDelete(NULL);
+}
+
+static void refresh_widget_data_now(void)
+{
+    /* Config state only (the HTTP server runs), with the station on the network and a valid time. Anything else
+     * is left to the update manager. */
+    if (get_server_handler() == NULL || s_data_refresh_running)
+        return;
+    if ((xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) == 0 || !widget_schedule_time_is_synced())
+        return;
+
+    data_refresh_job_t *job = calloc(1, sizeof(*job));
+    if (job == NULL)
+        return;
+
+    for (widget_node_t *node = get_active_screen()->widget_display_list; node != NULL; node = node->next)
+    {
+        widget_t *widget = node->widget;
+        if (widget->update_data_timestamp == 0 && (widget->flag & WIFI_REQUIRED) && widget->lv_obj != NULL &&
+                widget->update_data_function != NULL && widget_schedule_is_in_window(widget) && job->count < WIDGET_COUNT)
+            job->widgets[job->count++] = widget;
+    }
+
+    s_data_refresh_running = (job->count > 0);
+    if (job->count == 0 || xTaskCreate(data_refresh_task, "data_refresh", DATA_REFRESH_STACK, job, 2, NULL) != pdPASS)
+    {
+        s_data_refresh_running = false;
+        free(job);
+    }
+}
+
 /* Manages widget registration and updates based on the widget update queue */
 /* @Parameters: */
 /*     - pvParameters: Pointer to the task handle for the display task, passed in during task creation. */
@@ -191,6 +262,7 @@ void widget_manager_task(void *pvParameters)
         {
             active_screen_changed = false;
             show_active_screen_if_hidden();
+            refresh_widget_data_now();
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
