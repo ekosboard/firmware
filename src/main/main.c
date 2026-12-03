@@ -2,6 +2,7 @@
 #include "board_reset.h"
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "filesystem_interface.h"
 #include "ota_validation.h"
 #include "freertos/idf_additions.h"
@@ -16,6 +17,10 @@ static TaskHandle_t setup_task_handle[SETUP_TASK_COUNT];
 
 void app_main(void)
 {
+    /* Why the chip started: 1 power-on, 3 software, 4 panic, 5 deep sleep, 6 interrupt watchdog, 7 task watchdog,
+     * 8 other watchdog, 9 brownout (esp_reset_reason_t). A crash then reads 'Guru Meditation' ... 'rst:0xc' above it. */
+    ESP_LOGW("APP_MAIN", "reset reason %d", (int)esp_reset_reason());
+
     /* Arms the rollback guard first: it covers everything that follows. */
     ota_validation_init();
 
