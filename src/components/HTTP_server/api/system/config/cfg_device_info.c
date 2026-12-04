@@ -46,6 +46,23 @@ static int8_t get_battery_pct()
     return (int8_t)pct;
 }
 
+/* Last reading of the battery at rest (mV) and the state of USB power (PGOOD), from the same provider read as
+ * the percentage. False when the provider has no measure (not compiled, ADC failed): the fields are then left out. */
+static bool get_battery_mv_usb(int32_t *mv, bool *usb)
+{
+    const provider_data_t *data = NULL;
+    if (provider_get("battery", &data) != ESP_OK || data == NULL || data->status != PROVIDER_STATUS_OK)
+        return false;
+
+    int32_t u = 0;
+    if (provider_data_get_int(data, "battery_mv", mv) != ESP_OK)
+        return false;
+    if (provider_data_get_int(data, "battery_usb", &u) != ESP_OK)
+        return false;
+    *usb = (u != 0);
+    return true;
+}
+
 esp_err_t device_info_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Method: GET");
@@ -69,6 +86,15 @@ esp_err_t device_info_get_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "ip", ip);
     cJSON_AddNumberToObject(root, "uptime", uptime_s);
     cJSON_AddNumberToObject(root, "battery", get_battery_pct());
+
+    /* Optional, API 0.7.0: absent when there is no measure (and on older firmware) */
+    int32_t battery_mv;
+    bool battery_usb;
+    if (get_battery_mv_usb(&battery_mv, &battery_usb))
+    {
+        cJSON_AddNumberToObject(root, "battery_mv", battery_mv);
+        cJSON_AddBoolToObject(root, "battery_usb", battery_usb);
+    }
 
     cJSON_AddNumberToObject(root, "screen_count", MAX_SCREEN);
     cJSON_AddNumberToObject(root, "current_screen", get_main_display()->active_screen);
