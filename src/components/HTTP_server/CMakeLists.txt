@@ -58,6 +58,7 @@ idf_component_register(
     esp_wifi
     UI
     ota
+    data_providers
     screen_scheduler
 )
 
