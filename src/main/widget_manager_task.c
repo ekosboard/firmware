@@ -227,11 +227,23 @@ static void data_refresh_task(void *arg)
  * station is on the network and the time is valid. all_due true (the config screen was dismissed, or the post-OTA
  * window starts): every widget of the active screen that has no data yet or whose interval has run out, the network
  * ones too, the task waits for the link and the time. Config state only (the HTTP server runs). */
+static void refresh_widget_data_ex(bool all_due, bool time_of_day);
+
 static void refresh_widget_data(bool all_due)
+{
+    refresh_widget_data_ex(all_due, false);
+}
+
+/* time_of_day (the timezone changed): the widgets that show the time of day are asked for a redraw whatever their
+ * interval says: the ones on the wall clock (the clock) and those that need no network (cheap, local). The
+ * network ones show their server's data, and are left to their next update. */
+static void refresh_widget_data_ex(bool all_due, bool time_of_day)
 {
     if (get_server_handler() == NULL || s_data_refresh_running)
         return;
-    if (!all_due &&
+    if (time_of_day && !widget_schedule_time_is_synced())
+        return;     /* no time yet, nothing to show in another zone (the widgets say "no data") */
+    if (!all_due && !time_of_day &&
             ((xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) == 0 || !widget_schedule_time_is_synced()))
         return;
 
@@ -249,7 +261,9 @@ static void refresh_widget_data(bool all_due)
             continue;
 
         bool wanted;
-        if (all_due)
+        if (time_of_day)
+            wanted = widget_schedule_is_aligned(widget) || !(widget->flag & WIFI_REQUIRED);
+        else if (all_due)
             wanted = (widget->update_data_timestamp == 0) || widget_schedule_interval_expired(widget, now_ms);
         else
             wanted = (widget->update_data_timestamp == 0) && (widget->flag & WIFI_REQUIRED);
@@ -273,6 +287,14 @@ static void refresh_widget_data_now(void)
 void widget_manager_refresh_data(void)
 {
     refresh_widget_data(true);
+}
+
+void widget_manager_timezone_changed(void)
+{
+    /* all_due false: no wait for the link (the user is talking to the board, the time is what it is); the clock
+     * shows "no data" when the time was never set. If another refresh is running, this one is skipped: the update
+     * manager redoes the cycle when the session ends and the next boundary is computed in the new zone anyway. */
+    refresh_widget_data_ex(false, true);
 }
 
 /* Manages widget registration and updates based on the widget update queue */

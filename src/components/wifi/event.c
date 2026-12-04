@@ -133,8 +133,8 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
         xEventGroupClearBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT);
 
-        // Set timezone to Europe/Paris
-        init_sntp("CET-1CEST,M3.5.0,M10.5.0/3");
+        // Synchronises the clock; the timezone is the one of the user (timezone_config.h)
+        init_sntp();
 
         /* TODO a faire a la fermeture de l'app ou deco client */
         /* esp_netif_t *esp_netif_ap = (esp_netif_t *) arg; */

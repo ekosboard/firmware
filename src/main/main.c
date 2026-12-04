@@ -9,6 +9,7 @@
 #include "portmacro.h"
 #include "screen_scheduler_task.h"
 #include "state_manager.h"
+#include "timezone_config.h"
 #include "wake_coordinator.h"
 #include <stdbool.h>
 
@@ -33,6 +34,11 @@ void app_main(void)
     /* A reset the user confirmed with the two-button gesture and that a power cut interrupted is finished here, before
      * any task exists: the screen scheduler reads its schedule from LittleFS as soon as it starts. */
     board_reset_resume_pending();
+
+    /* The timezone of the user (default Europe/Paris) is in force from here on, before any task reads the local
+     * time. After the reset above, so that a factory reset gives the default. */
+    timezone_config_apply();
+    timezone_config_set_changed_cb(widget_manager_timezone_changed);
 
     /* 8 KB: the power manager draws the battery screens (LVGL objects) as well as it sleeps */
     xTaskCreate(power_manager_task,

@@ -58,6 +58,10 @@ void        widget_manager_task(void *pvParameters);
 /* Fetches the data of the widgets of the active screen that have none yet or whose interval has run out (config
  * state only, in a task of its own, returns at once). The update manager does not run in the config state. */
 void        widget_manager_refresh_data(void);
+/* The timezone was just changed (timezone_config_set()): redraws at once, in a task of its own, the widgets of the
+ * active screen that show the time of day (the ones on the wall clock, and those that need no network); the
+ * schedules need nothing, they read the local time at every cycle. Config state only. Returns at once. */
+void        widget_manager_timezone_changed(void);
 void        notify_screen_manager(uint8_t action, uint8_t screen_id);
 
 void        power_manager_task(void *pvParameters);

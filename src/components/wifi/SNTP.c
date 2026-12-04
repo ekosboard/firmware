@@ -1,16 +1,15 @@
 #include "filesystem_interface.h"
+#include "timezone_config.h"
 #include "wifi.h"
 
-/* Initializes SNTP to synchronize ESP32 system time with an NTP server */
-/* and sets the timezone to Europe/Paris. */
-/* https://www.iana.org/time-zones */
-/* @Parameters: */ 
-/*     - A pointer to a POSIX timezone string, such as "CET-1CEST,M3.5.0,M10.5.0/3" */
-/*     for Europe/Paris. */
+/* Initializes SNTP to synchronize ESP32 system time with an NTP server. */
+/* The timezone is not decided here: it is the one the user set through the API (stored posix_tz, Europe/Paris */
+/* when none, see timezone_config.h). It is applied again here (no change when it was already) so that the local */
+/* time that is logged and stored is the one of the zone in the NVS. */
 /* @Return: */
 /*     - ESP_OK on successful time update */
 /*     - ESP_FAIL if synchronization fails. */
-esp_err_t init_sntp(char *timezone)
+esp_err_t init_sntp(void)
 {
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     esp_netif_sntp_init(&config);
@@ -25,13 +24,12 @@ esp_err_t init_sntp(char *timezone)
     struct tm timeinfo;
     char strftime_buf[64];
 
-    setenv("TZ", timezone, 1);
-    tzset();
+    timezone_config_apply();
     localtime_r(&now, &timeinfo);
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     nvs_setup_state_write_timestamp((int64_t)now);
 
-    ESP_LOGI("wifi SNTP", "The current date/time in Paris is: %s", strftime_buf);
+    ESP_LOGI("wifi SNTP", "The current local date/time is: %s", strftime_buf);
 
     esp_netif_sntp_deinit();
     return ESP_OK;
