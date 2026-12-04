@@ -54,6 +54,7 @@ extern "C" {
     esp_err_t       ota_upload_post_handler(httpd_req_t *req);
     esp_err_t       ota_status_get_handler(httpd_req_t *req);
     esp_err_t       ota_commit_post_handler(httpd_req_t *req);
+    esp_err_t       ota_abort_post_handler(httpd_req_t *req);
     esp_err_t       ota_reboot_post_handler(httpd_req_t *req);
 
     ////////////////////////////////////////////////////////////////////////////////

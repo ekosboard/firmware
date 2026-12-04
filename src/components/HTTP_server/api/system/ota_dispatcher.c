@@ -40,6 +40,10 @@ esp_err_t ota_dispatcher_handler(httpd_req_t *req)
         {
             return ota_commit_post_handler(req);
         }
+        else if (strcmp(req->uri, "/api/system/ota/abort") == 0)
+        {
+            return ota_abort_post_handler(req);
+        }
         else if (strcmp(req->uri, "/api/system/ota/reboot") == 0)
         {
             return ota_reboot_post_handler(req);
