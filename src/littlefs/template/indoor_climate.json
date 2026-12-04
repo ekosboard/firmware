@@ -1,0 +1,15 @@
+{
+    "schema": 1,
+    "widget_type": "indoor_climate",
+    "label": "Indoor climate",
+    "description": "Temperature, humidity, pressure and air quality of the room, read from the on-board sensor.",
+    "iconType": "󰽔",
+    "size": { "width": 400, "height": 240, "min": { "width": 200, "height": 160 } },
+    "position": { "x": 8, "y": 8 },
+    "update_interval": "5m",
+    "update_schedule": { "start": "00:00", "end": "00:00" },
+    "requires": { "wifi": false },
+    "settings": [
+        { "key": "align_to_clock", "type": "string", "internal": true, "default": "true" }
+    ]
+}

@@ -56,6 +56,7 @@ idf_component_register(
     "widget_schedule.c"
     "widget_utils/widget_align.c"
     "widget_utils/clock_model.c"
+    "widget_utils/climate_model.c"
     "widget_utils/air_quality.c"
     "widget_utils/widget_json.c"
     "widget_utils/widget_list.c"
@@ -78,6 +79,7 @@ idf_component_register(
     screen_manager
     data_providers
     caldav
+    nvs_flash
 )
 
 add_custom_command(

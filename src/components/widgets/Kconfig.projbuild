@@ -20,6 +20,10 @@ menu "EKOS -- Widgets"
         bool "Enable Foobar Widget"
         default y
 
+    config WIDGET_INDOOR_CLIMATE
+        bool "Enable Indoor Climate Widget"
+        default y
+
     config WIDGET_SEEDBOX_MONITORING
         bool "Enable Seedbox Monitoring Widget"
         default y
