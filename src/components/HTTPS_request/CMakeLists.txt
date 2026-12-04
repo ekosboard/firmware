@@ -2,6 +2,8 @@ idf_component_register(
     SRCS
     "HTTPS_request.c"
     "HTTPS_request_raw.c"
+    "HTTPS_request_status.c"
+    "https_url.c"
 
     INCLUDE_DIRS
     "include"

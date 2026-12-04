@@ -1,8 +1,11 @@
 #ifndef HTTPS_REQUEST_H
 #define HTTPS_REQUEST_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include "esp_err.h"
 #include "esp_http_client.h"
+#include "https_url.h"
 
 typedef struct http_header_s {
     const char *key;
@@ -102,6 +105,24 @@ extern "C" {
             int *out_status,
             int *out_len);
 
+
+    /**
+     * @brief GET request that keeps only the HTTP status code (http:// or https://).
+     *
+     *        The response body is not read: the connection is closed once the status line and the headers
+     *        are in. Redirections are not followed (a 3xx is reported as it is). The URL is checked before
+     *        the client sees it, because the client prints a URL it cannot parse, and a URL can carry a
+     *        token: neither this function nor its caller ever logs it (only the host given by https_url_host() may be).
+     *
+     * @param url         Absolute URL, http:// or https://, at most HTTPS_URL_MAX_LEN bytes, no space or
+     *                    control character (percent-encode them).
+     * @param timeout_ms  Timeout of each step (connection, sending, waiting for the answer). The whole
+     *                    request can take about twice as long. A name that has to be resolved is not covered.
+     * @param out_status  HTTP status code (can be NULL); -1 when no answer was received.
+     * @return ESP_OK when an answer was received (whatever its code), ESP_ERR_INVALID_ARG for a refused
+     *         URL, another error when the connection or the answer failed.
+     */
+    esp_err_t https_get_status(const char *url, int timeout_ms, int *out_status);
 
 #ifdef __cplusplus
 } /*extern "C"*/
