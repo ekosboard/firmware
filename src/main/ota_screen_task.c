@@ -7,9 +7,10 @@
  *     zone x 40 to 760, y 220 to 304 (draw_screen_ota_percent). Never at every block received, and never
  *     two refreshes closer than OTA_MIN_GAP_MS (two partial refreshes about 330 ms apart can leave ghost pixels);
  *   - the image is committed: "Update installed", 100 %, and the reboot route is let through once it is drawn;
- *   - the session fails (a commit refused, an abort) or stops receiving for OTA_STALE_MS (the app is gone, a
- *     write was refused: the session stays open on the board, which has no abort route): "Update failed".
- *     It stays OTA_FAILED_HOLD_MS, then the screen of the layout is shown again.
+ *   - the session ends in failure (the context says why: a commit refused, a write refused, no byte for 60 s,
+ *     all given up by the context itself, see ota_session.h): "Update failed", OTA_FAILED_HOLD_MS, then the
+ *     screen of the layout is shown again. An abort asked by the client (ota/abort) shows no failure: the screen
+ *     of the layout comes back at once.
  * A switch press does not replace the progress or the restart screen (ota_screen_busy(), input_manager_task.c). */
 
 #include "EPD.h"
@@ -27,7 +28,6 @@ static const char *TAG = "OTA_SCREEN";
 #define OTA_POLL_MS             500
 #define OTA_STEP_PERCENT        10
 #define OTA_MIN_GAP_MS          2500
-#define OTA_STALE_MS            30000       /* same as OTA_STALE_SESSION_MS (ota_context.c) */
 #define OTA_FAILED_HOLD_MS      30000
 
 typedef enum {
@@ -73,7 +73,6 @@ static void ota_screen_task(void *arg)
 
     uint32_t failure_seen = p.failure_seq;          /* failures before this task started are not ours */
     uint32_t shown_seq = p.session_seq;             /* the session of the screen (a session already open at the start is not drawn) */
-    size_t   failed_offset = 0;
     int      shown_step = -1;                       /* the multiple of 10 the bar was last refreshed at */
     int64_t  last_refresh_ms = 0;
     int64_t  failed_at_ms = 0;
@@ -88,12 +87,29 @@ static void ota_screen_task(void *arg)
         if (p.failure_seq != failure_seen)
         {
             failure_seen = p.failure_seq;
-            ESP_LOGW(TAG, "update failed (session %u, %u bytes written)", (unsigned)p.session_seq, (unsigned)p.offset);
-            draw_and_wait(SYS_OTA_FAILED, 0);
-            s_state = OTA_SCREEN_FAILED;
-            failed_offset = p.offset;
-            failed_at_ms = now;
-            continue;
+            ESP_LOGW(TAG, "update over: %s (session %u)", ota_failure_code(p.last_failure) ? ota_failure_code(p.last_failure) : "?",
+                     (unsigned)p.session_seq);
+
+            if (p.last_failure == OTA_FAIL_ABORTED)
+            {
+                /* The client cancelled: no failure screen. The layout comes back, unless a new session is already
+                 * open (the progress screen of that one is drawn below) or nothing of ours was on the display. */
+                bool ours = (s_state == OTA_SCREEN_PROGRESS || s_state == OTA_SCREEN_UNKNOWN || s_state == OTA_SCREEN_FAILED);
+                s_state = OTA_SCREEN_NONE;
+                if (ours && p.phase != OTA_PHASE_WRITING)
+                {
+                    ESP_LOGI(TAG, "update aborted: the screen of the layout comes back");
+                    notify_screen_manager(SCREEN_ACTION_SHOW, get_main_display()->active_screen);
+                    continue;
+                }
+            }
+            else
+            {
+                draw_and_wait(SYS_OTA_FAILED, 0);
+                s_state = OTA_SCREEN_FAILED;
+                failed_at_ms = now;
+                continue;
+            }
         }
 
         switch (p.phase)
@@ -103,21 +119,9 @@ static void ota_screen_task(void *arg)
                 ota_screen_state_t st = s_state;
                 int pct = percent_of(&p);
 
-                if (st == OTA_SCREEN_PROGRESS || st == OTA_SCREEN_UNKNOWN)
+                if (st == OTA_SCREEN_PROGRESS)
                 {
-                    if (p.idle_ms >= OTA_STALE_MS)
-                    {
-                        /* Nothing received for 30 s: the app is gone or its writes are refused. The session
-                         * stays open on the board (no abort route); the screen tells the user. */
-                        ESP_LOGW(TAG, "no data for %u ms: the update is given up on the screen", (unsigned)p.idle_ms);
-                        draw_and_wait(SYS_OTA_FAILED, 0);
-                        s_state = OTA_SCREEN_FAILED;
-                        failed_offset = p.offset;
-                        failed_at_ms = now;
-                        break;
-                    }
-
-                    if (st == OTA_SCREEN_PROGRESS && pct >= 0)
+                    if (pct >= 0)
                     {
                         int step = pct / OTA_STEP_PERCENT;
                         if (step != shown_step && now - last_refresh_ms >= OTA_MIN_GAP_MS)
@@ -131,15 +135,14 @@ static void ota_screen_task(void *arg)
                     }
                     break;
                 }
+                if (st == OTA_SCREEN_UNKNOWN)
+                    break;
 
-                /* Nothing of ours on the display, or the failure screen: a new session, or the same one that
-                 * receives again after it was given up on, opens the progress screen. */
-                bool new_session = (p.session_seq != shown_seq);
-                bool resumed = !new_session && st == OTA_SCREEN_FAILED && p.offset > failed_offset;
-                if ((new_session || resumed) && p.idle_ms < OTA_STALE_MS)
+                /* Nothing of ours on the display, or the failure screen: a new session opens the progress screen
+                 * (a failed session is closed on the board, it cannot receive again). */
+                if (p.session_seq != shown_seq)
                 {
-                    ESP_LOGI(TAG, "update %s: %u of %u bytes", new_session ? "starts" : "resumes",
-                            (unsigned)p.offset, (unsigned)p.total);
+                    ESP_LOGI(TAG, "update starts: %u of %u bytes", (unsigned)p.offset, (unsigned)p.total);
                     shown_seq = p.session_seq;
                     if (pct < 0)
                     {
@@ -178,14 +181,6 @@ static void ota_screen_task(void *arg)
                     notify_screen_manager(SCREEN_ACTION_SHOW, get_main_display()->active_screen);
                 }
                 break;
-        }
-
-        /* A given-up session that never comes back leaves the failure screen after the hold as well */
-        if (p.phase == OTA_PHASE_WRITING && s_state == OTA_SCREEN_FAILED && now - failed_at_ms >= OTA_FAILED_HOLD_MS)
-        {
-            ESP_LOGI(TAG, "failure screen over: the screen of the layout comes back");
-            s_state = OTA_SCREEN_NONE;
-            notify_screen_manager(SCREEN_ACTION_SHOW, get_main_display()->active_screen);
         }
     }
 }
