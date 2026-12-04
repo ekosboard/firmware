@@ -14,6 +14,12 @@ static const char *TAG = "ota_ctx";
 #define OTA_STALE_SESSION_MS 30000
 static ota_context_t s_ctx;
 
+/* For the screen of the update (see ota_context.h) */
+static uint32_t s_session_seq;
+static uint32_t s_failure_seq;
+static bool     s_committed;            /* the last session ended with the boot partition set */
+static volatile bool s_restart_screen_done;
+
 void ota_context_init(void)
 {
     memset(&s_ctx, 0, sizeof(s_ctx));
@@ -45,6 +51,7 @@ esp_err_t ota_context_start(size_t total_size, const char *session_id)
             s_ctx.offset = 0;
             s_ctx.total_size = 0;
             s_ctx.session_id[0] = '\0';
+            s_failure_seq++;
         }
         else
         {
@@ -75,6 +82,9 @@ esp_err_t ota_context_start(size_t total_size, const char *session_id)
     s_ctx.total_size = total_size;
     s_ctx.in_progress = true;
     s_ctx.last_activity_us = esp_timer_get_time();
+    s_session_seq++;
+    s_committed = false;
+    s_restart_screen_done = false;
     if (session_id)
     {
         strncpy(s_ctx.session_id, session_id, sizeof(s_ctx.session_id)-1);
@@ -148,6 +158,7 @@ esp_err_t ota_context_commit(void)
         s_ctx.offset = 0;
         s_ctx.total_size = 0;
         s_ctx.session_id[0] = '\0';
+        s_failure_seq++;
         _unlock();
         return err;
     }
@@ -162,12 +173,14 @@ esp_err_t ota_context_commit(void)
         s_ctx.offset = 0;
         s_ctx.total_size = 0;
         s_ctx.session_id[0] = '\0';
+        s_failure_seq++;
         _unlock();
         return err;
     }
 
     // keep the context info for status until reboot or explicit abort
     s_ctx.in_progress = false;
+    s_committed = true;
     _unlock();
     ESP_LOGI(TAG, "OTA commit success, new partition set: %s", s_ctx.update_partition->label);
     return ESP_OK;
@@ -183,6 +196,7 @@ esp_err_t ota_context_abort(void)
         return ESP_ERR_INVALID_STATE;
     }
     esp_ota_abort(s_ctx.handle);   // frees the handle of the session
+    s_failure_seq++;
     s_ctx.in_progress = false;
     s_ctx.offset = 0;
     s_ctx.total_size = 0;
@@ -219,3 +233,40 @@ const esp_partition_t* ota_context_get_update_partition(void)
     return p;
 }
 
+
+
+void ota_context_get_progress(ota_progress_t *progress)
+{
+    _lock();
+    progress->offset = s_ctx.offset;
+    progress->total = s_ctx.total_size;
+    progress->session_seq = s_session_seq;
+    progress->failure_seq = s_failure_seq;
+    progress->idle_ms = 0;
+    if (s_ctx.in_progress)
+    {
+        progress->phase = OTA_PHASE_WRITING;
+        progress->idle_ms = (uint32_t)((esp_timer_get_time() - s_ctx.last_activity_us) / 1000);
+    }
+    else
+    {
+        progress->phase = s_committed ? OTA_PHASE_COMMITTED : OTA_PHASE_IDLE;
+    }
+    _unlock();
+}
+
+void ota_context_restart_screen_done(void)
+{
+    s_restart_screen_done = true;
+}
+
+/* Waits (bounded) until the restart screen is on the display, when an image was committed. Nothing to wait for
+ * otherwise. */
+void ota_context_wait_restart_screen(uint32_t timeout_ms)
+{
+    if (!s_committed)
+        return;
+
+    for (uint32_t waited = 0; !s_restart_screen_done && waited < timeout_ms; waited += 50)
+        vTaskDelay(pdMS_TO_TICKS(50));
+}

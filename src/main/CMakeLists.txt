@@ -5,6 +5,7 @@ idf_component_register(
     "battery_policy.c"
     "input_manager_task.c"
     "input_chord.c"
+    "ota_screen_task.c"
     "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"

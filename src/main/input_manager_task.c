@@ -7,6 +7,7 @@
 #include "input_chord.h"
 #include "input_manager.h"
 #include "main.h"
+#include "ota_screen.h"
 #include "screen_manager.h"
 
 static QueueHandle_t input_event_queue;
@@ -120,6 +121,22 @@ void input_event_task(void *pvParameters)
             {
                 ESP_LOGI("INPUT_EVENT_TASK", "event dropped: part of a reset gesture");
                 continue;
+            }
+
+            if (event.type == INPUT_EVENT_SHORT)
+            {
+                /* An update owns the display: a press does not take the progress screen away */
+                if (ota_screen_busy())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "event dropped: an update is on the display");
+                    continue;
+                }
+                /* The setup screens are two pages: a short press turns the page */
+                if (wifi_ap_flip_setup_page())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "setup page turned");
+                    continue;
+                }
             }
 
             if (event.type == INPUT_EVENT_LONG)
