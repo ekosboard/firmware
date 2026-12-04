@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "lvgl.h"
 
 #ifdef __cplusplus
@@ -30,6 +31,14 @@ extern "C" {
     /* An icon is a one-character label in the icon font (ICON_* macro of icons.h). */
 #define draw_icon   draw_label
     lv_obj_t    *draw_rect(lv_obj_t *scr, const char *id, int x, int y, int w, int h);
+    /* Width in px of a single-line text. */
+    int         draw_text_width(const lv_font_t *font, const char *text);
+    /* `text` cut with "..." so that it fits max_w px (copied into buf); returns buf. */
+    const char  *draw_fit_text(char *buf, size_t len, const lv_font_t *font, const char *text, int max_w);
+    /* A transparent group: its children (draw_label_in) are placed relative to it, and a change of the group
+     * invalidates one area of the e-paper (one partial refresh) instead of one per child. */
+    lv_obj_t    *draw_group(lv_obj_t *scr, const char *id, int x, int y, int w, int h);
+    lv_obj_t    *draw_label_in(lv_obj_t *parent, const lv_font_t *font, const char *text, int x, int y);
     lv_obj_t    *draw_frame(lv_obj_t *scr, const char *id, int x, int y, int w, int h,
                             int border);
     lv_obj_t    *draw_logo(lv_obj_t *scr, const char *id, int x, int y, int w, int h);

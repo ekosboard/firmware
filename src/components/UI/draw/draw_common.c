@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "draw_common.h"
 #include <string.h>
+#include <stdio.h>
 
 static const char *TAG = "DRAW_COMMON";
 
@@ -99,6 +100,48 @@ lv_obj_t *draw_rect(lv_obj_t *scr, const char *id, int x, int y, int w, int h)
     lv_obj_set_style_bg_color(o, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     return track(id, o, x, y, w, h);
+}
+
+/* Width in px of a single-line text in this font (what the label box of the spec is made of). */
+int draw_text_width(const lv_font_t *font, const char *text)
+{
+    return (int)lv_text_get_width(text, (uint32_t)strlen(text), font, 0);
+}
+
+/* Copies `text` into `buf`, cut with "..." (ASCII: Roboto has no ellipsis glyph) so that it is at most `max_w` px
+ * wide in `font`; `text` as it is when it fits. The cut falls on a UTF-8 character boundary. Returns `buf`. */
+const char *draw_fit_text(char *buf, size_t len, const lv_font_t *font, const char *text, int max_w)
+{
+    snprintf(buf, len, "%s", text);
+    if (draw_text_width(font, buf) <= max_w)
+        return buf;
+
+    size_t n = strlen(buf);
+    while (n > 0)
+    {
+        n--;
+        while (n > 0 && (((unsigned char)buf[n]) & 0xC0) == 0x80)
+            n--;
+        if (n + 4 > len)
+            continue;
+        memcpy(buf + n, "...", 4);
+        if (draw_text_width(font, buf) <= max_w)
+            break;
+    }
+    return buf;
+}
+
+/* A transparent plain object: a group whose children are placed relative to it. It exists so that a change of
+ * the group invalidates one area of the e-paper and not one per child (each area is one partial refresh). */
+lv_obj_t *draw_group(lv_obj_t *scr, const char *id, int x, int y, int w, int h)
+{
+    return track(id, plain_obj(scr, x, y, w, h), x, y, w, h);
+}
+
+/* An untracked label (or icon) at x, y of its parent: for the children of a group. */
+lv_obj_t *draw_label_in(lv_obj_t *parent, const lv_font_t *font, const char *text, int x, int y)
+{
+    return label_new(parent, font, text, x, y);
 }
 
 /* Black outline of `border` px drawn inside the box, transparent inside. */

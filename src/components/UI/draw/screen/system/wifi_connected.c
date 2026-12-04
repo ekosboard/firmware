@@ -9,10 +9,10 @@
 #include "draw_common.h"
 #include "system_screens.h"
 
-void system_screen_wifi_connected(lv_obj_t *scr)
+void system_screen_wifi_connected(lv_obj_t *scr, const char *ssid)
 {
-    /* example data: wifi.ssid */
-    const char *ssid = "Livebox-4A2F";
+    char fit[SYSTEM_SCREEN_TEXT_BUF];
+    draw_fit_text(fit, sizeof(fit), &roboto_bold_32, (ssid != NULL) ? ssid : "", 640);
 
     draw_icon(scr, "hdr_icon", &symbol_nerdfont_22, ICON_WIFI_WIFI_CHECK, 40, 45, 22, 23);
     draw_label(scr, "hdr_label", &roboto_bold_18, "WI-FI", 74, 44, 43, 22);
@@ -22,7 +22,7 @@ void system_screen_wifi_connected(lv_obj_t *scr)
     draw_label(scr, "title", &roboto_bold_96, "Connected", 36, 97, 466, 113);
     draw_icon(scr, "check", &symbol_nerdfont_96, ICON_SYSTEM_CHECK_CIRCLE_OUTLINE, 664, 106, 96, 98);
     draw_icon(scr, "ssid_icon", &symbol_nerdfont_32, ICON_WIFI_WIFI, 40, 221, 32, 33);
-    draw_label(scr, "ssid", &roboto_bold_32, ssid, 84, 218, 200, 37);
+    draw_label(scr, "ssid", &roboto_bold_32, fit, 84, 218, draw_text_width(&roboto_bold_32, fit), 37);
     draw_label_wrap(scr, "body", &roboto_reg_24, "Go back to the EKOS app to finish setting up your display.", 40, 288, 620, 30);
     /* rule above the footer */
     draw_rect(scr, "foot_rule", 40, 400, 720, 2);
