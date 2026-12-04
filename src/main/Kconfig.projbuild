@@ -25,3 +25,16 @@ menu "EKOS -- Hardware"
     endmenu
 
 endmenu
+
+menu "EKOS -- UI"
+
+    config EKOS_SYSTEM_SCREEN_CONFIG
+        bool "Show the Config mode screen while the board is awake for the app"
+        default y
+        help
+            A press on a switch wakes the board and, when it is on its Wi-Fi network, the screen shows "Config mode"
+            with the network name and the IP address the app uses (design spec 3.11), in place of the widgets, until
+            the layout changes, a press on a switch or the end of the session. The spec leaves this choice open
+            ("replace the current screen, or keep the gear alone"): switch it off to keep the widgets on the display.
+
+endmenu

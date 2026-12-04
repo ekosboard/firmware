@@ -14,6 +14,7 @@
 #include "main.h"
 #include "ota_context.h"
 #include "ota_validation.h"
+#include "ota_screen.h"
 #include "portmacro.h"
 #include "spi_manager.h"
 #include "state_manager.h"
@@ -30,7 +31,7 @@
 
 static const char *TAG = "STATE_INIT_HANDLER";
 
-/* One line for the "Wi-Fi failed" screen, from what the Wi-Fi event handler recorded. */
+/* One line for the "Offline" screen, from what the Wi-Fi event handler recorded. */
 static const char *wifi_failed_reason_text(const wifi_link_info_t *link, char *buf, size_t len)
 {
     switch (link->reason)
@@ -116,12 +117,11 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
             ESP_LOGI("INIT_SETUP_UI", "");
             if (init_ui() == ESP_OK)
             {
-                if (lvgl_lock(-1))
-                {
-                    draw_splash_screen();
-                    lvgl_unlock();
-                }
+                /* The logo; the Wi-Fi line follows when the saved network is joined (INIT_WIFI_CHECK) */
+                draw_screen_splash(NULL);
                 epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+                /* The screen of the update (the task reads the OTA session, ota_context_init() ran at INIT_BEGIN) */
+                ota_screen_task_start();
                 /* Healthy point of the OTA rollback: NVS and LittleFS mounted, hardware and
                  * LVGL up, first frame sent. Independent of Wi-Fi and of the HTTP server. */
                 ota_validation_healthy();
@@ -222,13 +222,14 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
                     ESP_LOGW("INIT_WIFI_CHECK", "STA FAIL: %s (code %d), the saved network is kept",
                             wifi_link_reason_str(link.reason), link.reason_code);
 
-                    draw_screen_wifi_failed(ssid, wifi_failed_reason_text(&link, reason, sizeof(reason)));
+                    /* No saved SSID: "offline_unknown" (no network saved), with no reason line */
+                    draw_screen_offline(ssid, ssid[0] != '\0' ? wifi_failed_reason_text(&link, reason, sizeof(reason)) : NULL);
                     epd_wait_flush_complete(pdMS_TO_TICKS(10000));
 
                     /* Keeps it up WIFI_FAILED_SCREEN_HOLD_MS so that it can be read, or until a press
                      * on a switch loads another screen. The switches work during the hold. */
                     for (uint32_t waited = 0;
-                            waited < WIFI_FAILED_SCREEN_HOLD_MS && screen_wifi_failed_is_shown();
+                            waited < WIFI_FAILED_SCREEN_HOLD_MS && screen_offline_is_shown();
                             waited += 200)
                     {
                         vTaskDelay(pdMS_TO_TICKS(200));

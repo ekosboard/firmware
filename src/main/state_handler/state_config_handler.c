@@ -4,6 +4,7 @@
 #include "config_timeout_ctx.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
+#include "esp_netif.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
 #include "input_chord.h"
@@ -15,6 +16,39 @@
 
 #ifdef CONFIG_USE_GT911
 #include "gt911.h"
+#endif
+
+/* The "Config mode" screen (design spec 3.11): the SSID and the IP address of the board, the address the app
+ * uses. It replaces the screen on the display until the first change of the layout (fw#70: the widget screen
+ * is then shown again), a press on a switch, or the end of the session. ssid NULL: no Wi-Fi connection. */
+static void show_config_screen(bool connected)
+{
+#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
+    char ip[16] = "";
+    wifi_ap_record_t ap_info;
+    const char *ssid = NULL;
+
+    if (connected && esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
+    {
+        ssid = (const char *)ap_info.ssid;
+        esp_netif_ip_info_t ip_info;
+        if (esp_netif_sta != NULL && esp_netif_get_ip_info(esp_netif_sta, &ip_info) == ESP_OK)
+            snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ip_info.ip));
+    }
+
+    draw_screen_config(ssid, ip);
+    epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+#else
+    (void)connected;
+#endif
+}
+
+#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
+/* True when the station has an address (the connected bit of the Wi-Fi event group). */
+static bool wifi_link_is_connected_now(void)
+{
+    return (xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) != 0;
+}
 #endif
 
 /* Draws the widgets of the active screen: a draw, then a forced refresh of the e-paper. */
@@ -58,15 +92,11 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             if (wifi_event_bits & WIFI_STA_CONNECTED_BIT)
             {
-                ui_modal_wait_end(UI_MODAL_WAIT_MS);   /* a reset confirmation on the display is not replaced */
-                if (lvgl_lock(-1))
+                /* After the setup wizard: "Connected" (draw_screen_wifi_connected waits for a reset confirmation) */
+                wifi_ap_record_t ap_info;
+                if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
                 {
-                    wifi_ap_record_t ap_info;
-                    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
-                    {
-                        draw_screen_wifi_success((char*)ap_info.ssid);
-                    }
-                    lvgl_unlock();
+                    draw_screen_wifi_connected((const char *)ap_info.ssid);
                 }
             }
             break;
@@ -95,6 +125,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                     pdMS_TO_TICKS(SETUP_STA_WAIT_MS));
 
             uint32_t window_ms = DEFAULT_TIMEOUT_MS;
+            bool no_setup_network = false;      /* no Wi-Fi and the access point could not be opened either */
             wifi_link_info_t link;
             wifi_link_get(&link);
             ESP_LOGI("CONFIG_BEGIN_ISR", "station %s after %lu ms of waiting",
@@ -109,7 +140,8 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                 ESP_LOGW("CONFIG_BEGIN_ISR", "no Wi-Fi (%s): opening the setup access point for %d min",
                         wifi_link_state_str(link.state), SETUP_AP_WINDOW_MS / 60000);
                 window_ms = SETUP_AP_WINDOW_MS;
-                wifi_ap_open();
+                if (wifi_ap_open() != ESP_OK)
+                    no_setup_network = true;
             }
 
             xTaskCreate(http_server,
@@ -122,6 +154,14 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             config_timeout_ctx_set_timeout(window_ms);
             xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], window_ms, eSetValueWithOverwrite);
+
+            /* Joined: "Config mode" with the address. Not joined and the access point is open: its own screen
+             * (wifi_ap_open drew it). Not joined and no access point: "Config mode" without Wi-Fi. */
+            if (link.state == WIFI_LINK_CONNECTED)
+                show_config_screen(true);
+            else if (no_setup_network)
+                show_config_screen(false);
+
             resume_input_manager_task();
 #ifdef CONFIG_USE_GT911
             gt911_exit_sleep(gt911_get());
@@ -147,7 +187,16 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             config_timeout_ctx_set_timeout(POST_UPDATE_WINDOW_MS);
             xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], POST_UPDATE_WINDOW_MS, eSetValueWithOverwrite);
 
-            draw_active_screen(display);
+            /* The update manager does not run during the window, so the widgets would sit there drawn but empty
+             * (a blank panel for 5 minutes, seen on the board): "Config mode" says that the board is awake for the
+             * app. The widgets are drawn when the window ends (CONFIG_EXIT). Without the screen
+             * (CONFIG_EKOS_SYSTEM_SCREEN_CONFIG off) or without Wi-Fi: the widgets, as before. */
+#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
+            if (wifi_link_is_connected_now())
+                show_config_screen(true);
+            else
+#endif
+                draw_active_screen(display);
             break;
 
         case CONFIG_EXIT:
