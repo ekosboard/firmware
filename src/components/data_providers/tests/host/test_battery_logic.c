@@ -577,6 +577,205 @@ static void test_boot(void)
     CHECK(battery_logic_boot_decide(&c, recovered, 3, false, true) == BATTERY_BOOT_GO);
 }
 
+/* ------------------------------------------------------------------------------------------ the cut (P3) */
+
+static battery_cut_cfg_t cut_cfg(void)
+{
+    /* The values of the Kconfig: cut below 3300 mV, 3 readings, 240 s apart (the empty tier wakes every 300 s) */
+    battery_cut_cfg_t c = { .cut_mv = 3300, .confirm_n = 3, .spacing_s = 240 };
+    return c;
+}
+
+static battery_cut_obs_t obs(uint32_t t, int mv, bool usb)
+{
+    battery_cut_obs_t o = { .now_s = t, .mv = mv, .plausible = true, .usb = usb,
+                            .tier = BATTERY_TIER_EMPTY, .empty_screen_shown = true };
+    return o;
+}
+
+static void test_cut_cfg(void)
+{
+    battery_cfg_t t = cfg();
+    battery_cut_cfg_t c = cut_cfg();
+    CHECK(battery_cut_cfg_valid(&c, &t));
+    c.cut_mv = 3250;                                    CHECK(battery_cut_cfg_valid(&c, &t));
+    c.cut_mv = 3301;                                    CHECK(!battery_cut_cfg_valid(&c, &t));   /* above "empty" */
+    c = cut_cfg(); c.cut_mv = 1999;                     CHECK(!battery_cut_cfg_valid(&c, &t));   /* not a cell */
+    c = cut_cfg(); c.confirm_n = 0;                     CHECK(!battery_cut_cfg_valid(&c, &t));
+    c = cut_cfg(); c.confirm_n = BATTERY_WINDOW_MAX + 1; CHECK(!battery_cut_cfg_valid(&c, &t));
+    CHECK(!battery_cut_cfg_valid(NULL, &t));
+    CHECK(!battery_cut_cfg_valid(&c, NULL));
+}
+
+static void test_cut_needs_n_spaced_readings(void)
+{
+    battery_cut_cfg_t c = cut_cfg();
+    battery_cut_state_t s;
+    battery_cut_init(&s);
+
+    /* A reading, then two more from other wake-ups: due only at the third, never before */
+    battery_cut_obs_t o = obs(1000, 3250, false);
+    CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 1);
+    o = obs(1300, 3245, false);
+    CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 2);
+    o = obs(1600, 3240, false);
+    CHECK(battery_cut_feed(&s, &c, &o) && s.count == 3);
+
+    /* and it stays due while the conditions hold (the gate may have said "not now") */
+    o = obs(1900, 3238, false);
+    CHECK(battery_cut_feed(&s, &c, &o) && s.count == 3);
+
+    /* the very first reading never cuts, whatever N would say with N = 1 */
+    battery_cut_init(&s);
+    CHECK(!battery_cut_feed(&s, &c, &o));
+}
+
+static void test_cut_spacing(void)
+{
+    battery_cut_cfg_t c = cut_cfg();
+    battery_cut_state_t s;
+    battery_cut_init(&s);
+    battery_cut_obs_t o;
+
+    o = obs(1000, 3250, false);  battery_cut_feed(&s, &c, &o);
+    /* a press right after the wake-up: same wake-up, not counted */
+    o = obs(1010, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 1);
+    o = obs(1239, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 1);
+    o = obs(1240, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 2);
+    /* the reference is the last COUNTED reading, not the last one seen */
+    o = obs(1300, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o) && s.count == 2);
+    o = obs(1480, 3250, false);  CHECK(battery_cut_feed(&s, &c, &o) && s.count == 3);
+
+    /* a burst of readings in one second is one reading */
+    battery_cut_init(&s);
+    for (int i = 0; i < 20; i++) {
+        o = obs(5000, 3200, false);
+        CHECK(!battery_cut_feed(&s, &c, &o));
+    }
+    CHECK(s.count == 1);
+}
+
+static void test_cut_resets(void)
+{
+    battery_cut_cfg_t c = cut_cfg();
+    battery_cut_state_t s;
+    battery_cut_obs_t o;
+
+    /* two good readings, then each thing that must start the count again */
+    for (int k = 0; k < 6; k++) {
+        battery_cut_init(&s);
+        o = obs(1000, 3250, false);  battery_cut_feed(&s, &c, &o);
+        o = obs(1300, 3250, false);  battery_cut_feed(&s, &c, &o);
+        CHECK(s.count == 2);
+
+        o = obs(1600, 3250, false);
+        switch (k) {
+            case 0: o.usb = true; break;                                /* USB plugged */
+            case 1: o.mv = 3300; break;                                 /* at the threshold: not below it */
+            case 2: o.mv = 3600; break;                                 /* the cell rebounded */
+            case 3: o.plausible = false; o.mv = 0; break;               /* doubtful line */
+            case 4: o.tier = BATTERY_TIER_LOW; break;                   /* no longer empty */
+            case 5: o.empty_screen_shown = false; break;               /* the screen is not on the e-paper */
+        }
+        CHECK(!battery_cut_feed(&s, &c, &o));
+        CHECK(s.count == 0 && !s.has_last);
+    }
+
+    /* after a reset it takes N more readings, not one */
+    battery_cut_init(&s);
+    o = obs(1000, 3250, false);  battery_cut_feed(&s, &c, &o);
+    o = obs(1300, 3250, false);  battery_cut_feed(&s, &c, &o);
+    o = obs(1600, 3350, false);  battery_cut_feed(&s, &c, &o);          /* rebound: reset */
+    o = obs(1900, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o));
+    o = obs(2200, 3250, false);  CHECK(!battery_cut_feed(&s, &c, &o));
+    o = obs(2500, 3250, false);  CHECK(battery_cut_feed(&s, &c, &o));
+}
+
+static void test_cut_screen_first(void)
+{
+    /* The wake that DRAWS the empty screen does not count: the screen is shown, held, and the cut comes at least
+     * N wake-ups later. With N = 1 the cut is the next wake-up, never the one of the screen. */
+    battery_cut_cfg_t c = cut_cfg();
+    c.confirm_n = 1;
+    battery_cut_state_t s;
+    battery_cut_init(&s);
+
+    battery_cut_obs_t o = obs(1000, 3200, false);
+    o.empty_screen_shown = false;
+    CHECK(!battery_cut_feed(&s, &c, &o));
+    o = obs(1300, 3200, false);
+    CHECK(battery_cut_feed(&s, &c, &o));
+}
+
+static void test_cut_full_discharge(void)
+{
+    /* The tiers and the cut together, on a cell that goes down one reading per 5 minutes: the screen is asked
+     * at the wake-up where the tier turns empty, the cut comes N counted wake-ups after, and not before. */
+    battery_cfg_t t = cfg();
+    battery_cut_cfg_t c = cut_cfg();
+    battery_state_t st;
+    battery_cut_state_t cs;
+    battery_state_init(&st);
+    battery_cut_init(&cs);
+
+    bool screen = false;
+    int screen_at = -1, cut_at = -1;
+    int mv = 3500;
+    for (int i = 0; i < 60 && cut_at < 0; i++, mv -= 8)
+    {
+        uint32_t now = 1000u + (uint32_t)i * 300u;
+        battery_update_t u = battery_state_feed(&st, &t, now, mv, false);
+        battery_tier_t eff = battery_state_effective_tier(&st);
+        (void)u;
+        if (eff == BATTERY_TIER_EMPTY && !screen)
+        {
+            /* the e-paper is told once, then the monitor keeps the shown panel */
+            battery_panel_act_t act = battery_logic_panel_action(BATTERY_PANEL_NONE,
+                                                                battery_logic_panel_wanted(eff, false));
+            CHECK(act == BATTERY_PANEL_ACT_SHOW_EMPTY);
+            screen = true;
+            screen_at = i;
+            battery_cut_obs_t o = { .now_s = now, .mv = mv, .plausible = true, .usb = false, .tier = eff,
+                                    .empty_screen_shown = false };
+            CHECK(!battery_cut_feed(&cs, &c, &o));
+            continue;
+        }
+        battery_cut_obs_t o = { .now_s = now, .mv = mv, .plausible = true, .usb = false, .tier = eff,
+                                .empty_screen_shown = screen };
+        if (battery_cut_feed(&cs, &c, &o))
+            cut_at = i;
+    }
+    CHECK(screen_at > 0);
+    CHECK(cut_at == screen_at + 3);                     /* three more wake-ups after the screen: 15 minutes */
+}
+
+static void test_cut_gate(void)
+{
+    CHECK(battery_cut_gate(true, false, false, false) == BATTERY_CUT_GO);
+    CHECK(battery_cut_gate(false, false, false, false) == BATTERY_CUT_HOLD_NOT_DUE);
+    CHECK(battery_cut_gate(true, true, false, false) == BATTERY_CUT_HOLD_USB);
+    CHECK(battery_cut_gate(true, false, true, false) == BATTERY_CUT_HOLD_OTA);
+    CHECK(battery_cut_gate(true, false, false, true) == BATTERY_CUT_HOLD_EPD);
+    /* every hold wins over GO, in this order: not due, USB, OTA, e-paper */
+    CHECK(battery_cut_gate(true, true, true, true) == BATTERY_CUT_HOLD_USB);
+    CHECK(battery_cut_gate(true, false, true, true) == BATTERY_CUT_HOLD_OTA);
+    CHECK(battery_cut_gate(false, true, true, true) == BATTERY_CUT_HOLD_NOT_DUE);
+    /* GO only from the one combination with nothing in the way */
+    int go = 0;
+    for (int m = 0; m < 16; m++)
+        if (battery_cut_gate(m & 1, m & 2, m & 4, m & 8) == BATTERY_CUT_GO)
+            go++;
+    CHECK(go == 1);
+}
+
+static void test_end_action(void)
+{
+    CHECK(battery_logic_end_action(true, false) == BATTERY_END_CUT);
+    CHECK(battery_logic_end_action(false, false) == BATTERY_END_DEEP_SLEEP);    /* study board: no GPIO42 */
+    CHECK(battery_logic_end_action(true, true) == BATTERY_END_DEEP_SLEEP);      /* the cut did not take the board down */
+    CHECK(battery_logic_end_action(false, true) == BATTERY_END_DEEP_SLEEP);
+}
+
 int main(void)
 {
     test_table();
@@ -594,6 +793,14 @@ int main(void)
     test_ota_and_down();
     test_eco_delay();
     test_boot();
+    test_cut_cfg();
+    test_cut_needs_n_spaced_readings();
+    test_cut_spacing();
+    test_cut_resets();
+    test_cut_screen_first();
+    test_cut_full_discharge();
+    test_cut_gate();
+    test_end_action();
 
     printf("battery_logic: %d checks, %d failure(s)\n", s_checks, s_failures);
     return s_failures == 0 ? 0 : 1;

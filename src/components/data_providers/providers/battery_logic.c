@@ -336,3 +336,64 @@ battery_boot_t battery_logic_boot_decide(const battery_cfg_t *cfg, const int *mv
     }
     return BATTERY_BOOT_STAY_DOWN;
 }
+
+/* ------------------------------------------------------------------------------------------------ the cut */
+
+void battery_cut_reset(battery_cut_state_t *s)
+{
+    s->count = 0;
+    s->last_s = 0;
+    s->has_last = false;
+}
+
+void battery_cut_init(battery_cut_state_t *s)
+{
+    battery_cut_reset(s);
+}
+
+bool battery_cut_cfg_valid(const battery_cut_cfg_t *cut, const battery_cfg_t *tiers)
+{
+    if (cut == NULL || tiers == NULL)
+        return false;
+    if (cut->confirm_n < 1 || cut->confirm_n > BATTERY_WINDOW_MAX)
+        return false;
+    return cut->cut_mv >= tiers->valid_min_mv && cut->cut_mv <= tiers->empty_mv;
+}
+
+bool battery_cut_feed(battery_cut_state_t *s, const battery_cut_cfg_t *cfg, const battery_cut_obs_t *obs)
+{
+    /* Nothing that is not a clean rest reading of an empty cell with no USB, under the threshold, counts */
+    if (obs->usb || !obs->plausible || obs->tier != BATTERY_TIER_EMPTY || !obs->empty_screen_shown ||
+        obs->mv >= cfg->cut_mv)
+    {
+        battery_cut_reset(s);
+        return false;
+    }
+
+    if (!s->has_last || obs->now_s - s->last_s >= cfg->spacing_s)
+    {
+        if (s->count < cfg->confirm_n)
+            s->count++;
+        s->last_s = obs->now_s;
+        s->has_last = true;
+    }
+    return s->count >= cfg->confirm_n;
+}
+
+battery_cut_gate_t battery_cut_gate(bool due, bool usb_now, bool ota_busy, bool epd_busy)
+{
+    if (!due)
+        return BATTERY_CUT_HOLD_NOT_DUE;
+    if (usb_now)
+        return BATTERY_CUT_HOLD_USB;
+    if (ota_busy)
+        return BATTERY_CUT_HOLD_OTA;
+    if (epd_busy)
+        return BATTERY_CUT_HOLD_EPD;
+    return BATTERY_CUT_GO;
+}
+
+battery_end_t battery_logic_end_action(bool cut_wired, bool cut_failed)
+{
+    return (cut_wired && !cut_failed) ? BATTERY_END_CUT : BATTERY_END_DEEP_SLEEP;
+}

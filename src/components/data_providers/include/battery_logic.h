@@ -155,6 +155,64 @@ typedef enum {
 battery_boot_t battery_logic_boot_decide(const battery_cfg_t *cfg, const int *mv, int n,
                                          bool usb, bool empty_latched);
 
+/* ------------------------------------------------------------------------- the cut (P3) */
+
+/* The last step of the empty tier: the power is cut (GPIO42, battery_cut in main) once the board has said
+ * "empty" on the e-paper and the cell has stayed below the cut threshold for confirm_n readings, each from
+ * another wake-up (spacing_s apart), with no USB. A reading above the threshold, USB, a doubtful reading or a
+ * tier that is no longer empty starts the count again. The cut is never a first reaction: the screen comes
+ * first and is held, the cut needs confirm_n more wake-ups (15 minutes with the defaults), time to plug USB. */
+typedef struct {
+    int      cut_mv;            /* every counted reading is below this; <= empty_mv */
+    int      confirm_n;         /* readings, from as many wake-ups, that must agree */
+    uint32_t spacing_s;         /* two readings closer than this count as one */
+} battery_cut_cfg_t;
+
+typedef struct {
+    int      count;             /* consecutive qualifying readings, at most confirm_n */
+    uint32_t last_s;            /* time of the last counted reading */
+    bool     has_last;
+} battery_cut_state_t;
+
+typedef struct {
+    uint32_t        now_s;              /* seconds, any origin, must not run backwards */
+    int             mv;                 /* the rest reading of this wake-up */
+    bool            plausible;          /* a reading was taken and it can be a cell */
+    bool            usb;
+    battery_tier_t  tier;               /* the tier now (before the USB rule: usb is its own input) */
+    bool            empty_screen_shown; /* the "battery empty" screen is on the e-paper */
+} battery_cut_obs_t;
+
+void battery_cut_init(battery_cut_state_t *s);
+void battery_cut_reset(battery_cut_state_t *s);
+
+/* confirm_n in 1..BATTERY_WINDOW_MAX, valid_min <= cut_mv <= the empty threshold of tiers. */
+bool battery_cut_cfg_valid(const battery_cut_cfg_t *cut, const battery_cfg_t *tiers);
+
+/* One rest reading per wake-up. True when the cut is due (and stays true while the conditions hold). */
+bool battery_cut_feed(battery_cut_state_t *s, const battery_cut_cfg_t *cfg, const battery_cut_obs_t *obs);
+
+/* What decides at the very moment of the cut, after the count says "due": what is read again and what runs
+ * now. Anything but GO leaves the count as it is: the next wake-up tries again. */
+typedef enum {
+    BATTERY_CUT_GO = 0,
+    BATTERY_CUT_HOLD_NOT_DUE,
+    BATTERY_CUT_HOLD_USB,       /* USB read again: plugged */
+    BATTERY_CUT_HOLD_OTA,       /* an OTA session is open */
+    BATTERY_CUT_HOLD_EPD,       /* the e-paper is refreshing */
+} battery_cut_gate_t;
+
+battery_cut_gate_t battery_cut_gate(bool due, bool usb_now, bool ota_busy, bool epd_busy);
+
+/* How the empty tier ends: cut the power, or (no GPIO42 on the board, or a cut that did not take the board
+ * down) a long deep sleep that PGOOD and a timer end. */
+typedef enum {
+    BATTERY_END_CUT = 0,
+    BATTERY_END_DEEP_SLEEP,
+} battery_end_t;
+
+battery_end_t battery_logic_end_action(bool cut_wired, bool cut_failed);
+
 #ifdef __cplusplus
 }
 #endif
