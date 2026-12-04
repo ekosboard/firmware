@@ -6,6 +6,7 @@
 #include "freertos/projdefs.h"
 #include "lv_api_map_v8.h"
 #include "main.h"
+#include "battery_monitor.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_timer.h"
@@ -168,6 +169,16 @@ void update_manager_task(void *pvParameters)
             {
                 next_update_delay |= WIFI_REQUIRED;
                 wifi_required_next_update = false;
+            }
+
+            /* Battery eco / low: the widget updates come less often (the delay to a screen schedule change
+             * is not stretched, it is the other wake-up source). Keeps the WIFI_REQUIRED bit. */
+            {
+                uint32_t stretched = battery_eco_stretch_ms(next_update_delay & TIMER_MASK);
+                if (stretched != (next_update_delay & TIMER_MASK))
+                    ESP_LOGW("UPDATE MANAGER", "battery %s: next update in %" PRIu32 " ms instead of %" PRIu32,
+                            battery_tier_str(battery_monitor_tier()), stretched, next_update_delay & TIMER_MASK);
+                next_update_delay = stretched | (next_update_delay & ~TIMER_MASK);
             }
 
             // Attendre la fin du flush EPD (signalé par disp_flush_monochrome is_last)

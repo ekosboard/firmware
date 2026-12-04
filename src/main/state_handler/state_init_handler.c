@@ -22,6 +22,7 @@
 #include "screen_manager.h"
 #include "wifi_switch.h"
 #include "provider_manager.h"
+#include "battery_policy.h"
 
 #ifdef CONFIG_USE_GT911
 #include "gt911.h"
@@ -92,6 +93,11 @@ void state_init_handler(void *handler_arg, esp_event_base_t base, int32_t id, vo
 #endif
                 // Init des data providers - non bloquant, les erreurs sont log
                 provider_manager_init();
+
+                /* A start on an empty cell with no USB (the end of a discharge: the cell cuts out, comes
+                 * back, boots, the Wi-Fi sags it again) lies down instead of going on. Returns at once on a
+                 * cell that is not empty, or on USB. */
+                battery_policy_boot_hold();
                 esp_event_post_to(state_manager_loop,
                         INIT_EVENT,
                         INIT_SETUP_UI,

@@ -2,6 +2,7 @@ idf_component_register(
     SRCS 
     "main.c"
     "board_reset.c"
+    "battery_policy.c"
     "input_manager_task.c"
     "input_chord.c"
     "chord_core.c"

@@ -34,9 +34,10 @@ void app_main(void)
      * any task exists: the screen scheduler reads its schedule from LittleFS as soon as it starts. */
     board_reset_resume_pending();
 
+    /* 8 KB: the power manager draws the battery screens (LVGL objects) as well as it sleeps */
     xTaskCreate(power_manager_task,
             "power_manager_task",
-            4096,
+            8192,
             &setup_task_handle,
             3,
             &setup_task_handle[POWER_MANAGER_TASK]);

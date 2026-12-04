@@ -1,4 +1,6 @@
 #include "UI.h"
+#include "battery_monitor.h"
+#include "battery_policy.h"
 #include "driver/gpio.h"
 #include "esp_bit_defs.h"
 #include "esp_log.h"
@@ -125,24 +127,71 @@ void power_manager_task(void *pvParameters)
             /* Light sleep freezes the stability timer: do not leave a healthy image pending while
              * the power can go away (see ota_validation.h). */
             ota_validation_validate_now("before sleep", OTA_VALIDATION_MIN_STABLE_BEFORE_SLEEP_MS);
-            esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
-            enable_gpio_wakeup();
+            uint32_t wakeup_reason;
+            battery_wake_t bw;
+            bool lay_down = false;      /* the board lay down on an empty cell at least once in this round */
 
-            esp_light_sleep_start();
-            while (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_UNDEFINED))
+            for (;;)
             {
-                __asm__("nop");
+                esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
+                enable_gpio_wakeup();
+
+                esp_light_sleep_start();
+                while (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_UNDEFINED))
+                {
+                    __asm__("nop");
+                }
+
+                wakeup_reason = esp_sleep_get_wakeup_causes();
+                ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
+
+                /* The cell is read AT REST: first thing after the wake-up, before the e-paper restore (about 8 s of
+                 * current), the Wi-Fi and the draws. One reading per wake-up feeds the battery tiers. */
+                bw = battery_monitor_wake();
+                disable_gpio_wakeup();
+
+                if (bw.stay_down && bw.panel_act == BATTERY_PANEL_ACT_NONE)
+                {
+                    /* Empty, no USB, and the e-paper already says so: no e-paper, no Wi-Fi, no cycle. Lie down
+                     * again. A press of a button does nothing here (with USB plugged it is not "stay down"). */
+                    ESP_LOGW("POWER MANAGER", "battery empty, no USB: lying down again for %" PRIu32 " s",
+                            battery_empty_sleep_ms() / 1000);
+                    timer_value = battery_empty_sleep_ms();
+                    lay_down = true;
+                    continue;
+                }
+
+                if (lvgl_tick_start() != ESP_OK)
+                    ESP_LOGE("POWER MANAGER", "LVGL timer start errorr");
+
+                display->display_driver->set_basemap(epd_get_basemap());
+                ui_display_set_ready(true);     /* the e-paper can be drawn on again */
+
+                if (bw.stay_down)
+                {
+                    /* The cell has just been confirmed empty: the screen once, then lie down (the e-paper keeps
+                     * the message with no current) */
+                    battery_policy_apply(&bw);
+                    display->display_driver->sleep();
+                    ui_display_set_ready(false);
+                    lvgl_tick_stop();
+                    timer_value = battery_empty_sleep_ms();
+                    lay_down = true;
+                    continue;
+                }
+
+                break;
             }
 
-            uint32_t wakeup_reason = esp_sleep_get_wakeup_causes();
-            ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
-            disable_gpio_wakeup();
+            if (lay_down)
+            {
+                /* Coming back from an empty cell (USB plugged, or it recovered): the Wi-Fi was off for hours, the
+                 * widgets are due, start it whatever the last notification said */
+                wifi_needed_to_start = true;
+            }
 
-            if (lvgl_tick_start() != ESP_OK)
-                ESP_LOGE("POWER MANAGER", "LVGL timer start errorr");
-
-            display->display_driver->set_basemap(epd_get_basemap());
-            ui_display_set_ready(true);     /* the e-paper can be drawn on again */
+            /* "Battery low" once (with the real value), or the widgets back after a low or empty episode */
+            battery_policy_apply(&bw);
 
             if (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) // ISR
             {
