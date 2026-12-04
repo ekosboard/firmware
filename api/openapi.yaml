@@ -52,6 +52,21 @@ info:
     4. `POST /api/system/ota/commit` — validate the new firmware
     5. `POST /api/system/ota/reboot` — reboot into the new firmware
 
+    At any point before the commit, `POST /api/system/ota/abort` cancels the session.
+
+    ### When an update fails
+    A session ends in failure when the board refuses a chunk write, refuses the image at the commit, receives
+    no byte for 60 seconds (the board then gives the session up by itself), or when the client calls
+    `abort`. In every case the session is closed on the board, the partial image is made unbootable, the
+    running firmware is untouched (the boot partition changes only when a commit succeeds) and a new
+    `POST /api/system/ota/start` works at once, without restarting the board.
+
+    Since 0.7.0 the failure is visible to every client: `GET /api/system/ota/status` answers
+    `state: idle` and an `error` code (see the `OtaFailure` schema) that stays until the next accepted
+    `start`. A firmware older than 0.7.0 never sends `error` and has no `abort` route (it answers `404`):
+    a client must treat both as possibly absent, and must not switch on `state` for anything but the
+    values `idle` and `writing`.
+
     ## Widget Update Flow
     1. `GET  /api/ui/widgets/available` — list the widget templates of the widgets built into the firmware
     2. `GET  /api/ui/widgets/{name}`    — fetch the template for a widget
@@ -637,7 +652,9 @@ paths:
                     type: string
                     description: |
                       Present only when status is error (reported with HTTP 200 by the current firmware).
-                      Either an ESP-IDF error name (`ESP_ERR_INVALID_STATE`: a session is already open) or,
+                      Either an ESP-IDF error name (`ESP_ERR_INVALID_STATE`: a session is already open and
+                      received a byte less than 60 s ago; one that did not is closed by the board and does not
+                      refuse a new start) or,
                       since 0.7.0, `BATTERY_LOW`: the battery is in the low or empty tier and USB power is not
                       plugged, so the board refuses to start an update (it takes 30 to 80 s of Wi-Fi and flash
                       writes). Nothing was erased and no session was opened; the client asks the user to plug
@@ -692,7 +709,14 @@ paths:
                     example: 4096
                   error:
                     type: string
-                    description: Present only when status is error (reported with HTTP 200 by the current firmware)
+                    description: |
+                      Present only when status is error (reported with HTTP 200 by the current firmware).
+                      An ESP-IDF error name. `ESP_ERR_INVALID_STATE`: no session is open (never started, ended
+                      in failure, or given up after 60 s without data). `ESP_ERR_INVALID_SIZE` with the offset
+                      not equal to the one expected: nothing was written, resend from `next_offset` of the last
+                      answer or from `offset` of `GET ota/status`. Any other name (the flash write or the image
+                      header was refused, the image is larger than the slot): since 0.7.0 the session is closed
+                      (`error` of `GET ota/status` is `WRITE_ERROR`), the client starts again from `start`.
                     example: ESP_ERR_INVALID_SIZE
         "500":
           $ref: "#/components/responses/InternalError"
@@ -726,6 +750,50 @@ paths:
                     type: integer
                     description: Completion percentage (0–100)
                     example: 50
+                  error:
+                    $ref: "#/components/schemas/OtaFailure"
+
+  /api/system/ota/abort:
+    post:
+      tags: [ota]
+      summary: Cancel the open OTA session
+      description: |
+        Cancels the update that is being written: the session is closed, the partial image is made unbootable,
+        the running firmware is untouched, the screen of the board goes back to its layout, and a new
+        `POST /api/system/ota/start` works at once. `GET /api/system/ota/status` then answers `state: idle`
+        and `error: ABORTED`.
+
+        Harmless when no session is open (nothing happened, or the session already ended in failure): the
+        answer is the same success and nothing changes, in particular the `error` of the earlier failure is
+        kept. A client can therefore call it to be sure the board is free before a new `start`.
+
+        Too late once `commit` has succeeded: the new firmware is installed and selected for the next boot, and
+        the route answers `ESP_ERR_INVALID_STATE` (the only way on is `reboot`). Requires the token, like every
+        OTA route. Not available on a firmware older than 0.7.0 (`404`).
+      operationId: abortOta
+      responses:
+        "200":
+          description: Session cancelled, or none was open
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [aborted, error]
+                    example: aborted
+                  error:
+                    type: string
+                    description: |
+                      Present only when status is error (reported with HTTP 200, like the other OTA routes).
+                      `ESP_ERR_INVALID_STATE`: the image was already committed.
+                    example: ESP_ERR_INVALID_STATE
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /api/system/ota/commit:
     post:
@@ -1362,6 +1430,29 @@ components:
             example: Invalid token
 
   schemas:
+
+    OtaFailure:
+      type: string
+      description: |
+        Why the last OTA session ended in failure. Absent from `GET /api/system/ota/status` when there is no
+        failure to report; present from the failure until the next `POST /api/system/ota/start` that the board
+        accepts (the answer then has `state: idle`). Kept in RAM only: a restart of the board clears it.
+        A closed set today, but a later firmware may add codes: a client shows a generic message for a code
+        it does not know.
+
+        - `TIMEOUT`: the session received no byte for 60 seconds and the board gave it up by itself.
+        - `WRITE_ERROR`: the board refused a chunk it should have written (flash write error, invalid image
+        header, image larger than the slot). The offset was right; the session cannot go on.
+        - `COMMIT_REFUSED`: `commit` was answered with an error: the image failed the board's checks
+        (checksum, truncated or corrupted file) or the boot partition could not be set. The running
+        firmware is untouched.
+        - `ABORTED`: the client called `POST /api/system/ota/abort`.
+
+        A refused `start` (`BATTERY_LOW`, a session already open, ...) is not a failure of a session: it is
+        answered by `start` itself and does not set this field. The rollback of a new image that does not
+        boot is not reported here either (the board has restarted by then).
+      enum: [TIMEOUT, WRITE_ERROR, COMMIT_REFUSED, ABORTED]
+      example: COMMIT_REFUSED
 
     StatusOk:
       type: object
