@@ -7,12 +7,13 @@
  *                               and the copy the Wi-Fi driver keeps), the board goes back to "not configured"
  *                               (network_status -1: it opens its setup access point by itself at the next
  *                               start, like a first boot) and the authentication goes back to DISABLED with a
- *                               new token. Kept: widgets, screens, schedule, device name, and the password of the
+ *                               new token. Kept: widgets, screens, schedule, device name, timezone, and the password of the
  *                               setup access point (a phone that already joined this board keeps working).
  *   BOARD_RESET_FACTORY (15 s)  everything above, plus what the user owns: widget instances, screen lists,
  *                               schedule, active screen, device name and host name (back to "EKOS" and
- *                               "ekos.local", what the firmware uses when none is stored) and the password of
- *                               the setup access point (a new one is drawn the next time it opens).
+ *                               "ekos.local", what the firmware uses when none is stored), the timezone (back to
+ *                               Europe/Paris, the default) and the password of the setup access point (a new one
+ *                               is drawn the next time it opens).
  *   Never touched by either: device_info/serial (written at production, "EK-nnnn"), the firmware version, the
  *   widget templates (derived from the image), the Wi-Fi calibration data of the chip, the "ektest" namespace
  *   of the production test firmware.
