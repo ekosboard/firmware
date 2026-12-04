@@ -64,7 +64,6 @@ fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 
 for (const size of SIZES) {
     const outFile = `symbol_nerdfont_${size}.c`;
-    const fallback = `symbol_nerdfont_${size}`;
     const outPath = path.join(OUTPUT_DIR, outFile);
 
     const cmd = `
@@ -75,8 +74,7 @@ npx lv_font_conv \
 --font ${FONT_TTF} \
 --range ${rangeArg} \
 --format lvgl \
--o ${outPath} \
---lv-fallback ${fallback}
+-o ${outPath}
 `.trim();
 
     console.log(`🛠️  Generating ${outFile}`);
