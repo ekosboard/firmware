@@ -6,17 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_ota_ops.h"
-
-typedef struct {
-    esp_ota_handle_t        handle;
-    const esp_partition_t   *update_partition;
-    size_t                  offset;        // bytes written so far
-    size_t                  total_size;    // 0 if unknown
-    bool                    in_progress;
-    int64_t                 last_activity_us; // esp_timer time of the start or of the last data written
-    char                    session_id[33];  // null-terminated session id (optional)
-    SemaphoreHandle_t       lock;
-} ota_context_t;
+#include "ota_session.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,8 +17,12 @@ extern "C" {
     esp_err_t   ota_context_start(size_t total_size, const char *session_id);
     esp_err_t   ota_context_write(size_t offset, const uint8_t *data, size_t len, size_t *written);
     esp_err_t   ota_context_commit(void);
+    /* Cancels the open session (POST ota/abort): the handle is released, the partial image is made unbootable,
+     * the failure is OTA_FAIL_ABORTED. ESP_OK too when no session is open (nothing changes). ESP_ERR_INVALID_STATE
+     * once the image is committed: the boot partition is set, only the restart is left. */
     esp_err_t   ota_context_abort(void);
     void        ota_context_get_status(size_t *offset, size_t *total_size, bool *in_progress);
+
 
     const esp_partition_t* ota_context_get_update_partition(void);
 
@@ -45,7 +39,9 @@ extern "C" {
         size_t      total;          /* 0 if unknown */
         uint32_t    idle_ms;        /* WRITING: time since the start or the last byte written */
         uint32_t    session_seq;    /* incremented at every start accepted */
-        uint32_t    failure_seq;    /* incremented every time a session ends in failure (commit refused, abort) */
+        uint32_t    failure_seq;    /* incremented every time a session ends in failure */
+        ota_failure_t failure;      /* cause of the last failure, cleared by the next start accepted (ota/status) */
+        ota_failure_t last_failure; /* cause of the last failure, never cleared: for failure_seq changes the screen sees late */
     } ota_progress_t;
 
     void        ota_context_get_progress(ota_progress_t *progress);
