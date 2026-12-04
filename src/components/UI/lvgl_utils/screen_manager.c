@@ -3,6 +3,21 @@
 #include "display/lv_display.h"
 #include <time.h>
 
+/* An empty layout (no widget on this screen) shows the "ready" system screen instead of a blank panel (design
+ * spec 3.5, ekos-firmware#20): it is the screen LVGL loads for it. A widget placed later is drawn into the
+ * LVGL screen of its own screen, which is then loaded by lvgl_show_screen() (widget_manager_task.c). */
+static bool screen_is_empty(const screen_t *screen)
+{
+    return screen->widget_display_list == NULL;
+}
+
+/* Puts "ready" on the display unless it already is there (a screen is called once: the e-paper keeps it). */
+static void show_ready(void)
+{
+    if (ui_system_screen_shown() != UI_SYS_READY)
+        draw_screen_ready();
+}
+
 /* Clears all elements from the specified LVGL screen object. */
 /* @Parameters: */
 /*     - Pointer to the LVGL screen object to be cleared. */
@@ -36,6 +51,12 @@ void lvgl_clear_screen(screen_t *screen, void (*clear)(void))
 /*     - An optional pointer to a function that clears the display buffer. */
 void lvgl_draw_screen(screen_t *screen, void (*clear)(void))
 {
+    if (screen_is_empty(screen))
+    {
+        show_ready();
+        return;
+    }
+
     widget_node_t *head = screen->widget_display_list;
 
     if (lvgl_lock(-1))
@@ -77,6 +98,10 @@ void lvgl_force_refresh_screen(screen_t *screen, void (*clear)(void))
         if (screen != NULL)
         {
             lv_obj_invalidate(screen->lv_screen);
+            /* A system screen on the display ("ready", the setup screens) is the one that must be refreshed */
+            lv_obj_t *active = lv_screen_active();
+            if (active != screen->lv_screen)
+                lv_obj_invalidate(active);
             lv_refr_now(NULL);
         }
 
@@ -84,15 +109,19 @@ void lvgl_force_refresh_screen(screen_t *screen, void (*clear)(void))
     }
 }
 
-/* True when this screen is the one LVGL shows (the system screens, pairing or "Wi-Fi failed", are loaded as
- * screens of their own, which is what the display shows until a widget screen replaces them). */
+/* True when this screen is what the display shows: its own LVGL screen, or "ready" for an empty layout (the system
+ * screens, pairing, offline, config and the others, are loaded as screens of their own, which is what the display
+ * shows until a widget screen replaces them). */
 bool lvgl_screen_is_loaded(screen_t *screen)
 {
     bool loaded = false;
 
     if (screen != NULL && lvgl_lock(-1))
     {
-        loaded = (lv_screen_active() == screen->lv_screen);
+        if (screen_is_empty(screen))
+            loaded = (ui_system_screen_shown() == UI_SYS_READY);
+        else
+            loaded = (lv_screen_active() == screen->lv_screen);
         lvgl_unlock();
     }
     return loaded;
@@ -106,6 +135,13 @@ void lvgl_show_screen(screen_t *screen, void (*clear)(void))
 {
     if (screen == NULL)
         return;
+
+    if (screen_is_empty(screen))
+    {
+        show_ready();
+        lvgl_force_refresh_screen(screen, clear);
+        return;
+    }
 
     if (lvgl_lock(-1))
     {
@@ -130,6 +166,12 @@ void lvgl_show_screen(screen_t *screen, void (*clear)(void))
 /*     - An optional pointer to a function that clears the display buffer. */
 void lvgl_switch_screen(screen_t *screen, void (*clear)(void))
 {
+    if (screen_is_empty(screen))
+    {
+        show_ready();
+        return;
+    }
+
     if (lvgl_lock(-1))
     {
         if (clear != NULL)
