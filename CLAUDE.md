@@ -302,7 +302,8 @@ image it was already running; replayed on 2026-11-30 with about ten installs of 
   On 2026-11-12 a 2.25 MB image took 30 to 81 s depending on the run (23 s on the old 3 MB layout).
 - `POST /api/system/ota/commit` answers `{"status":"verifying"}` or an error, then
   `POST /api/system/ota/reboot` answers `{"status":"rebooting"}`. Errors of all these routes come back
-  as HTTP 200 with `{"status":"error","error":"ESP_ERR_..."}`. There is no `abort` route.
+  as HTTP 200 with `{"status":"error","error":"ESP_ERR_..."}`. `POST /api/system/ota/abort` (API 0.7.0,
+  `feat/ota-failure`, seen on the GT911 board on 2026-12-04) cancels the open session: `{"status":"aborted"}`, also when none is open.
 - The board then boots the other slot (`ota/info.active_partition`, boot log `Loaded app from
   partition at offset 0x640000` when updating from `ota_0`), the new image is validated by the
   rollback described above, and widgets stored on LittleFS survive. `idf.py flash` writes the app to
@@ -316,13 +317,15 @@ refused at the COMMIT by `esp_ota_end` (`Checksum failed. Calculated 0x49 read 0
 exist: any check of a SHA sent by the app, any comparison of `size` with the slot, and any refusal
 under a battery threshold (fw#31, not done).
 
-OTA session context (commit `5f64c67`, `ota_context.c`). Seen on 2026-11-30: after a failed commit
-`ota/status` goes back to `idle` and a new `start` is accepted without restarting the board; a
-`start` with ANOTHER `session_id` replaces a session that has written no byte for 30 s, and is
-refused (`ESP_ERR_INVALID_STATE`, `OTA already in progress`) before that. Read in the code, not
-tried: `OTA_STALE_SESSION_MS` is 30 000, the replacement logs `stale session aborted`, a session that
-still receives data is never taken over, and `esp_ota_end` always frees the handle (read in IDF
-6.0.1).
+OTA session context (commit `5f64c67`, then `feat/ota-failure`: `ota_context.c`, and `ota_session.c` for the
+bookkeeping, host test `components/ota/tests/host/run.sh`). Seen on 2026-11-30, before `feat/ota-failure`: after a
+failed commit `ota/status` goes back to `idle` and a new `start` is accepted without restarting the board. Since
+`feat/ota-failure` (seen on the GT911 board on 2026-12-04, auth disabled, 2 x 29 checks): every failure closes the session (a write refused, a
+commit refused, `abort`, or 60 s without a byte: the context gives the session up by itself, whoever looks first)
+and records its cause, `ota/status` then answers `state` `idle` and `error` `WRITE_ERROR`, `COMMIT_REFUSED`,
+`TIMEOUT` or `ABORTED` until the next accepted `start`; a live session (data less than 60 s ago) still refuses a
+`start`, with any `session_id`. A failure erases the first sector of the partial image and never touches otadata,
+so the running image stays the boot image (seen: after the failures `active_partition` unchanged, a restart boots the same slot `VALID`, the first bytes of the partial slot read `ff`). `esp_ota_end` always frees the handle (read in IDF 6.0.1).
 
 How the OTA was tested end to end (2026-11-30, GT911 board, IDF 6.0.1), to repeat:
 
@@ -753,8 +756,8 @@ handle on error paths; it does not add a `cJSON_IsString` check.
   - `POST /wifi/credentials` accepts a 40-character SSID (no length check).
   - `ota/start` with a string `size` is accepted. The "no abort, `ESP_ERR_INVALID_STATE` until the
     next reboot" measured on `fb1fc76` is out of date since `5f64c67`: a failed commit or a stale
-    session (30 s without data) no longer blocks the next start (see "HTTP smoke test"). There is
-    still no `abort` route, and a live session with another `session_id` is refused.
+    session no longer blocks the next start (see "HTTP smoke test"); the `abort` route and the `error` field of
+    `ota/status` came with `feat/ota-failure` (seen on a board, see above).
   - Query strings: `GET /api/system/config/ping?x=1` answers 404, `GET /api/ui/screens?x=1` 501.
 - With an empty NVS the board starts in AP mode (`EKOS-Connect-XXXX` and a password of its own since slice 2,
   `192.168.4.1`), `device-info`
