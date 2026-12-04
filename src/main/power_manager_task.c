@@ -12,6 +12,7 @@
 #include "main.h"
 #include "ota_validation.h"
 #include "portmacro.h"
+#include "sleep_wake.h"
 #include "soc/gpio_num.h"
 #include "state_manager.h"
 #include "wifi.h"
@@ -31,6 +32,11 @@ static void enable_gpio_wakeup()
     gpio_wakeup_enable(GPIO_NUM_3, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(GPIO_NUM_4, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
+}
+
+static bool wake_button_low(void)
+{
+    return gpio_get_level(GPIO_NUM_3) == 0 || gpio_get_level(GPIO_NUM_4) == 0;
 }
 
 static void disable_gpio_wakeup()
@@ -130,19 +136,32 @@ void power_manager_task(void *pvParameters)
             uint32_t wakeup_reason;
             battery_wake_t bw;
             bool lay_down = false;      /* the board lay down on an empty cell at least once in this round */
+            bool refused = false;       /* the last light sleep did not happen (fw#78) */
 
             for (;;)
             {
+                if (refused)
+                {
+                    /* A refusal that repeats (a button held on the empty cell) must not become a busy loop */
+                    vTaskDelay(pdMS_TO_TICKS(SLEEP_WAKE_RETRY_PAUSE_MS));
+                }
+
                 esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
                 enable_gpio_wakeup();
 
-                esp_light_sleep_start();
-                while (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_UNDEFINED))
-                {
-                    __asm__("nop");
-                }
+                esp_err_t slept = esp_light_sleep_start();
 
-                wakeup_reason = esp_sleep_get_wakeup_causes();
+                /* esp_light_sleep_start() refuses to sleep when a wake source is already due (a timer of 0 ms, a
+                 * button low): the cause then stays "undefined", and waiting for it to change never ended (fw#78,
+                 * task_wdt every 10 s, buttons dead). A refused sleep is a wake-up at once. */
+                sleep_wake_t sw = sleep_wake_resolve(slept == ESP_OK, esp_sleep_get_wakeup_causes(), wake_button_low(),
+                                                     BIT(ESP_SLEEP_WAKEUP_TIMER), BIT(ESP_SLEEP_WAKEUP_GPIO),
+                                                     BIT(ESP_SLEEP_WAKEUP_UNDEFINED));
+                wakeup_reason = sw.causes;
+                refused = sw.refused;
+                if (refused)
+                    ESP_LOGW("POWER MANAGER", "light sleep refused (%s, timer %" PRIu32 " ms): taken as a wake-up (%s)",
+                            esp_err_to_name(slept), timer_value, (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) ? "button" : "timer");
                 ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
 
                 /* The cell is read AT REST: first thing after the wake-up, before the e-paper restore (about 8 s of

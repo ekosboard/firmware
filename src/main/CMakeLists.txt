@@ -10,6 +10,7 @@ idf_component_register(
     "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"
+    "sleep_wake.c"
     "update_manager_task.c"
     "setup/setup_persistent_state.c"
     "setup/setup_spi_bus.c"
