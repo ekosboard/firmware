@@ -231,7 +231,6 @@ static void open_weather_map_request(day_weather_t *child, const char *url)
 {
     char *resp = NULL;
     int status, len;
-    /* "https://api.openweathermap.org/data/3.0/onecall?lat=50.63&lon=3.05&units=metric&exclude=minutely,hourly,alerts&appid=aeb66237ca8b7ea5c11d8f6c1bbedc87", */
     esp_err_t err = https_get_dyn(
             url,
             &resp,
