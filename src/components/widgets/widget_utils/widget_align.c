@@ -6,6 +6,12 @@ uint32_t widget_align_interval_ms(uint32_t interval_ms)
     return (minutes_ms < WIDGET_ALIGN_MIN_INTERVAL_MS) ? WIDGET_ALIGN_MIN_INTERVAL_MS : minutes_ms;
 }
 
+uint32_t widget_align_elapsed_ms(uint32_t now_ms, uint32_t stamp_ms)
+{
+    int32_t diff = (int32_t)(now_ms - stamp_ms);
+    return (diff > 0) ? (uint32_t)diff : 0;
+}
+
 int32_t widget_align_utc_offset_s(time_t utc, const struct tm *local)
 {
     int32_t local_of_day = local->tm_hour * 3600 + local->tm_min * 60 + local->tm_sec;

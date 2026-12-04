@@ -46,6 +46,13 @@ extern "C" {
      *  (no tm_gmtoff: not every libc fills it). Valid for offsets from -12 h to +14 h. */
     int32_t     widget_align_utc_offset_s(time_t utc, const struct tm *local);
 
+    /** Time since an update, from two readings of the millisecond counter modulo 2^32 (esp_timer / 1000 and
+     *  update_data_timestamp). A stamp that is slightly AHEAD of `now_ms` (the update manager stamps an
+     *  aligned widget at the moment its update function runs, which is after the `current_time` of the cycle
+     *  that the caller may still hold) gives 0, not about 2^32 ms. A stamp more than 2^31 ms old is not
+     *  distinguishable from one in the future: 0 as well (24 days, no widget interval comes near it). */
+    uint32_t    widget_align_elapsed_ms(uint32_t now_ms, uint32_t stamp_ms);
+
     /**
      * Milliseconds from now until the next update of an aligned widget is due (0 when it is due).
      *

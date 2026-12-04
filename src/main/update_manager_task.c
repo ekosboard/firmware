@@ -18,10 +18,12 @@
 
 #define MERGE_THRESHOLD_MS 5000  // Regroupe les updates ayant moins de 1s d'écart
 
-static esp_err_t run_update_data(widget_t *widget);
+static esp_err_t run_update_data(widget_t *widget, uint64_t *called_at);
+static void update_and_stamp(widget_t *widget, uint64_t cycle_time);
+static uint64_t schedule_time(const widget_t *widget, uint64_t cycle_time);
 static void note_update_result(widget_t *widget, esp_err_t err);
 static void show_nodata_or_widgets(screen_t *screen);
-static void do_update(widget_t *widget, bool *wifi_required);
+static void do_update(widget_t *widget, bool *wifi_required, uint64_t cycle_time);
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required);
 static uint32_t time_retry_delay_ms(void);
 static void time_retry_advance(void);
@@ -88,14 +90,13 @@ void update_manager_task(void *pvParameters)
                 if (first_boot || (interval_expired && widget_schedule_is_in_window(widget)))
                 {
                     // Interval expiré + dans la fenêtre → update normale
-                    do_update(widget, &wifi_required_for_update);
-                    widget->update_data_timestamp = current_time;
+                    do_update(widget, &wifi_required_for_update, current_time);
                 }
 
                 // Calcul du prochain réveil — délégué à widget_schedule qui combine
                 // interval ET contrainte horaire. Toujours calculé, même hors fenêtre,
                 // pour que le power_manager se réveille au bon moment.
-                time_until_next_update = widget_schedule_ms_until_next_update(widget, current_time);
+                time_until_next_update = widget_schedule_ms_until_next_update(widget, schedule_time(widget, current_time));
 
                 ESP_LOGI("UPDATE MANAGER",
                         "Current time: %" PRIu64
@@ -116,10 +117,9 @@ void update_manager_task(void *pvParameters)
                 {
                     ESP_LOGI("UPDATE MANAGER", "Merging update for widget scheduled in %" PRIu64 " ms",
                             time_until_next_update);
-                    run_update_data(widget);
-                    widget->update_data_timestamp = current_time;
+                    update_and_stamp(widget, current_time);
                     // Recalcul après merge pour que next_update_delay soit correct
-                    time_until_next_update = widget_schedule_ms_until_next_update(widget, current_time);
+                    time_until_next_update = widget_schedule_ms_until_next_update(widget, schedule_time(widget, current_time));
                 }
 
                 if (time_until_next_update < next_update_delay)
@@ -259,11 +259,17 @@ static void note_update_result(widget_t *widget, esp_err_t err)
 
 /* The update function of a widget, under the LVGL lock like every other call; the result is kept. A widget that
  * was never drawn has no LVGL object and answers with an error that says nothing about its data: not counted. */
-static esp_err_t run_update_data(widget_t *widget)
+static esp_err_t run_update_data(widget_t *widget, uint64_t *called_at)
 {
     esp_err_t err = ESP_FAIL;
+    if (called_at != NULL)
+        *called_at = 0;
     if (lvgl_lock(-1))
     {
+        /* The moment the update function runs: after the wait for the LVGL lock, which a flush of the e-paper
+         * holds for seconds (fw#79). */
+        if (called_at != NULL)
+            *called_at = esp_timer_get_time() / 1000;
         err = widget->update_data_function();
         bool drawn = (widget->lv_obj != NULL);
         lvgl_unlock();
@@ -271,6 +277,26 @@ static esp_err_t run_update_data(widget_t *widget)
             note_update_result(widget, err);
     }
     return err;
+}
+
+/* Update a widget and stamp it. A widget on the wall clock (the clock) is stamped with the moment its update
+ * function ran: it shows the minute of THAT moment, and widget_schedule counts the next wake-up from it. The
+ * `current_time` of the cycle is taken when the cycle starts, before the widgets ahead of it in the list were
+ * updated and their e-paper flush finished (3 to 13 s on the board): stamped with it, the clock was thought to
+ * have served the previous minute mark, and the next update was "due 10 s before the mark that had just
+ * passed", that is in 0 ms (fw#79). The other widgets keep the time of the cycle. */
+static void update_and_stamp(widget_t *widget, uint64_t cycle_time)
+{
+    uint64_t called_at = 0;
+    run_update_data(widget, &called_at);
+    widget->update_data_timestamp = (uint32_t)((called_at != 0 && widget_schedule_is_aligned(widget)) ? called_at : cycle_time);
+}
+
+/* The time to give widget_schedule for a widget just updated: the cycle time for the plain ones, now for a
+ * widget on the wall clock (its stamp may be later than the cycle time). */
+static uint64_t schedule_time(const widget_t *widget, uint64_t cycle_time)
+{
+    return widget_schedule_is_aligned(widget) ? (uint64_t)(esp_timer_get_time() / 1000) : cycle_time;
 }
 
 static void show_nodata_or_widgets(screen_t *screen)
@@ -311,15 +337,16 @@ static void show_nodata_or_widgets(screen_t *screen)
     draw_screen_nodata(last);
 }
 
-static void do_update(widget_t *widget, bool *wifi_required_for_update)
+static void do_update(widget_t *widget, bool *wifi_required_for_update, uint64_t cycle_time)
 {
     if (widget->flag & WIFI_REQUIRED)
     {
         *wifi_required_for_update = true;
+        widget->update_data_timestamp = (uint32_t)cycle_time;   /* its update comes after the Wi-Fi wait */
     }
     else
     {
-        run_update_data(widget);
+        update_and_stamp(widget, cycle_time);
     }
 }
 
@@ -345,8 +372,7 @@ static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, b
             widget_t *widget = current->widget;
             if ((widget->flag & WIFI_REQUIRED) && widget_schedule_is_in_window(widget))
             {
-                run_update_data(widget);
-                widget->update_data_timestamp = current_time;
+                update_and_stamp(widget, current_time);
             }
             current = current->next;
         }

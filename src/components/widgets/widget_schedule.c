@@ -121,8 +121,10 @@ static bool aligned_ms_until_next_update(const widget_t *widget, uint64_t curren
     localtime_r(&tv.tv_sec, &local);
 
     int64_t now_utc_ms = (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
-    /* Time since the last update, modulo 2^32 ms like update_data_timestamp. */
-    uint32_t elapsed_ms = (uint32_t)current_time_ms - widget->update_data_timestamp;
+    /* Time since the last update, modulo 2^32 ms like update_data_timestamp. The stamp of an aligned widget is
+     * the moment its update function ran, which can be after the `current_time_ms` the caller took at the
+     * start of its cycle: that is "just now", not 49 days ago (fw#79). */
+    uint32_t elapsed_ms = widget_align_elapsed_ms((uint32_t)current_time_ms, widget->update_data_timestamp);
     int64_t last_update_utc_ms = now_utc_ms - elapsed_ms;
 
     *delay_ms = (uint64_t)widget_align_due_in_ms(last_update_utc_ms, now_utc_ms,
