@@ -38,7 +38,8 @@ static esp_err_t apply_ap_config(const ap_identity_t *id)
     return err;
 }
 
-esp_err_t wifi_ap_open(void)
+/* The setup flow has two pages (design spec 3.2 and 3.3): 1/2 "Get the app", 2/2 the access point to join. */
+static esp_err_t ap_open(bool get_app_first)
 {
     /* First: the station may be in the middle of an attempt, its disconnection event must find the hold. */
     wifi_event_hold_sta(true);
@@ -62,12 +63,49 @@ esp_err_t wifi_ap_open(void)
 
     ESP_LOGW(TAG, "setup access point open: %s, WPA2, channel %d", id.ssid, WIFI_AP_CHANNEL);
 
-    draw_screen_wifi_pairing(id.ssid, id.password, id.qr);
+    if (get_app_first)
+        draw_screen_get_app();
+    else
+        draw_screen_wifi_pairing(id.ssid, id.password, id.qr);
     epd_wait_flush_complete(pdMS_TO_TICKS(10000));
 
     ap_identity_wipe(&id);
     s_ap_open = true;
     return ESP_OK;
+}
+
+/* Opened by a press on a switch (CONFIG_BEGIN_ISR): the user has the app, page 2 (the network) first. */
+esp_err_t wifi_ap_open(void)
+{
+    return ap_open(false);
+}
+
+/* A short press on a switch turns the page while the setup screens are up: 1/2 to 2/2 and back. Returns true when
+ * the press was taken (the screen changed, or the setup is open and the page is being drawn), false when it is not
+ * for the setup (no access point, or another screen on the display): the press goes on to its usual use. */
+bool wifi_ap_flip_setup_page(void)
+{
+    if (!s_ap_open)
+        return false;
+
+    ui_system_kind_t kind = ui_system_screen_shown();
+    if (kind == UI_SYS_GET_APP)
+    {
+        ap_identity_t id;
+        if (ap_identity_get(&id) != ESP_OK)
+            return true;
+        draw_screen_wifi_pairing(id.ssid, id.password, id.qr);
+        epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+        ap_identity_wipe(&id);
+        return true;
+    }
+    if (kind == UI_SYS_PAIRING)
+    {
+        draw_screen_get_app();
+        epd_wait_flush_complete(pdMS_TO_TICKS(10000));
+        return true;
+    }
+    return false;
 }
 
 void wifi_start_ap(void)
@@ -79,7 +117,8 @@ void wifi_start_ap(void)
     ESP_ERROR_CHECK(esp_wifi_start());
 
     /* The radio runs now: the password can be drawn, if the board has none yet. */
-    if (wifi_ap_open() != ESP_OK)
+    /* The first boot: the user may not have the app yet, so page 1/2 ("Get the app") comes first */
+    if (ap_open(true) != ESP_OK)
         ESP_LOGE(TAG, "this board has no setup network");
 
     start_mdns_service();

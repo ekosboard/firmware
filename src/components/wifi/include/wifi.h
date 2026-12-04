@@ -134,6 +134,17 @@ extern "C" {
     esp_err_t   wifi_ap_open(void);
 
     /**
+     * @brief Turns the page of the setup screens: 1/2 "Get the app" and 2/2 the access point (SSID, password, QR).
+     *
+     * Called by the input task for a short press on a switch. wifi_start_ap() (the first boot) shows page 1/2 first,
+     * wifi_ap_open() (a press that opens the setup) page 2/2.
+     *
+     * @return true if the press was taken (the access point is open and a setup page is on the display), false
+     *         otherwise: the press then has its usual use (next screen).
+     */
+    bool        wifi_ap_flip_setup_page(void);
+
+    /**
      * @brief Closes the setup access point (end of the setup window, CONFIG_EXIT).
      *
      * Back to station only. A station that is not connected is released and tries the saved network
