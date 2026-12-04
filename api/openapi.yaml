@@ -67,6 +67,16 @@ info:
     [`schema/widget-instance.schema.json`](schema/widget-instance.schema.json); the API does not
     serve it, `GET /api/ui/screens/layout` gives the resulting state instead.
 
+    ## Timezone
+    The board keeps one timezone for the whole device (`GET`/`POST /api/system/config/timezone`, since 0.7.0).
+    It is a POSIX TZ string (`posix_tz`, for example `CET-1CEST,M3.5.0,M10.5.0/3`), the only form the firmware
+    can use: it does not know IANA names such as `Europe/Paris`, and its C library reads an unknown string as
+    UTC without any error, which is why the board checks the string before it stores it. The optional
+    `iana_tz` label is kept for the app to show and never read by the firmware. Until the user sets one the
+    board uses Europe/Paris. The wall clock of the widgets (the clock, the date, the update schedules and the
+    screen schedule) follows it. This is NOT the `timezone` key of the example widget `config` below, which is
+    a widget setting.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -275,6 +285,122 @@ paths:
                     example: 300000
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /api/system/config/timezone:
+    get:
+      tags: [config]
+      summary: Get the timezone of the board
+      operationId: getTimezone
+      description: |
+        Since 0.7.0. Needs the Bearer token while authentication is enabled (like every route that is not
+        listed as open). Returns the stored values; a board whose user never set a timezone answers the
+        default, Europe/Paris, with `iana_tz`.
+      responses:
+        "200":
+          description: The timezone in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Timezone"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Set the timezone of the board
+      description: |
+        Since 0.7.0. Needs the Bearer token while authentication is enabled; while it is disabled (a board
+        in setup, through its access point, or just reset) no token is needed. Allowed during setup: the app
+        sends it after the Wi-Fi join like the other settings.
+
+        The value is checked, then stored in the NVS, then applied at once: the clock, the date, the update
+        schedules and the screen schedule follow it without a reboot, and the widgets that show the time of
+        day are redrawn while the configuration session is open. It survives a reboot and a Wi-Fi network
+        change, and is put back to the default by the factory reset (15 s two-switch gesture), not by the
+        network reset (5 s).
+
+        Nothing is changed when the request is refused.
+      operationId: setTimezone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [posix_tz]
+              properties:
+                posix_tz:
+                  type: string
+                  minLength: 1
+                  maxLength: 63
+                  description: |
+                    POSIX TZ string, 1 to 63 bytes, in the subset the firmware's C library reads as written:
+                    a standard name of 3 to 6 letters (or `<+0530>` style, 3 to 6 characters of `A-Za-z0-9+-`),
+                    its offset (`hh[:mm[:ss]]`, hh 0 to 24, **west of UTC is positive**: `CET-1` is UTC+1),
+                    and, for a zone with daylight saving time, a second name and the two rules
+                    (`,Mm.w.d[/time],Mm.w.d[/time]`, or `Jn`, or `n`; time `hh[:mm[:ss]]` with hh 0 to 24, no
+                    sign). A daylight saving name without its rules, a negative rule time and IANA names
+                    (`Europe/Paris`) are refused.
+                  examples: ["CET-1CEST,M3.5.0,M10.5.0/3", "JST-9", "<+0530>-5:30"]
+                iana_tz:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                  pattern: '^[A-Za-z0-9_+/-]+$'
+                  description: |
+                    Optional label for the app (`Europe/Paris`). Never parsed and never used for the time.
+                    Absent or `null`: the board keeps no label (the label of the previous zone is dropped).
+                  example: Europe/Paris
+            examples:
+              paris:
+                value: { posix_tz: "CET-1CEST,M3.5.0,M10.5.0/3", iana_tz: "Europe/Paris" }
+              tokyo:
+                value: { posix_tz: "JST-9", iana_tz: "Asia/Tokyo" }
+      responses:
+        "200":
+          description: Stored and applied. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Timezone"
+        "400":
+          description: |
+            Invalid JSON, `posix_tz` missing or not a string, a `posix_tz` the board refuses (longer than 63
+            bytes, a character no POSIX TZ string holds, or not a zone the C library reads as written, an
+            IANA name included), or an `iana_tz` that is not 1 to 40 characters of `A-Za-z0-9_+-/`. Nothing is
+            stored. The body is plain text on the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: posix_tz is not a POSIX TZ string (for example CET-1CEST,M3.5.0,M10.5.0/3)
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: posix_tz is not a POSIX TZ string (for example CET-1CEST,M3.5.0,M10.5.0/3)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: The value could not be written to the NVS (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
 
   /api/system/config/complete:
     post:
@@ -509,8 +635,14 @@ paths:
                     example: 0
                   error:
                     type: string
-                    description: Present only when status is error (reported with HTTP 200 by the current firmware)
-                    example: ESP_ERR_INVALID_STATE
+                    description: |
+                      Present only when status is error (reported with HTTP 200 by the current firmware).
+                      Either an ESP-IDF error name (`ESP_ERR_INVALID_STATE`: a session is already open) or,
+                      since 0.7.0, `BATTERY_LOW`: the battery is in the low or empty tier and USB power is not
+                      plugged, so the board refuses to start an update (it takes 30 to 80 s of Wi-Fi and flash
+                      writes). Nothing was erased and no session was opened; the client asks the user to plug
+                      the charger and tries again. A firmware older than 0.7.0 never answers it.
+                    examples: [ESP_ERR_INVALID_STATE, BATTERY_LOW]
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1287,6 +1419,41 @@ components:
             for the standard variant. Optional: firmware older than 0.6.0 does not send it, and a
             client treats its absence as unknown.
           example: true
+        battery_mv:
+          type: integer
+          description: |
+            Battery voltage in millivolts, with no lower bound: the median of the last readings taken at
+            rest right after a wake-up (a live reading while USB power is plugged, or before the first
+            wake-up reading). `battery` is computed from it. Absent when the board has no measure (no
+            battery circuit, or the reading failed), and on firmware older than 0.7.0: a client treats its
+            absence as unknown. A value under 2000 mV is not a cell (a board with no battery connected reads
+            about 0): `battery` is 0 then.
+          example: 3874
+        battery_usb:
+          type: boolean
+          description: |
+            `true` when USB power is present (power-good pin of the charger, not "the cell is charging").
+            While it is `true`, `battery` and `battery_mv` are readings of a cell on the charger and say
+            nothing about what is left. Sent with `battery_mv` (same measure): absent when that one is, and on
+            firmware older than 0.7.0. It is `false` on a board that does not watch the pin.
+          example: false
+
+    Timezone:
+      type: object
+      required: [posix_tz]
+      properties:
+        posix_tz:
+          type: string
+          description: |
+            The POSIX TZ string the board uses (`TZ` of its C library). Europe/Paris
+            (`CET-1CEST,M3.5.0,M10.5.0/3`) until the user sets another one.
+          example: "CET-1CEST,M3.5.0,M10.5.0/3"
+        iana_tz:
+          type: string
+          description: |
+            The label the app sent with it, for display only (the firmware never reads it). Absent when the
+            last `POST` carried none. `Europe/Paris` with the default.
+          example: Europe/Paris
 
     Diagnostic:
       type: object

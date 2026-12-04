@@ -59,10 +59,13 @@
             }
         },
         "requires": {
-            "description": "What the widget needs when the board wakes up. `wifi` replaces `flag` (the WIFI_REQUIRED bit, 1 << 31): the firmware computes the bits from here. The object is the place for what the flag was meant to carry later (sensors...).",
+            "description": "What the widget needs when the board wakes up. `wifi` replaces `flag` (the WIFI_REQUIRED bit, 1 << 31): the firmware computes the bits from here. The object is the place for what the flag was meant to carry later (sensors...). `touch` (API 0.7.0) says the widget is operated by touch (buttons): it only works on the variant of the board with the touch controller (`touch` of GET /api/system/config/device-info); the app can hide it or warn on a board without it. Optional, false when absent; a reader that does not know it ignores it.",
             "type": "object",
             "additionalProperties": false,
-            "properties": { "wifi": { "type": "boolean" } }
+            "properties": {
+                "wifi": { "type": "boolean" },
+                "touch": { "description": "The widget needs the touch controller. Default false.", "type": "boolean", "default": false }
+            }
         },
         "settings": {
             "description": "Every setting of the widget, in the order of the form of the app. Keys are unique (checked by validate.cjs). The firmware gives the widget one key/value pair per entry, starting from `default`.",
