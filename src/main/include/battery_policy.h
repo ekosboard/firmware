@@ -18,8 +18,17 @@ extern "C" {
 #endif
 
     /* Returns when the start can go on (USB plugged, or the cell has recovered). May block for hours, in light
-     * sleep, with no Wi-Fi. Nothing is cut: the power stays on (GPIO42 is not driven). */
+     * sleep, with no Wi-Fi. The cut (battery_policy_cut) can end the wait. */
     void battery_policy_boot_hold(void);
+
+    /* The last step of the empty tier (phase P3): called when the monitor says the cut is due (the empty screen has
+     * been on the e-paper for N wake-ups, the cell is still under the cut threshold, no USB). Checks again, at this
+     * very moment, that USB is absent and that no OTA session or e-paper refresh is running; writes the NVS marker
+     * "cut for empty battery" and reads it back; then pulls GPIO42. Does not return when the cut works (the cell is
+     * disconnected). Returns when nothing was cut (a guard said no, the marker could not be written, or USB came
+     * back). With no GPIO42 on the board (BATTERY_CUT_ENABLE off), or after a cut that left the board powered
+     * with no USB, it does not return either: a long deep sleep that PGOOD or a timer ends. */
+    void battery_policy_cut(void);
 
     /* Draws what w->panel_act asks for, waits for the flush and tells the monitor. The e-paper must be ready
      * (basemap restored, ui_display_set_ready(true)). */

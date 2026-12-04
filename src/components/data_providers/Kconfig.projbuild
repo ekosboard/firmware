@@ -42,7 +42,7 @@ menu "EKOS -- Data Providers"
                 Below this the tier is empty: the "battery empty" screen is shown, then the board lies
                 down without Wi-Fi and wakes every BATTERY_EMPTY_SLEEP_MIN minutes to look at the cell
                 and at USB. About 5 percent left. Must be lower than the low threshold.
-                Nothing cuts the power here (GPIO42 is not driven).
+                The power is cut at the end of this tier (BATTERY_CUT_ENABLE), never at its start.
 
         config BATTERY_HYST_MV
             int "Hysteresis (mV)"
@@ -124,6 +124,68 @@ menu "EKOS -- Data Providers"
                 Added to every reading. 0 until the ADC is compared with a meter on BAT+ (the 3.0 V of
                 the cell protection did not match the log of the discharge: the ADC may read low by a
                 few tens of millivolts).
+
+        comment "End of the empty tier: the power cut (GPIO42, latch of the BQ24075 SYSOFF)."
+
+        config BATTERY_CUT_ENABLE
+            bool "The board has the GPIO42 power cut"
+            default y
+            help
+                GPIO42 high sets a latch that disconnects the cell from the board; only plugging USB
+                re-arms it (and the cut cannot happen with USB present). It is the last step of the
+                empty tier: the "battery empty" screen is shown and held, then BATTERY_CUT_CONFIRM_N
+                more rest readings, from as many wake-ups, must still be below BATTERY_CUT_MV, with no
+                USB, no OTA session and no e-paper refresh; a marker ("cut for empty battery") is
+                written to NVS and read back BEFORE the pin is pulled. Turn off on a board that has no
+                such latch (study board): the end of the empty tier is then a long deep sleep that a
+                timer or PGOOD ends (BATTERY_CUT_DEEP_SLEEP_MIN), nothing is cut.
+                A cut that leaves the board powered (no latch, USB appeared) is undone and falls back
+                to that deep sleep.
+
+        config BATTERY_CUT_GPIO
+            int "GPIO of the power cut"
+            depends on BATTERY_CUT_ENABLE
+            default 42
+            range 0 48
+            help
+                Not an RTC pin (the cut needs no hold: it ends the power) and the JTAG MTMS pin, which
+                nothing uses here. Its rest level is held low by R25 on the board.
+
+        config BATTERY_CUT_MV
+            int "Cut threshold (mV)"
+            default 3300
+            range 2800 4300
+            help
+                Every counted reading must be below this. Not above the empty threshold. The cell
+                protection is said to cut at 3.0 V (not confirmed by the discharge of 2026-11-30:
+                the board answered 17 minutes at a reading of 3.0 V or less), about 0.3 V of margin
+                for a Wi-Fi or e-paper peak and the cold.
+
+        config BATTERY_CUT_CONFIRM_N
+            int "Readings that must agree before the cut"
+            default 3
+            range 1 9
+            help
+                Counted after the "battery empty" screen is on the e-paper, one per wake-up. With the
+                5 minutes of BATTERY_EMPTY_SLEEP_MIN the cut comes 15 minutes after the screen, time
+                to plug USB.
+
+        config BATTERY_CUT_SPACING_S
+            int "Minimum time between two counted readings (s)"
+            default 240
+            range 0 3600
+            help
+                A press right after a timer wake-up is not a new reading. A bit under
+                BATTERY_EMPTY_SLEEP_MIN so that a timer wake-up that comes a second early still counts.
+
+        config BATTERY_CUT_DEEP_SLEEP_MIN
+            int "No cut: deep sleep duration (minutes)"
+            default 120
+            range 5 1440
+            help
+                End of the empty tier on a board with no GPIO42 (or one whose cut failed): deep sleep
+                for this long, ended earlier by PGOOD (USB plugged) when BATTERY_PGOOD_ENABLE is set.
+                At each wake-up the start reads the cell again and goes back to the tier.
     endmenu
 
     config PROVIDER_BME280

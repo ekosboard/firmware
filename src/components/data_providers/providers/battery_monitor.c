@@ -26,12 +26,16 @@ static const char *TAG = "BATTERY";
 /* Pause between the readings of the start (nothing else runs, the cell is at rest) */
 #define BOOT_READING_GAP_MS     150
 
-/* NVS: one byte, "the empty screen is on the e-paper" */
+/* NVS: one byte, "the empty screen is on the e-paper"; one byte, "the power was cut for an empty cell" */
 #define NVS_NAMESPACE           "battery"
 #define NVS_KEY_EMPTY           "empty"
+#define NVS_KEY_CUT             "cut"
 
 static battery_cfg_t        s_cfg;
 static battery_state_t      s_state;
+static battery_cut_cfg_t    s_cut_cfg;
+static battery_cut_state_t  s_cut;
+static bool                 s_booted_after_cut;
 static SemaphoreHandle_t    s_mutex;
 static bool                 s_ready;
 
@@ -115,28 +119,58 @@ static void unlock(void)
     xSemaphoreGive(s_mutex);
 }
 
-static bool marker_load(void)
+static bool marker_load_key(const char *key)
 {
     nvs_handle_t h;
     uint8_t v = 0;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
         return false;
-    nvs_get_u8(h, NVS_KEY_EMPTY, &v);
+    nvs_get_u8(h, key, &v);
     nvs_close(h);
     return v != 0;
 }
 
-static void marker_store(bool on)
+static bool marker_store_key(const char *key, bool on)
 {
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK)
     {
-        ESP_LOGW(TAG, "marker: nvs_open failed");
-        return;
+        ESP_LOGW(TAG, "marker %s: nvs_open failed", key);
+        return false;
     }
-    if (nvs_set_u8(h, NVS_KEY_EMPTY, on ? 1 : 0) != ESP_OK || nvs_commit(h) != ESP_OK)
-        ESP_LOGW(TAG, "marker: write failed");
+    bool ok = nvs_set_u8(h, key, on ? 1 : 0) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
+    if (!ok)
+        ESP_LOGW(TAG, "marker %s: write failed", key);
+    return ok;
+}
+
+static bool marker_load(void)           { return marker_load_key(NVS_KEY_EMPTY); }
+static void marker_store(bool on)       { marker_store_key(NVS_KEY_EMPTY, on); }
+
+static void make_cut_cfg(battery_cut_cfg_t *c)
+{
+    c->cut_mv     = CONFIG_BATTERY_CUT_MV;
+    c->confirm_n  = CONFIG_BATTERY_CUT_CONFIRM_N;
+    c->spacing_s  = CONFIG_BATTERY_CUT_SPACING_S;
+}
+
+/* One rest reading for the cut count. The caller holds the mutex. ok: a reading was taken. */
+static bool cut_feed(uint32_t t, int mv, bool ok, bool usb)
+{
+    battery_cut_obs_t o = {
+        .now_s              = t,
+        .mv                 = mv,
+        .plausible          = ok && battery_logic_mv_plausible(&s_cfg, mv),
+        .usb                = usb,
+        .tier               = s_state.tier,
+        .empty_screen_shown = (s_panel == BATTERY_PANEL_EMPTY),
+    };
+    bool due = battery_cut_feed(&s_cut, &s_cut_cfg, &o);
+    if (due || s_cut.count > 0)
+        ESP_LOGI(TAG, "cut: %d/%d readings under %d mV%s", s_cut.count, s_cut_cfg.confirm_n, s_cut_cfg.cut_mv,
+                 due ? " -> DUE" : "");
+    return due;
 }
 
 /* ------------------------------------------------------------------------------------------ public */
@@ -154,6 +188,15 @@ esp_err_t battery_monitor_init(void)
         s_cfg.eco_mv = 3600; s_cfg.low_mv = 3450; s_cfg.empty_mv = 3300;
         s_cfg.hyst_mv = 100; s_cfg.confirm_n = 3; s_cfg.window = 5; s_cfg.spacing_s = 60;
     }
+
+    make_cut_cfg(&s_cut_cfg);
+    if (!battery_cut_cfg_valid(&s_cut_cfg, &s_cfg))
+    {
+        ESP_LOGE(TAG, "cut: threshold %d mV / N %d are not valid (above the empty threshold %d mV?): built-in values used",
+                 s_cut_cfg.cut_mv, s_cut_cfg.confirm_n, s_cfg.empty_mv);
+        s_cut_cfg.cut_mv = s_cfg.empty_mv; s_cut_cfg.confirm_n = 3; s_cut_cfg.spacing_s = 240;
+    }
+    battery_cut_init(&s_cut);
 
     s_mutex = xSemaphoreCreateMutex();
     if (s_mutex == NULL)
@@ -178,6 +221,15 @@ esp_err_t battery_monitor_init(void)
         return err;
     }
 #endif
+
+    /* Written by battery_cut before it pulled GPIO42: the power went away on purpose. Read once, then cleared (the
+     * board is up again, so USB came back). */
+    s_booted_after_cut = marker_load_key(NVS_KEY_CUT);
+    if (s_booted_after_cut)
+    {
+        ESP_LOGW(TAG, "this start follows a power cut for an empty cell (marker \"cut\" in NVS): cleared");
+        marker_store_key(NVS_KEY_CUT, false);
+    }
 
     s_marker_empty = marker_load();
     s_panel = s_marker_empty ? BATTERY_PANEL_EMPTY : BATTERY_PANEL_NONE;
@@ -222,11 +274,13 @@ battery_wake_t battery_monitor_wake(void)
         return w;
     }
 
-    battery_update_t u = battery_state_feed(&s_state, &s_cfg, now_s(), ok ? mv : 0, usb);
+    uint32_t t_s = now_s();
+    battery_update_t u = battery_state_feed(&s_state, &s_cfg, t_s, ok ? mv : 0, usb);
     s_has_median = u.has_median;
     s_median_mv  = u.has_median ? u.median_mv : 0;
 
     battery_tier_t eff = battery_state_effective_tier(&s_state);
+    w.cut_due = cut_feed(t_s, mv, ok, usb);
     battery_panel_t wanted = battery_logic_panel_wanted(eff, usb);
 
     w.valid      = ok;
@@ -297,6 +351,7 @@ battery_boot_info_t battery_monitor_boot(void)
             s_state.tier = BATTERY_TIER_EMPTY;
         s_has_median = u.has_median;
         s_median_mv  = u.has_median ? u.median_mv : 0;
+        b.cut_due = cut_feed(now_s(), b.mv, true, usb);
         unlock();
     }
 
@@ -397,4 +452,53 @@ uint32_t battery_eco_stretch_ms(uint32_t delay_ms)
 uint32_t battery_empty_sleep_ms(void)
 {
     return (uint32_t)CONFIG_BATTERY_EMPTY_SLEEP_MIN * 60u * 1000u;
+}
+
+/* ------------------------------------------------------------------------------------------ power cut */
+
+bool battery_monitor_usb_now(void)
+{
+    return read_usb();
+}
+
+bool battery_monitor_booted_after_cut(void)
+{
+    return s_booted_after_cut;
+}
+
+bool battery_monitor_cut_marker(bool on)
+{
+    if (!marker_store_key(NVS_KEY_CUT, on))
+        return false;
+    return marker_load_key(NVS_KEY_CUT) == on;
+}
+
+esp_err_t battery_monitor_cut_pull(void)
+{
+#if CONFIG_BATTERY_CUT_ENABLE
+    gpio_config_t io = {
+        .pin_bit_mask = 1ULL << CONFIG_BATTERY_CUT_GPIO,
+        .mode         = GPIO_MODE_OUTPUT,
+        .pull_up_en   = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type    = GPIO_INTR_DISABLE,
+    };
+    /* The level first, then the direction: the pin goes from "floating, held low by R25" to "driven high" */
+    esp_err_t err = gpio_set_level((gpio_num_t)CONFIG_BATTERY_CUT_GPIO, 1);
+    if (err != ESP_OK)
+        return err;
+    err = gpio_config(&io);
+    if (err != ESP_OK)
+        return err;
+    return gpio_set_level((gpio_num_t)CONFIG_BATTERY_CUT_GPIO, 1);
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+void battery_monitor_cut_release(void)
+{
+#if CONFIG_BATTERY_CUT_ENABLE
+    gpio_set_level((gpio_num_t)CONFIG_BATTERY_CUT_GPIO, 0);
+#endif
 }

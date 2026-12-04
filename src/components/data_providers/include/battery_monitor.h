@@ -13,7 +13,8 @@
  *     again instead of starting the Wi-Fi);
  *   - update_manager_task: battery_eco_stretch_ms() (longer intervals in eco and low);
  *   - the OTA start route: battery_ok_for_ota() (shared with fw#31).
- * Nothing here cuts the power (GPIO42 is not touched: that is phase P3 of PLAN-BATTERIE-GPIO42.md). */
+ * The power cut (phase P3 of PLAN-BATTERIE-GPIO42.md) is decided here (battery_cut_feed: count of rest readings) and
+ * done in main/battery_cut.c with the primitives at the end of this file (marker in NVS, GPIO42). */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -47,6 +48,7 @@ typedef struct {
     bool                changed;
     battery_panel_act_t panel_act;  /* what the e-paper has to show: asked once per episode */
     bool                stay_down;  /* EMPTY and no USB: no Wi-Fi, no cycle, lie down again */
+    bool                cut_due;    /* the empty screen is up and the cell stayed under the cut threshold N times */
 } battery_wake_t;
 
 /* What the start learned (battery_monitor_boot). */
@@ -55,6 +57,7 @@ typedef struct {
     bool    usb;
     int     mv;             /* median of the boot readings */
     bool    panel_is_empty; /* the "empty" screen is already on the e-paper (marker in NVS) */
+    bool    cut_due;        /* same as battery_wake_t.cut_due, counted from the readings of the starts */
 } battery_boot_info_t;
 
 #ifdef CONFIG_PROVIDER_BATTERY
@@ -93,6 +96,24 @@ uint32_t    battery_empty_sleep_ms(void);
 
 const char *battery_tier_str(battery_tier_t tier);
 
+/* --- primitives of the power cut (main/battery_cut.c is the only caller) --- */
+
+/* PGOOD read now (not the one of the last wake-up). */
+bool        battery_monitor_usb_now(void);
+
+/* The previous power-off was a cut for an empty cell (the NVS marker was set at this start; the monitor cleared
+ * it after reading it). Also logged at the start. */
+bool        battery_monitor_booted_after_cut(void);
+
+/* Writes (on) or clears (off) the NVS marker "cut for empty battery" and reads it back. True only when what is
+ * stored is what was asked: the cut is not done otherwise. */
+bool        battery_monitor_cut_marker(bool on);
+
+/* GPIO42 high: the latch cuts the cell off. Returns when the pin is driven (the board is gone a few ms later when
+ * it works). battery_monitor_cut_release() drives it low again (a cut that did not take effect). */
+esp_err_t   battery_monitor_cut_pull(void);
+void        battery_monitor_cut_release(void);
+
 #else /* provider not compiled: the battery is not watched, nothing is refused or stretched */
 
 static inline esp_err_t battery_monitor_init(void)              { return ESP_ERR_NOT_SUPPORTED; }
@@ -105,6 +126,11 @@ static inline bool battery_ok_for_ota(void)                     { return true; }
 static inline uint32_t battery_eco_stretch_ms(uint32_t d)       { return d; }
 static inline uint32_t battery_empty_sleep_ms(void)             { return 5u * 60u * 1000u; }
 static inline const char *battery_tier_str(battery_tier_t t)    { (void)t; return "normal"; }
+static inline bool battery_monitor_usb_now(void)                { return false; }
+static inline bool battery_monitor_booted_after_cut(void)       { return false; }
+static inline bool battery_monitor_cut_marker(bool on)          { (void)on; return false; }
+static inline esp_err_t battery_monitor_cut_pull(void)          { return ESP_ERR_NOT_SUPPORTED; }
+static inline void battery_monitor_cut_release(void)            { }
 
 #endif
 

@@ -177,6 +177,10 @@ void power_manager_task(void *pvParameters)
                             battery_empty_sleep_ms() / 1000);
                     timer_value = battery_empty_sleep_ms();
                     lay_down = true;
+                    /* Last step of the empty tier (the screen has been on the e-paper for N wake-ups): the cut. Returns
+                     * only when nothing was cut (USB plugged, OTA, refresh, marker not written) */
+                    if (bw.cut_due)
+                        battery_policy_cut();
                     continue;
                 }
 

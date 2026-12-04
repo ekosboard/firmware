@@ -112,7 +112,11 @@ void battery_policy_boot_hold(void)
         /* Rest reading, nothing else is running */
         b = battery_monitor_boot();
         if (b.stay_down)
+        {
             ESP_LOGI(TAG, "still empty (%d mV), lying down again", b.mv);
+            if (b.cut_due)
+                battery_policy_cut();       /* does not return when it cuts (or goes to deep sleep) */
+        }
     }
 
     ESP_LOGW(TAG, "%s (%d mV): the start goes on", b.usb ? "USB plugged" : "the cell has recovered", b.mv);
