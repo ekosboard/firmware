@@ -65,6 +65,9 @@ idf_component_register(
     "widget_utils/widget_config_list.c"
     "widget_utils/widget_template_interval.c"
     "widget_utils/widget_template_sync.c"
+    "widget_utils/weather_data.c"
+    "widget_utils/weather_view.c"
+    "widget_utils/weather_widget.c"
 
     INCLUDE_DIRS
     "include"
@@ -80,6 +83,7 @@ idf_component_register(
     data_providers
     caldav
     nvs_flash
+    HTTPS_request
 )
 
 add_custom_command(
