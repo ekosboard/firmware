@@ -18,6 +18,9 @@
 
 #define MERGE_THRESHOLD_MS 5000  // Regroupe les updates ayant moins de 1s d'écart
 
+static esp_err_t run_update_data(widget_t *widget);
+static void note_update_result(widget_t *widget, esp_err_t err);
+static void show_nodata_or_widgets(screen_t *screen);
 static void do_update(widget_t *widget, bool *wifi_required);
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required);
 static uint32_t time_retry_delay_ms(void);
@@ -113,11 +116,7 @@ void update_manager_task(void *pvParameters)
                 {
                     ESP_LOGI("UPDATE MANAGER", "Merging update for widget scheduled in %" PRIu64 " ms",
                             time_until_next_update);
-                    if (lvgl_lock(-1))
-                    {
-                        widget->update_data_function();
-                        lvgl_unlock();
-                    }
+                    run_update_data(widget);
                     widget->update_data_timestamp = current_time;
                     // Recalcul après merge pour que next_update_delay soit correct
                     time_until_next_update = widget_schedule_ms_until_next_update(widget, current_time);
@@ -192,6 +191,10 @@ void update_manager_task(void *pvParameters)
                 next_update_delay = stretched | (next_update_delay & ~TIMER_MASK);
             }
 
+            /* None of the widgets of the screen has data: "No data" instead of the widgets (design spec 3.12);
+             * the widgets come back as soon as one has data again. Once, not at every cycle. */
+            show_nodata_or_widgets(screen);
+
             // Attendre la fin du flush EPD (signalé par disp_flush_monochrome is_last)
             xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
             esp_err_t err = epd_wait_flush_complete(pdMS_TO_TICKS(10000));
@@ -235,6 +238,79 @@ void update_manager_task(void *pvParameters)
     }
 }
 
+/* What each widget last said about its data, to know when none of those of the screen has any (design spec 3.12).
+ * Indexed by widget type; UNKNOWN until its first update. */
+typedef enum { DATA_UNKNOWN = 0, DATA_OK, DATA_FAILED } data_state_t;
+static data_state_t s_data_state[WIDGET_COUNT];
+static bool         s_last_ok_valid = false;        /* a widget updated with success since the boot, with a real time */
+static uint16_t     s_last_ok_minutes;              /* minutes since midnight at that moment */
+
+static void note_update_result(widget_t *widget, esp_err_t err)
+{
+    if (widget->type >= WIDGET_COUNT)
+        return;
+    s_data_state[widget->type] = (err == ESP_OK) ? DATA_OK : DATA_FAILED;
+    if (err == ESP_OK && widget_schedule_time_is_synced())
+    {
+        s_last_ok_minutes = widget_schedule_minutes_now();
+        s_last_ok_valid = true;
+    }
+}
+
+/* The update function of a widget, under the LVGL lock like every other call; the result is kept. A widget that
+ * was never drawn has no LVGL object and answers with an error that says nothing about its data: not counted. */
+static esp_err_t run_update_data(widget_t *widget)
+{
+    esp_err_t err = ESP_FAIL;
+    if (lvgl_lock(-1))
+    {
+        err = widget->update_data_function();
+        bool drawn = (widget->lv_obj != NULL);
+        lvgl_unlock();
+        if (drawn)
+            note_update_result(widget, err);
+    }
+    return err;
+}
+
+static void show_nodata_or_widgets(screen_t *screen)
+{
+    if (screen->widget_display_list == NULL)
+        return;                                 /* an empty layout is "ready", not "no data" */
+
+    bool any_ok = false, any_unknown = false;
+    for (widget_node_t *node = screen->widget_display_list; node != NULL; node = node->next)
+    {
+        data_state_t st = (node->widget->type < WIDGET_COUNT) ? s_data_state[node->widget->type] : DATA_UNKNOWN;
+        any_ok |= (st == DATA_OK);
+        any_unknown |= (st == DATA_UNKNOWN);
+    }
+
+    ui_system_kind_t shown = ui_system_screen_shown();
+    if (any_ok || any_unknown)
+    {
+        /* Data again: the widgets replace the "No data" screen */
+        if (shown == UI_SYS_NODATA)
+        {
+            ESP_LOGI("UPDATE MANAGER", "a widget has data again: the widgets come back");
+            notify_screen_manager(SCREEN_ACTION_SHOW, screen->id);
+        }
+        return;
+    }
+
+    if (shown == UI_SYS_NODATA)
+        return;                                 /* already on the display: a screen is called once */
+    if (shown != UI_SYS_NONE && shown != UI_SYS_READY)
+        return;                                 /* another system screen owns the display (battery, reset...) */
+
+    char last[8] = "";
+    if (s_last_ok_valid)
+        widget_schedule_format_time(s_last_ok_minutes, last, sizeof(last));
+    ESP_LOGW("UPDATE MANAGER", "no widget of screen %u has data: \"No data\" screen (last update: %s)",
+            (unsigned)screen->id, last[0] ? last : "none");
+    draw_screen_nodata(last);
+}
+
 static void do_update(widget_t *widget, bool *wifi_required_for_update)
 {
     if (widget->flag & WIFI_REQUIRED)
@@ -243,11 +319,7 @@ static void do_update(widget_t *widget, bool *wifi_required_for_update)
     }
     else
     {
-        if (lvgl_lock(-1))
-        {
-            widget->update_data_function();
-            lvgl_unlock();
-        }
+        run_update_data(widget);
     }
 }
 
@@ -273,14 +345,19 @@ static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, b
             widget_t *widget = current->widget;
             if ((widget->flag & WIFI_REQUIRED) && widget_schedule_is_in_window(widget))
             {
-                if (lvgl_lock(-1))
-                {
-                    widget->update_data_function();
-                    lvgl_unlock();
-                }
+                run_update_data(widget);
                 widget->update_data_timestamp = current_time;
             }
             current = current->next;
+        }
+    }
+    else
+    {
+        /* No network in this cycle: the widgets that need it have no data (the "No data" screen, below) */
+        for (current = get_active_screen()->widget_display_list; current != NULL; current = current->next)
+        {
+            if ((current->widget->flag & WIFI_REQUIRED) && widget_schedule_is_in_window(current->widget))
+                note_update_result(current->widget, ESP_FAIL);
         }
     }
     *wifi_required_for_update = false;
