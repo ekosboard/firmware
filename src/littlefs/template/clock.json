@@ -1,0 +1,16 @@
+{
+    "schema": 1,
+    "widget_type": "clock",
+    "label": "Clock",
+    "description": "The time in large digits, with the day and the date.",
+    "iconType": "󰫰",
+    "size": { "width": 280, "height": 160, "min": { "width": 200, "height": 120 } },
+    "position": { "x": 8, "y": 8 },
+    "update_interval": "5m",
+    "update_schedule": { "start": "00:00", "end": "00:00" },
+    "requires": { "wifi": false },
+    "settings": [
+        { "key": "style", "type": "string", "label": "Style", "help": "paper (black on white) or block (white on black). Any other value gives paper.", "default": "paper" },
+        { "key": "align_to_clock", "type": "string", "internal": true, "default": "true" }
+    ]
+}

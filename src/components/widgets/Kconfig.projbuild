@@ -8,6 +8,10 @@ menu "EKOS -- Widgets"
         bool "Enable Battery Display Widget"
         default y
 
+    config WIDGET_CLOCK
+        bool "Enable Clock Widget"
+        default y
+
     config WIDGET_DAY_WEATHER
         bool "Enable Day Weather Widget"
         default y
