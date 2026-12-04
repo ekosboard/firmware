@@ -54,6 +54,7 @@ idf_component_register(
     ${WIDGET_SOURCES}
     "widget_autogen.c"
     "widget_schedule.c"
+    "widget_utils/widget_align.c"
     "widget_utils/widget_json.c"
     "widget_utils/widget_list.c"
     "widget_utils/widget_list_json.c"

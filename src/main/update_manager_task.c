@@ -48,6 +48,7 @@ void update_manager_task(void *pvParameters)
     uint32_t next_update_delay = UINT32_MAX;
     uint64_t current_time;
     uint64_t time_until_next_update;
+    widget_t *aligned_next = NULL;      /* the widget on the wall clock (the clock) that sets next_update_delay */
     screen_t *screen = NULL;
     widget_node_t *current = NULL;
     display_t *display = get_main_display();
@@ -68,6 +69,7 @@ void update_manager_task(void *pvParameters)
             }
 
             next_update_delay = UINT32_MAX;
+            aligned_next = NULL;
             current_time = esp_timer_get_time() / 1000;
             screen = get_active_screen();
             current = screen->widget_display_list;
@@ -76,8 +78,7 @@ void update_manager_task(void *pvParameters)
             {
                 widget_t *widget = current->widget;
 
-                bool interval_expired = (widget->update_data_timestamp == 0) ||
-                    ((current_time - widget->update_data_timestamp) >= widget->update_data_interval_ms);
+                bool interval_expired = widget_schedule_interval_expired(widget, current_time);
 
                 bool first_boot = (widget->update_data_timestamp == 0);
 
@@ -126,6 +127,7 @@ void update_manager_task(void *pvParameters)
                 {
                     next_update_delay = (uint32_t)time_until_next_update;
                     wifi_required_next_update = (widget->flag & WIFI_REQUIRED) != 0;
+                    aligned_next = widget_schedule_is_aligned(widget) ? widget : NULL;
                 }
 
                 current = current->next;
@@ -147,6 +149,14 @@ void update_manager_task(void *pvParameters)
                     ESP_LOGW("UPDATE MANAGER", "Time synced in this cycle: wake again in %d ms", TIME_RESYNC_DELAY_MS);
                     next_update_delay = TIME_RESYNC_DELAY_MS;
                     wifi_required_next_update = false;
+                    aligned_next = NULL;
+                    /* A widget on the wall clock (the clock) showed "no data" in this cycle: that is not
+                     * an update, it must show the time at the next cycle. */
+                    for (widget_node_t *node = screen->widget_display_list; node != NULL; node = node->next)
+                    {
+                        if (widget_schedule_is_aligned(node->widget))
+                            node->widget->update_data_timestamp = 0;
+                    }
                 }
             }
             else
@@ -160,6 +170,7 @@ void update_manager_task(void *pvParameters)
                 {
                     next_update_delay = retry_ms;
                     wifi_required_next_update = true;
+                    aligned_next = NULL;
                     time_retry_advance();
                 }
                 ESP_LOGW("UPDATE MANAGER", "Time not synced: next Wi-Fi attempt in at most %" PRIu32 " ms", retry_ms);
@@ -201,6 +212,17 @@ void update_manager_task(void *pvParameters)
             }
 
             display->display_driver->sleep();
+
+            if (aligned_next != NULL)
+            {
+                /* The delay of a widget on the wall clock was counted from the start of this cycle, but the
+                 * board only goes to sleep now (refresh, e-paper sleep): count it again from the wall clock,
+                 * so that the wake-up falls on the minute mark and not a few seconds after it. */
+                uint64_t again = widget_schedule_ms_until_next_update(aligned_next, esp_timer_get_time() / 1000);
+                if (again > TIMER_MASK)
+                    again = TIMER_MASK;
+                next_update_delay = (next_update_delay & WIFI_REQUIRED) | (uint32_t)again;
+            }
 
             ESP_LOGI("UPDATE MANAGER",
                     "Send notif: %" PRIu32

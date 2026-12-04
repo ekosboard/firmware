@@ -74,6 +74,24 @@ extern "C" {
             uint64_t current_time_ms);
 
     /**
+     * @brief Tells whether the widget is updated on the wall clock (see widget_align.h): its template
+     * declares the internal setting "align_to_clock" = "true". Only the clock does.
+     */
+    bool widget_schedule_is_aligned(const widget_t *widget);
+
+    /**
+     * @brief Tells whether the update interval of the widget has run out (the window is not looked at).
+     *
+     * A widget never updated is expired. An aligned widget is expired when its next minute mark is
+     * near (see widget_align.h), a normal one when update_data_interval_ms has passed since its last
+     * update. An aligned widget whose time is not synced falls back to the interval, at least one minute.
+     *
+     * @param widget          Widget to evaluate.
+     * @param current_time_ms Current timestamp in ms (esp_timer_get_time() / 1000).
+     */
+    bool widget_schedule_interval_expired(const widget_t *widget, uint64_t current_time_ms);
+
+    /**
      * @brief Parses a "HH:MM" string into minutes since midnight.
      *
      * @param str  String in "HH:MM" format (e.g. "06:00", "20:30").
