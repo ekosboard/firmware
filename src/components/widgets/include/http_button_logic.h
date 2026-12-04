@@ -85,6 +85,15 @@ extern "C" {
     /** True for an HTTP status code of success (2xx). */
     bool hb_status_is_success(int status);
 
+    /** Least time, in ms, from the press to the end of the "Sending" state. The e-paper needs about 0.3 s to show
+     *  a frame, so a request that ends in 30 ms would have its result queued behind the "Sending" frame; the
+     *  black cell is kept long enough to be seen and the finger that is still on the glass is not read as a
+     *  second press (measured on a board: a second request about 0.65 s after the first). */
+    #define HB_SENDING_MIN_MS 2000
+
+    /** How much longer the "Sending" state has to last when the request took elapsed_ms. */
+    uint32_t hb_sending_wait_ms(uint32_t elapsed_ms);
+
 #ifdef __cplusplus
 }
 #endif

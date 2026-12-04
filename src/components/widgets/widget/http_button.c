@@ -426,6 +426,12 @@ static void send_task(void *arg)
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     }
 
+    /* Keep "Sending" on the display long enough to be seen (see HB_SENDING_MIN_MS). No lock is held here and
+     * busy stays true, so a press during the wait is ignored. */
+    uint32_t wait_ms = hb_sending_wait_ms((uint32_t)((esp_timer_get_time() - t0) / 1000));
+    if (wait_ms > 0)
+        vTaskDelay(pdMS_TO_TICKS(wait_ms));
+
     send_finish(job, ok);
     free(job);
     vTaskDelete(NULL);

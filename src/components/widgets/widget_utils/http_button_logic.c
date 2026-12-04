@@ -238,6 +238,11 @@ bool hb_status_is_success(int status)
     return status >= 200 && status <= 299;
 }
 
+uint32_t hb_sending_wait_ms(uint32_t elapsed_ms)
+{
+    return elapsed_ms >= HB_SENDING_MIN_MS ? 0 : HB_SENDING_MIN_MS - elapsed_ms;
+}
+
 uint32_t hb_first_codepoint(const char *s)
 {
     if (!s || !s[0])
