@@ -2,7 +2,10 @@
 #include "esp_crt_bundle.h"
 #include "esp_err.h"
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include <stdlib.h>
+#include <string.h>
 
 static const char *TAG = "HTTPS_request";
 
@@ -116,6 +119,127 @@ esp_err_t https_get_dyn(const char *url, char **out_buf, int *out_status, int *o
     ret = ESP_OK;
 
 cleanup:
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}
+
+
+esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int *out_status, int *out_len)
+{
+    if (!url || !out_buf || max_len == 0)
+        return ESP_ERR_INVALID_ARG;
+
+    *out_buf = NULL;
+    if (out_status)
+        *out_status = -1;
+    if (out_len)
+        *out_len = 0;
+
+    esp_http_client_config_t config = {
+        .url = url,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = 10000,
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client)
+    {
+        ESP_LOGE(TAG, "Failed to init http client");
+        return ESP_FAIL;
+    }
+
+    char *buf = NULL;
+    esp_http_client_set_method(client, HTTP_METHOD_GET);
+    esp_http_client_set_header(client, "Accept", "application/json");
+
+    esp_err_t ret = esp_http_client_open(client, 0);
+    if (ret != ESP_OK)
+    {
+        /* The URL is not logged: it may carry a key. */
+        ESP_LOGE(TAG, "Failed to open HTTP connection: %s", esp_err_to_name(ret));
+        goto cleanup;
+    }
+
+    int64_t content_length = esp_http_client_fetch_headers(client);
+    if (content_length < 0)
+    {
+        ESP_LOGE(TAG, "HTTP client fetch headers failed");
+        ret = ESP_FAIL;
+        goto cleanup;
+    }
+
+    int status = esp_http_client_get_status_code(client);
+    if (out_status)
+        *out_status = status;
+    if (status < 200 || status >= 300)
+    {
+        ret = ESP_OK;               /* the caller decides from the status, the body is not wanted */
+        goto cleanup;
+    }
+
+    /* 0 is "chunked" for esp_http_client: the size is not known, the buffer is sized for the ceiling. */
+    if ((uint64_t)content_length > max_len)
+    {
+        ESP_LOGE(TAG, "Body of %lld bytes, above the limit of %u", (long long)content_length, (unsigned)max_len);
+        ret = ESP_ERR_INVALID_SIZE;
+        goto cleanup;
+    }
+    size_t size = (content_length > 0) ? (size_t)content_length : max_len;
+
+    buf = heap_caps_malloc(size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf)
+        buf = malloc(size + 1);
+    if (!buf)
+    {
+        ESP_LOGE(TAG, "No memory for a body of %u bytes", (unsigned)size);
+        ret = ESP_ERR_NO_MEM;
+        goto cleanup;
+    }
+
+    size_t total = 0;
+    while (total < size)
+    {
+        int n = esp_http_client_read(client, buf + total, size - total);
+        if (n < 0)
+        {
+            ESP_LOGE(TAG, "Read error");
+            ret = ESP_FAIL;
+            goto cleanup;
+        }
+        if (n == 0)
+            break;
+        total += (size_t)n;
+    }
+
+    if (total == size && content_length == 0)
+    {
+        /* Chunked body that filled the whole ceiling: refused when more follows. */
+        char probe;
+        if (esp_http_client_read(client, &probe, 1) > 0)
+        {
+            ESP_LOGE(TAG, "Body above the limit of %u", (unsigned)max_len);
+            ret = ESP_ERR_INVALID_SIZE;
+            goto cleanup;
+        }
+    }
+
+    if (!esp_http_client_is_complete_data_received(client))
+    {
+        ESP_LOGE(TAG, "Body cut at %u bytes", (unsigned)total);
+        ret = ESP_ERR_INVALID_RESPONSE;
+        goto cleanup;
+    }
+
+    buf[total] = '\0';
+    *out_buf = buf;
+    buf = NULL;
+    if (out_len)
+        *out_len = (int)total;
+    ret = ESP_OK;
+
+cleanup:
+    free(buf);
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return ret;

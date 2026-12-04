@@ -29,6 +29,26 @@ extern "C" {
     /*     - ESP_ERR_NO_MEM if memory allocation fails. */
     esp_err_t https_get_dyn(const char *url, char **out_buf, int *out_status, int *out_len);
 
+    /* Same as https_get_dyn(), with a ceiling on the size of the body and the buffer kept out of the internal RAM. */
+    /* @Parameters: */
+    /*     - url: Target URL (http:// or https://). */
+    /*     - max_len: Largest body accepted, in bytes. A Content-Length above it, or more data than it, is refused. */
+    /*     - out_buf: Receives a malloc'd, NUL-terminated copy of the body (free() it). NULL on error. */
+    /*     - out_status: HTTP status code (can be NULL). It is set as soon as the headers are read, so it is also */
+    /*                   valid when the body is refused. */
+    /*     - out_len: Number of bytes of the body (can be NULL). */
+    /* The buffer comes from the external RAM when there is one (an HTTPS exchange needs the internal RAM for TLS), */
+    /* else from the heap. The body of an error status (401, 429, ...) is not read: *out_buf is NULL then and the */
+    /* return value is ESP_OK, the caller looks at *out_status. */
+    /* @Return: */
+    /*     - ESP_OK: the exchange was completed (look at *out_status). */
+    /*     - ESP_ERR_INVALID_ARG: bad arguments. */
+    /*     - ESP_ERR_INVALID_SIZE: the body is larger than max_len. */
+    /*     - ESP_ERR_NO_MEM: the buffer could not be allocated. */
+    /*     - ESP_ERR_INVALID_RESPONSE: the body ended before the announced length. */
+    /*     - other: the connection could not be opened or the headers not read (no network, DNS, TLS). */
+    esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int *out_status, int *out_len);
+
     /* Performs an HTTPS GET request and retrieves the response. */
     /* @Parameters: */
     /*     - url: Target URL to send the GET request to. */
