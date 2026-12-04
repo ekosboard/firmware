@@ -1,7 +1,7 @@
 /* Battery low
  * Design spec 2026-11-09, section 3.6.
- * When: When battery_pct falls below the "low" threshold (not defined yet).
- * Data: battery_pct
+ * When: the battery tier becomes "low" (the cell rests below BATTERY_LOW_MV), shown once (draw/screen/battery.c).
+ * Data: battery_pct, the real one (battery_logic_mv_to_pct of the median at rest); the e-paper keeps it as drawn.
  * Every position and size below comes straight from the spec tables. */
 
 #include <stdio.h>
@@ -11,10 +11,12 @@
 #include "draw_common.h"
 #include "system_screens.h"
 
-void system_screen_battery_low(lv_obj_t *scr)
+void system_screen_battery_low(lv_obj_t *scr, int battery_pct)
 {
-    /* example data: battery_pct */
-    const int battery_pct = 12;
+    if (battery_pct < 0)
+        battery_pct = 0;
+    if (battery_pct > 99)
+        battery_pct = 99;       /* two digits: the box of the spec; a low battery is never 100 */
     char pct[8];
     snprintf(pct, sizeof(pct), "%d", battery_pct);
 

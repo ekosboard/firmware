@@ -98,6 +98,12 @@ esp_err_t set_active_screen(uint8_t screen_id)
    widget list, and configures the display structure with screens and containers. */
 esp_err_t init_ui(void)
 {
+    /* Once: a start on an empty cell (battery_policy.c) brings the UI up early to draw its screen, and the
+     * normal start then asks again */
+    static bool s_ui_initialised = false;
+    if (s_ui_initialised)
+        return ESP_OK;
+
     esp_err_t err = init_lvgl(&display);
     if (err != ESP_OK)
         return ESP_FAIL;
@@ -105,6 +111,7 @@ esp_err_t init_ui(void)
     init_widget_list();
     init_display_structure();
 
+    s_ui_initialised = true;
     return ESP_OK;
 }
 

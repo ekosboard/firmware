@@ -122,6 +122,11 @@ extern "C" {
 #define UI_RESET_FACTORY        2
 #define UI_RESET_RESTARTING     3
     void            draw_screen_reset_confirm(int mode);
+    /* The two battery screens (design spec 3.6 and 3.7), built and loaded like the other system screens; the
+     * caller waits for the flush (epd_wait_flush_complete). battery_pct is the real charge left, 0 to 99.
+     * Called by the battery policy (main/battery_policy.c) once per episode, never at every wake-up. */
+    void            draw_screen_battery_low(int battery_pct);
+    void            draw_screen_battery_empty(void);
     void            draw_splash_screen(void);
     void            splash_screen_set_wifi_state(const char *ssid);
 

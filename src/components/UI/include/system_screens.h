@@ -20,7 +20,8 @@ extern "C" {
     void        system_screen_wifi_pairing(lv_obj_t *scr, const char *ssid, const char *password, const char *qr);
     void        system_screen_wifi_connected(lv_obj_t *scr);
     void        system_screen_ready(lv_obj_t *scr);
-    void        system_screen_battery_low(lv_obj_t *scr);
+    /* battery_pct: the real charge left, 0 to 99 (drawn as it is, the e-paper keeps it) */
+    void        system_screen_battery_low(lv_obj_t *scr, int battery_pct);
     void        system_screen_battery_empty(lv_obj_t *scr);
     /* Not in the design spec: the boot failure screen, in the grammar of wifi_connected. */
     void        system_screen_wifi_failed(lv_obj_t *scr, const char *ssid, const char *reason);
