@@ -31,6 +31,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         {
             return auth_get_handler(req);
         }
+        else if (strcmp(req->uri, "/api/system/config/timezone") == 0)
+        {
+            return timezone_get_handler(req);
+        }
         else
         {
             httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
@@ -54,6 +58,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         else if (strcmp(req->uri, "/api/system/config/auth") == 0)
         {
             return auth_post_handler(req);
+        }
+        else if (strcmp(req->uri, "/api/system/config/timezone") == 0)
+        {
+            return timezone_post_handler(req);
         }
         else if (strcmp(req->uri, "/api/system/config/auth/token/regenerate") == 0)
         {

@@ -15,6 +15,7 @@ idf_component_register(
     "api/system/config/cfg_ping.c"
     "api/system/config/cfg_diagnostic.c"
     "api/system/config/cfg_reboot.c"
+    "api/system/config/cfg_timezone.c"
     "api/system/config/cfg_timeout.c"
     "api/system/ota_dispatcher.c"
     "api/system/ota/ota_commit.c"
