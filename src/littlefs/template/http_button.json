@@ -1,0 +1,114 @@
+{
+    "schema": 1,
+    "widget_type": "http_button",
+    "label": "HTTP button",
+    "description": "One to four touch buttons; each one sends an HTTP request when pressed.",
+    "iconType": "󰄬",
+    "size": {
+        "width": 400,
+        "height": 240,
+        "min": {
+            "width": 200,
+            "height": 120
+        }
+    },
+    "position": {
+        "x": 8,
+        "y": 8
+    },
+    "update_interval": "1d",
+    "requires": {
+        "wifi": true,
+        "touch": true
+    },
+    "settings": [
+        {
+            "key": "label_1",
+            "type": "string",
+            "label": "Button 1 label",
+            "default": "Button 1",
+            "help": "short text, 31 characters at most"
+        },
+        {
+            "key": "icon_1",
+            "type": "string",
+            "label": "Button 1 icon",
+            "default": "",
+            "help": "optional: light, light_off, power, garage_open, garage_closed, home, bell, play, stop, refresh, sleep, check"
+        },
+        {
+            "key": "url_1",
+            "type": "url",
+            "label": "Button 1 URL",
+            "default": "",
+            "secret": true,
+            "help": "http:// or https://, 255 characters at most; a button exists only if its URL is not empty"
+        },
+        {
+            "key": "label_2",
+            "type": "string",
+            "label": "Button 2 label",
+            "default": "",
+            "help": "short text, 31 characters at most; empty: Button 2"
+        },
+        {
+            "key": "icon_2",
+            "type": "string",
+            "label": "Button 2 icon",
+            "default": "",
+            "help": "optional: light, light_off, power, garage_open, garage_closed, home, bell, play, stop, refresh, sleep, check"
+        },
+        {
+            "key": "url_2",
+            "type": "url",
+            "label": "Button 2 URL",
+            "default": "",
+            "secret": true,
+            "help": "http:// or https://, 255 characters at most; a button exists only if its URL is not empty"
+        },
+        {
+            "key": "label_3",
+            "type": "string",
+            "label": "Button 3 label",
+            "default": "",
+            "help": "short text, 31 characters at most; empty: Button 3"
+        },
+        {
+            "key": "icon_3",
+            "type": "string",
+            "label": "Button 3 icon",
+            "default": "",
+            "help": "optional: light, light_off, power, garage_open, garage_closed, home, bell, play, stop, refresh, sleep, check"
+        },
+        {
+            "key": "url_3",
+            "type": "url",
+            "label": "Button 3 URL",
+            "default": "",
+            "secret": true,
+            "help": "http:// or https://, 255 characters at most; a button exists only if its URL is not empty"
+        },
+        {
+            "key": "label_4",
+            "type": "string",
+            "label": "Button 4 label",
+            "default": "",
+            "help": "short text, 31 characters at most; empty: Button 4"
+        },
+        {
+            "key": "icon_4",
+            "type": "string",
+            "label": "Button 4 icon",
+            "default": "",
+            "help": "optional: light, light_off, power, garage_open, garage_closed, home, bell, play, stop, refresh, sleep, check"
+        },
+        {
+            "key": "url_4",
+            "type": "url",
+            "label": "Button 4 URL",
+            "default": "",
+            "secret": true,
+            "help": "http:// or https://, 255 characters at most; a button exists only if its URL is not empty"
+        }
+    ]
+}

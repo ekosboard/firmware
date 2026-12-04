@@ -20,6 +20,10 @@ menu "EKOS -- Widgets"
         bool "Enable Foobar Widget"
         default y
 
+    config WIDGET_HTTP_BUTTON
+        bool "Enable Http Button Widget"
+        default y
+
     config WIDGET_INDOOR_CLIMATE
         bool "Enable Indoor Climate Widget"
         default y
