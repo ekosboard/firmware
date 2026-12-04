@@ -1,4 +1,5 @@
 /* Get the EKOS app (page 1 of 2 of the pairing flow)
+ * Beyond the spec: a footer hint "1/2  Press a button: Wi-Fi password" (a user was stuck on this page).
  * Design spec 2026-11-09, section 3.2.
  * When: Config mode, before the Wi-Fi pairing page.
  * Data: none (fixed content). The two QR addresses are placeholders.
@@ -29,6 +30,13 @@ void system_screen_get_app(lv_obj_t *scr)
     draw_rect(scr, "foot_rule", 40, 400, 720, 2);
     draw_label(scr, "foot_help_a", &roboto_reg_18, "Need help?", 39, 418, 90, 22);
     draw_label(scr, "foot_help_b", &roboto_bold_18, "docs.ekosboard.com", 139, 418, 169, 22);
+    /* What to do next (not in the spec: the footer had room between "Need help?" and the page dots). A short press on
+     * a switch turns to page 2/2 (wifi_ap_flip_setup_page), where the network name and the password are. */
+    {
+        const char *hint = "1/2  Press a button: Wi-Fi password";
+        int w = draw_text_width(&roboto_bold_18, hint);
+        draw_label(scr, "foot_hint", &roboto_bold_18, hint, 712 - w, 418, w, 22);
+    }
     draw_rect(scr, "page_1", 728, 424, 12, 12);
     draw_frame(scr, "page_2", 748, 424, 12, 12, 2);
 }
