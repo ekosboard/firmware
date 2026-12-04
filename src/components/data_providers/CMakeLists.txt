@@ -17,6 +17,11 @@ if(CONFIG_PROVIDER_BME680)
     list(APPEND PROVIDER_SOURCES "providers/bme680/bme680_provider.c")
 endif()
 
+if(CONFIG_PROVIDER_BME690)
+    list(APPEND PROVIDER_SOURCES "providers/bme690/bme69x.c")
+    list(APPEND PROVIDER_SOURCES "providers/bme690/bme690_provider.c")
+endif()
+
 
 set(PROVIDER_INCLUDE_DIRS "include" "include/providers")
 
@@ -26,6 +31,10 @@ endif()
 
 if(CONFIG_PROVIDER_BME680)
     list(APPEND PROVIDER_INCLUDE_DIRS "include/providers/bme680")
+endif()
+
+if(CONFIG_PROVIDER_BME690)
+    list(APPEND PROVIDER_INCLUDE_DIRS "include/providers/bme690")
 endif()
 
 idf_component_register(

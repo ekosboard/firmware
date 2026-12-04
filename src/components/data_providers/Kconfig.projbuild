@@ -134,6 +134,16 @@ menu "EKOS -- Data Providers"
             Exposes: temperature (float), humidity (float),
                      pressure (float).
 
+    config PROVIDER_BME690
+        bool "Enable BME690 Provider (I2C)"
+        default n
+        help
+            Bosch BME690 environmental sensor via I2C (GPIO14/GPIO21), address
+            0x76 or 0x77 (both probed). Own driver: the BME690 has the chip id of
+            the BME680 but other formulas. Only a BME690 is accepted.
+            Exposes: temperature (float), humidity (float),
+                     pressure (float). No gas measurement (heater off).
+
     config PROVIDER_BME680
         bool "Enable BME680 Provider (I2C)"
         default n
