@@ -2,7 +2,10 @@
  * Design spec 2026-11-09, section 3.4.
  * When: After WIFI_STA_CONNECTED_BIT in the config state.
  * Data: wifi.ssid
- * Every position and size below comes straight from the spec tables. */
+ * Every position and size below comes straight from the spec tables. The footer hint names the gesture,
+ * "RESET WI-FI: HOLD BOTH BUTTONS FOR 5 SECONDS" (spec 3.4 of 2026-12-04; about 439 px from x 73, nothing else is in
+ * the footer). The gesture is the network reset of main/chord_core.h: both switches held 5 s, then one short press
+ * on the top switch to confirm. */
 
 #include "UI.h"
 #include "icons.h"
@@ -27,5 +30,10 @@ void system_screen_wifi_connected(lv_obj_t *scr, const char *ssid)
     /* rule above the footer */
     draw_rect(scr, "foot_rule", 40, 400, 720, 2);
     draw_icon(scr, "foot_hint_icon", &symbol_nerdfont_22, ICON_SYSTEM_ARROW_LEFT, 40, 418, 22, 23);
-    draw_label(scr, "foot_hint_label", &roboto_bold_18, "RESET WI-FI", 73, 418, 102, 22);
+    /* The network reset gesture (main/chord_core.h): both switches held 5 s. ASCII only (the fonts are their own
+     * fallback, a missing glyph hangs LVGL). */
+    {
+        const char *hint = "RESET WI-FI: HOLD BOTH BUTTONS FOR 5 SECONDS";
+        draw_label(scr, "foot_hint_label", &roboto_bold_18, hint, 73, 418, draw_text_width(&roboto_bold_18, hint), 22);
+    }
 }
