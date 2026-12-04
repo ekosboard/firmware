@@ -7,6 +7,7 @@
 #include "esp_netif.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
+#include "config_dismiss.h"
 #include "input_chord.h"
 #include "input_manager.h"
 #include "main.h"
@@ -19,8 +20,10 @@
 #endif
 
 /* The "Config mode" screen (design spec 3.11): the SSID and the IP address of the board, the address the app
- * uses. It replaces the screen on the display until the first change of the layout (fw#70: the widget screen
- * is then shown again), a press on a switch, or the end of the session. ssid NULL: no Wi-Fi connection. */
+ * uses. It replaces the screen on the display until the first change of the layout made from the app (fw#70:
+ * widget_manager_task shows the widget screen again), a short press on a switch or a tap (config_dismiss.c), or the
+ * end of the session. Dismissing it touches neither the HTTP server nor the timer, and nothing draws it again in
+ * the same window. ssid NULL: no Wi-Fi connection. */
 static void show_config_screen(bool connected)
 {
 #ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
@@ -36,6 +39,10 @@ static void show_config_screen(bool connected)
             snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ip_info.ip));
     }
 
+    /* The widgets are drawn behind the screen (not loaded, so nothing reaches the e-paper): the app may edit or erase
+     * one during the window, which needs it drawn (an erase of an undrawn widget panics, see "Known issues"). */
+    lvgl_prepare_screen(get_active_screen());
+    config_dismiss_register();
     draw_screen_config(ssid, ip);
     epd_wait_flush_complete(pdMS_TO_TICKS(10000));
 #else
@@ -197,6 +204,11 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             else
 #endif
                 draw_active_screen(display);
+
+            /* The update manager does not run in this window: the data of the widgets are fetched now (in a task of
+             * its own, once the station and the time are there), so that they are on the widgets when "Config mode"
+             * is dismissed or the window ends. */
+            widget_manager_refresh_data();
             break;
 
         case CONFIG_EXIT:

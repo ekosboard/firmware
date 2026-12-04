@@ -8,6 +8,7 @@
 #include "input_manager.h"
 #include "main.h"
 #include "ota_screen.h"
+#include "config_dismiss.h"
 #include "screen_manager.h"
 
 static QueueHandle_t input_event_queue;
@@ -129,6 +130,13 @@ void input_event_task(void *pvParameters)
                 if (ota_screen_busy())
                 {
                     ESP_LOGI("INPUT_EVENT_TASK", "event dropped: an update is on the display");
+                    continue;
+                }
+                /* "Config mode" covers the widgets for the whole config window: a short press dismisses it and the
+                 * press is consumed (it does not also turn to the next screen) */
+                if (config_dismiss_press())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "config screen dismissed by a press");
                     continue;
                 }
                 /* The setup screens are two pages: a short press turns the page */

@@ -127,6 +127,26 @@ bool lvgl_screen_is_loaded(screen_t *screen)
     return loaded;
 }
 
+/* Draws the widgets of the screen that are not drawn yet into its LVGL screen, without loading it. A widget that
+ * is registered but not drawn cannot be updated or erased (its LVGL object is NULL), so a screen that sits behind
+ * a system screen while the app edits it must be prepared first. LVGL sends only the loaded screen to the
+ * e-paper, so this costs no refresh. */
+void lvgl_prepare_screen(screen_t *screen)
+{
+    if (screen == NULL || screen_is_empty(screen))
+        return;
+
+    if (lvgl_lock(-1))
+    {
+        for (widget_node_t *head = screen->widget_display_list; head != NULL; head = head->next)
+        {
+            if (head->widget->lv_obj == NULL)
+                head->widget->draw_function(screen->lv_screen);
+        }
+        lvgl_unlock();
+    }
+}
+
 /* Puts the screen on the display and refreshes it in full: what lvgl_force_refresh_screen() does, after loading
  * the screen when another one is up. A widget registered on a screen that is not loaded is drawn into its LVGL
  * screen only, so nothing reaches the e-paper until the screen is loaded (fw#70: the setup screen stayed on the

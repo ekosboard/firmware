@@ -6,6 +6,7 @@ idf_component_register(
     "input_manager_task.c"
     "input_chord.c"
     "ota_screen_task.c"
+    "config_dismiss.c"
     "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"

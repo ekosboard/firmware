@@ -69,6 +69,9 @@ extern "C" {
     /* The screen is what the display shows: loaded in LVGL first if another one (a system screen) is up, then a
      * full refresh. Widgets registered on a screen that is not loaded are only drawn into it (fw#70). */
     void            lvgl_show_screen(screen_t *screen, void (*clear)(void));
+    /* Draws the widgets of the screen that are not drawn yet into its LVGL screen, without loading it: nothing
+     * reaches the e-paper (a system screen can stay on the display while the widgets get ready behind it). */
+    void            lvgl_prepare_screen(screen_t *screen);
     bool            lvgl_screen_is_loaded(screen_t *screen);
 
     display_t       *get_main_display(void);
@@ -133,6 +136,9 @@ extern "C" {
     void            draw_screen_wifi_connected(const char *ssid);
     /* "Ready": what an empty layout shows (the screen manager calls it, screen_manager.c). */
     void            draw_screen_ready(void);
+    /* Called (from the LVGL task, so it must not block) when a finger lifts after a tap on the "Config mode" screen.
+     * Without touch (standard variant) it is never called. NULL: no callback. */
+    void            ui_config_set_tap_callback(void (*cb)(void));
     /* "Offline" at the boot: the saved network was not joined. ssid empty = no network saved. */
     void            draw_screen_offline(const char *ssid, const char *reason);
     bool            screen_offline_is_shown(void);

@@ -55,6 +55,9 @@ void        setup_timeout_task(void *pvParameter);
 esp_err_t   setup_spi_bus(void);
 
 void        widget_manager_task(void *pvParameters);
+/* Fetches the data of the widgets of the active screen that have none yet or whose interval has run out (config
+ * state only, in a task of its own, returns at once). The update manager does not run in the config state. */
+void        widget_manager_refresh_data(void);
 void        notify_screen_manager(uint8_t action, uint8_t screen_id);
 
 void        power_manager_task(void *pvParameters);

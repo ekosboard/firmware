@@ -159,7 +159,11 @@ static void show_active_screen_if_hidden(void)
 typedef struct {
     widget_t   *widgets[WIDGET_COUNT];
     uint8_t     count;
+    bool        all_due;        /* the config screen was dismissed: wait for the link and the time before the requests */
 } data_refresh_job_t;
+
+/* How long a refresh started by widget_manager_refresh_data() waits for the station and the SNTP time. */
+#define DATA_REFRESH_LINK_WAIT_MS  20000
 
 static volatile bool s_data_refresh_running = false;
 
@@ -170,6 +174,25 @@ static void data_refresh_task(void *arg)
     for (uint8_t i = 0; i < job->count; i++)
     {
         widget_t *widget = job->widgets[i];
+
+        /* A widget that needs the network waits for it: the board may just have booted (post-OTA window), and the
+         * time arrives a few seconds after the address. A widget on the wall clock needs the time too. One that needs neither (sensors) goes on at once. */
+        const bool needs_time = (widget->flag & WIFI_REQUIRED) || widget_schedule_is_aligned(widget);
+        if (job->all_due && needs_time)
+        {
+            uint32_t waited = 0;
+            while (waited < DATA_REFRESH_LINK_WAIT_MS &&
+                    !((xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) && widget_schedule_time_is_synced()))
+            {
+                vTaskDelay(pdMS_TO_TICKS(250));
+                waited += 250;
+            }
+            if (!(xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) || !widget_schedule_time_is_synced())
+            {
+                ESP_LOGW(TAG, "%s: no network or no time, left to the update manager", get_widget_type_to_string(widget->type));
+                continue;
+            }
+        }
 
         /* Same rule as the update manager: the request is made with the LVGL lock held, so the two never run
          * the update function of a widget at the same time. */
@@ -200,24 +223,37 @@ static void data_refresh_task(void *arg)
     vTaskDelete(NULL);
 }
 
-static void refresh_widget_data_now(void)
+/* all_due false (a PUT of the layout): the widgets that wait for their first data and need the network, if the
+ * station is on the network and the time is valid. all_due true (the config screen was dismissed, or the post-OTA
+ * window starts): every widget of the active screen that has no data yet or whose interval has run out, the network
+ * ones too, the task waits for the link and the time. Config state only (the HTTP server runs). */
+static void refresh_widget_data(bool all_due)
 {
-    /* Config state only (the HTTP server runs), with the station on the network and a valid time. Anything else
-     * is left to the update manager. */
     if (get_server_handler() == NULL || s_data_refresh_running)
         return;
-    if ((xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) == 0 || !widget_schedule_time_is_synced())
+    if (!all_due &&
+            ((xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) == 0 || !widget_schedule_time_is_synced()))
         return;
 
     data_refresh_job_t *job = calloc(1, sizeof(*job));
     if (job == NULL)
         return;
+    job->all_due = all_due;
 
+    const uint64_t now_ms = esp_timer_get_time() / 1000;
     for (widget_node_t *node = get_active_screen()->widget_display_list; node != NULL; node = node->next)
     {
         widget_t *widget = node->widget;
-        if (widget->update_data_timestamp == 0 && (widget->flag & WIFI_REQUIRED) && widget->lv_obj != NULL &&
-                widget->update_data_function != NULL && widget_schedule_is_in_window(widget) && job->count < WIDGET_COUNT)
+        if (widget->lv_obj == NULL || widget->update_data_function == NULL || job->count >= WIDGET_COUNT ||
+                !widget_schedule_is_in_window(widget))
+            continue;
+
+        bool wanted;
+        if (all_due)
+            wanted = (widget->update_data_timestamp == 0) || widget_schedule_interval_expired(widget, now_ms);
+        else
+            wanted = (widget->update_data_timestamp == 0) && (widget->flag & WIFI_REQUIRED);
+        if (wanted)
             job->widgets[job->count++] = widget;
     }
 
@@ -227,6 +263,16 @@ static void refresh_widget_data_now(void)
         s_data_refresh_running = false;
         free(job);
     }
+}
+
+static void refresh_widget_data_now(void)
+{
+    refresh_widget_data(false);
+}
+
+void widget_manager_refresh_data(void)
+{
+    refresh_widget_data(true);
 }
 
 /* Manages widget registration and updates based on the widget update queue */
