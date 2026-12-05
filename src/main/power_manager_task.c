@@ -26,7 +26,11 @@ static void enable_gpio_wakeup()
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_LOW_LEVEL
+        /* No GPIO interrupt: gpio_config() with a level type also enables the interrupt of the pin, and a button still
+         * held when the light sleep ends then fires it again and again (no handler, level still low) until the
+         * interrupt watchdog resets the board. The wake-up only needs gpio_wakeup_enable() below, which sets the
+         * level type and the wake-up bit of the pin (ESP-IDF light sleep example). */
+        .intr_type = GPIO_INTR_DISABLE
     };
     gpio_config(&io_conf);
     gpio_wakeup_enable(GPIO_NUM_3, GPIO_INTR_LOW_LEVEL);
