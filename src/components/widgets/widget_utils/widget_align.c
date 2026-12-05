@@ -35,6 +35,24 @@ static int64_t floor_div(int64_t a, int64_t b)
     return q;
 }
 
+int64_t widget_align_display_time_s(int64_t now_utc_ms)
+{
+    return floor_div(now_utc_ms + WIDGET_ALIGN_DISPLAY_AHEAD_MS, 1000);
+}
+
+int64_t widget_align_wait_ms(int64_t now_utc_ms, int32_t utc_offset_s, uint32_t interval_ms)
+{
+    int64_t interval = widget_align_interval_ms(interval_ms);
+    int64_t offset = (int64_t)utc_offset_s * 1000;
+    int64_t shown = now_utc_ms + WIDGET_ALIGN_DISPLAY_AHEAD_MS;
+
+    /* The first boundary (a multiple of the interval in local time) after the time the screen will show. */
+    int64_t boundary = (floor_div(shown + offset, interval) + 1) * interval - offset;
+    int64_t wait = boundary - shown;
+
+    return (wait > 0 && wait <= WIDGET_ALIGN_LEAD_MS - WIDGET_ALIGN_DISPLAY_AHEAD_MS) ? wait : 0;
+}
+
 int64_t widget_align_due_in_ms(int64_t last_update_utc_ms, int64_t now_utc_ms,
                                int32_t utc_offset_s, uint32_t interval_ms)
 {

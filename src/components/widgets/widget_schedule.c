@@ -46,6 +46,47 @@ static uint16_t minutes_until(uint16_t now, uint16_t target)
         return (WIDGET_SCHEDULE_MINUTES_DAY - now) + target;
 }
 
+/* The wall clock of the batch being updated. Read and written under the LVGL lock only (the update manager, the
+ * screen drawing and the widget functions all run under it). */
+static bool         s_batch_open;
+static int64_t      s_batch_now_ms;
+
+static int64_t wall_clock_ms(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+void widget_schedule_batch_begin(void)
+{
+    s_batch_now_ms = wall_clock_ms();
+    s_batch_open = true;
+}
+
+void widget_schedule_batch_end(void)
+{
+    s_batch_open = false;
+}
+
+time_t widget_schedule_display_time(void)
+{
+    return (time_t)widget_align_display_time_s(s_batch_open ? s_batch_now_ms : wall_clock_ms());
+}
+
+uint32_t widget_schedule_aligned_wait_ms(const widget_t *widget)
+{
+    if (widget == NULL || !widget_schedule_is_aligned(widget) || !widget_schedule_time_is_synced())
+        return 0;
+
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    struct tm local;
+    localtime_r(&tv.tv_sec, &local);
+    return (uint32_t)widget_align_wait_ms((int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000,
+            widget_align_utc_offset_s(tv.tv_sec, &local), widget->update_data_interval_ms);
+}
+
 bool widget_schedule_time_is_synced(void)
 {
     struct timeval tv;

@@ -115,6 +115,210 @@ static void test_old_bug_window(void)
     printf("old stamp: delay 0 in %d of %d (start, call) pairs where the call serves the mark; fix: 0 of %d\n", bad, total, total);
 }
 
+
+/* ---------- the minute of the corner of indoor_climate against the clock's (climate-time) ----------
+ *
+ * Journal ~/ekos-logs/serial-2026-12-04.log (see ~/ekos-recovery/climate-time/REPORT.md). indoor_climate is ahead of
+ * the clock in the list. The update manager updated them one after the other: the e-paper flush that follows an update
+ * holds the LVGL lock (climate: 3.1 s from the call to the last flush, measured 2.9 to 3.4 s; clock alone: 1 s), the
+ * next update runs after it, so the climate took the time 3 s (up to 13 s) before the clock. At a minute mark the
+ * climate showed the previous minute in the first refresh, was "due again" and was redrawn a flush later (three
+ * flushes where one is enough); with a wake 5.2 s or more before the mark the second draw still showed the previous
+ * minute and the two widgets stayed on two minutes until a second cycle.
+ *
+ * The model below replays the loop of update_manager_task.c on two widgets with the real widget_align functions:
+ * OLD = one widget per update, no wait; NEW = the due aligned widgets in one batch (one time), and the wait for the mark. */
+typedef struct { int64_t stamp; int shown_min; int updates; } wsim_t;     /* shown_min: minutes of the day, -1 = none */
+typedef struct { int64_t panel_end; int64_t again; int batches; int flush_ms_total; } csim_t;
+
+static int minute_of_day(int64_t utc_ms)
+{
+    int64_t local_s = widget_align_display_time_s(utc_ms) + OFFSET_S;
+    return (int)((local_s % 86400) / 60);
+}
+
+#define FLUSH_CLIMATE_MS 3100   /* call to last flush with the climate in the dirty area (journal: 2.9 to 3.4 s) */
+#define FLUSH_CLOCK_MS   1000   /* the clock alone (journal: 1.0 s) */
+#define END_PAD_MS       1000   /* last flush to the end of the refresh */
+
+static int64_t s_lock_free, s_now;
+static int s_batches;
+static int64_t s_flush_total;
+
+/* one update of the set `set` (indices into w[]): optional wait, then the call after the lock */
+static void sim_update(wsim_t *w, const int *set, int n, int new_code)
+{
+    int64_t wait = 0;
+    if (new_code)
+        for (int i = 0; i < n; i++)
+        {
+            int64_t x = widget_align_wait_ms(s_now, OFFSET_S, I5);
+            if (x > wait) wait = x;
+        }
+    s_now += wait;
+    int64_t call = s_now > s_lock_free ? s_now : s_lock_free;
+    int has_climate = 0;
+    for (int i = 0; i < n; i++)
+    {
+        w[set[i]].shown_min = minute_of_day(call);
+        w[set[i]].stamp = call;
+        w[set[i]].updates++;
+        has_climate |= (set[i] == 0);
+    }
+    int f = has_climate ? FLUSH_CLIMATE_MS : FLUSH_CLOCK_MS;
+    s_lock_free = call + f;
+    s_flush_total += f;
+    s_batches++;
+    s_now = call + 5;
+}
+
+/* present[i]: widget i is on the screen; order: list order is 0 then 1 (climate, clock) unless clock_first */
+static csim_t sim_cycle(wsim_t *w, const int present[2], int clock_first, int64_t start, int new_code)
+{
+    int order[2] = { clock_first ? 1 : 0, clock_first ? 0 : 1 };
+    s_now = start; s_lock_free = start; s_batches = 0; s_flush_total = 0;
+    for (int k = 0; k < 2; k++)
+    {
+        int i = order[k];
+        if (!present[i]) continue;
+        int due = (w[i].stamp == 0) || widget_align_due_in_ms(w[i].stamp, s_now, OFFSET_S, I5) == 0;
+        for (int pass = 0; pass < 2; pass++)       /* pass 0: the interval ran out; pass 1: the merge */
+        {
+            if (pass == 1) due = widget_align_due_in_ms(w[i].stamp, s_now, OFFSET_S, I5) < 5000;
+            if (!due) continue;
+            int set[2], n = 0;
+            if (new_code)
+            {
+                for (int j = 0; j < 2; j++)
+                    if (present[j] && (j == i || widget_align_due_in_ms(w[j].stamp, s_now, OFFSET_S, I5) < 5000 || w[j].stamp == 0))
+                        set[n++] = j;
+            }
+            else
+                set[n++] = i;
+            sim_update(w, set, n, new_code);
+        }
+    }
+    csim_t r = { .panel_end = s_lock_free + END_PAD_MS, .batches = s_batches, .flush_ms_total = (int)s_flush_total };
+    int64_t again = INT64_MAX;
+    for (int i = 0; i < 2; i++)
+        if (present[i])
+        {
+            int64_t d = widget_align_due_in_ms(w[i].stamp, r.panel_end, OFFSET_S, I5);
+            if (d < again) again = d;
+        }
+    r.again = again;
+    return r;
+}
+
+static void sim_init(wsim_t *w, int64_t mark)
+{
+    /* both updated at the previous mark, 1 s after it (a settled board) */
+    for (int i = 0; i < 2; i++)
+    {
+        w[i].stamp = mark - 300000 + 1000;
+        w[i].shown_min = minute_of_day(w[i].stamp);
+        w[i].updates = 0;
+    }
+}
+
+static void test_corner_vs_clock(void)
+{
+    int64_t mark = at(14, 40, 0, 0);
+    int mark_min = 14 * 60 + 40;
+    const int both[2] = { 1, 1 }, only_climate[2] = { 1, 0 }, only_clock[2] = { 0, 1 };
+
+    /* 1. cycles of the journal that started before the mark (start = first call of the climate, 2026-12-04) */
+    struct { const char *name; int64_t start; } j[] = {
+        { "14:40 timer cycle, start 14:39:57.8", at(14, 39, 57, 800) },
+        { "16:30 timer cycle, start 16:29:57.97 (fix image)", 0 },
+        { "20:10 timer cycle, start 20:09:57.8", 0 },
+    };
+    int64_t base[3] = { mark, at(16, 30, 0, 0), at(20, 10, 0, 0) };
+    j[1].start = base[1] - 2030; j[2].start = base[2] - 2184;
+    for (int k = 0; k < 3; k++)
+    {
+        int m = (int)(((base[k] / 1000 + OFFSET_S) % 86400) / 60);
+        wsim_t a[2], b[2];
+        sim_init(a, base[k]); sim_init(b, base[k]);
+        csim_t o = sim_cycle(a, both, 0, j[k].start, 0);
+        csim_t n = sim_cycle(b, both, 0, j[k].start, 1);
+        CHECK(a[0].shown_min == m && a[1].shown_min == m, "%s: old final %d/%d (the merge saves it)", j[k].name, a[0].shown_min, a[1].shown_min);
+        CHECK(b[0].shown_min == m && b[1].shown_min == m, "%s: new final %d/%d", j[k].name, b[0].shown_min, b[1].shown_min);
+        CHECK(o.batches == 3 && o.flush_ms_total == 2 * FLUSH_CLIMATE_MS + FLUSH_CLOCK_MS, "%s: old %d flushes, %d ms", j[k].name, o.batches, o.flush_ms_total);
+        CHECK(n.batches == 1, "%s: new %d flushes (one refresh)", j[k].name, n.batches);
+        CHECK(n.again > 0 && o.again > 0, "%s: a second cycle at once (old %lld, new %lld)", j[k].name, (long long)o.again, (long long)n.again);
+        printf("  %-52s old: %d flushes %.1f s of lock, new: %d flush %.1f s\n", j[k].name, o.batches, o.flush_ms_total / 1000.0,
+               n.batches, n.flush_ms_total / 1000.0);
+    }
+
+    /* 2. a wake earlier than the journal's 2.2 s before the mark (the restore of the e-paper basemap shorter, a
+     * config session that ends just before the mark): every start from LEAD before the mark to a few seconds after,
+     * the climate ahead of the clock, the clock ahead of the climate, alone. */
+    int old_split = 0, old_double = 0, old_wrong = 0, total = 0;
+    for (int clock_first = 0; clock_first <= 1; clock_first++)
+        for (int64_t start = mark - WIDGET_ALIGN_LEAD_MS; start <= mark + 6000; start += 100)
+        {
+            wsim_t a[2], b[2];
+            sim_init(a, mark); sim_init(b, mark);
+            csim_t o = sim_cycle(a, both, clock_first, start, 0);
+            csim_t n = sim_cycle(b, both, clock_first, start, 1);
+            total++;
+            /* NEW: same minute on both, the minute of the mark, in one refresh, nothing due at once */
+            CHECK(b[0].shown_min == b[1].shown_min, "start %lld: new shows %d and %d", (long long)(start - mark), b[0].shown_min, b[1].shown_min);
+            CHECK(b[0].shown_min == mark_min, "start %lld: new shows %d, not the mark %d", (long long)(start - mark), b[0].shown_min, mark_min);
+            CHECK(n.batches == 1, "start %lld: new %d flushes", (long long)(start - mark), n.batches);
+            CHECK(n.again > 0, "start %lld: new is due at once (%lld)", (long long)(start - mark), (long long)n.again);
+            if (a[0].shown_min != a[1].shown_min) old_split++;
+            if (o.batches > 2) old_double++;
+            if (a[0].shown_min != mark_min || a[1].shown_min != mark_min || o.again == 0) old_wrong++;
+        }
+    CHECK(old_split > 0, "the old code never split the minute (%d)", old_split);
+    printf("  starts from mark-10 s to mark+6 s (%d cases, both orders): old: minutes differ in %d, more than 2 flushes in %d, "
+           "wrong or redone in %d; new: 0, 1 flush, the mark minute\n", total, old_split, old_double, old_wrong);
+
+    /* 3. alone on the screen: the climate, the clock (the layouts without the other) */
+    for (int only = 0; only < 2; only++)
+        for (int64_t start = mark - WIDGET_ALIGN_LEAD_MS; start <= mark + 6000; start += 100)
+        {
+            wsim_t b[2];
+            sim_init(b, mark);
+            csim_t n = sim_cycle(b, only ? only_clock : only_climate, 0, start, 1);
+            int sm = b[only].shown_min;
+            CHECK(sm == mark_min, "alone %d, start %lld: shows %d", only, (long long)(start - mark), sm);
+            CHECK(n.batches == 1 && n.again > 0, "alone %d, start %lld: %d flushes, again %lld", only, (long long)(start - mark), n.batches, (long long)n.again);
+        }
+}
+
+static void test_display_time_and_wait(void)
+{
+    int64_t mark = at(14, 40, 0, 0);
+    /* the rule of the clock, unchanged: (now + 2 s) in whole seconds */
+    CHECK(widget_align_display_time_s(mark) == mark / 1000 + 2, "display time at the mark");
+    CHECK(widget_align_display_time_s(mark + 999) == mark / 1000 + 2, "display time floors the second");
+    CHECK(widget_align_display_time_s(mark - 2001) == mark / 1000 - 1, "display time, just before: %lld", (long long)widget_align_display_time_s(mark - 2001));
+
+    /* the wait: nothing when the screen will already show the mark or when the mark is further than LEAD - AHEAD */
+    CHECK(widget_align_wait_ms(mark - 2000, OFFSET_S, I5) == 0, "on the mark: no wait");
+    CHECK(widget_align_wait_ms(mark - 1999, OFFSET_S, I5) == 0, "after it: no wait");
+    CHECK(widget_align_wait_ms(mark + 20000, OFFSET_S, I5) == 0, "20 s after: no wait");
+    CHECK(widget_align_wait_ms(mark - 2200, OFFSET_S, I5) == 200, "the journal's wake: wait 0.2 s (%lld)", (long long)widget_align_wait_ms(mark - 2200, OFFSET_S, I5));
+    CHECK(widget_align_wait_ms(mark - 5000, OFFSET_S, I5) == 3000, "5 s early: wait 3 s");
+    CHECK(widget_align_wait_ms(mark - 10000, OFFSET_S, I5) == 8000, "10 s early: wait 8 s (LEAD - AHEAD)");
+    CHECK(widget_align_wait_ms(mark - 10001, OFFSET_S, I5) == 0, "more than that: the wake for that mark has not happened, no wait");
+    CHECK(widget_align_wait_ms(mark - 12000, OFFSET_S, I5) == 0, "12 s early: no wait");
+    /* interval of one hour: the mark is the hour */
+    CHECK(widget_align_wait_ms(at(15, 0, 0, 0) - 4000, OFFSET_S, 3600000U) == 2000, "1 h interval, 4 s early: wait 2 s");
+    CHECK(widget_align_wait_ms(at(14, 40, 0, 0) - 4000, OFFSET_S, 3600000U) == 0, "1 h interval, 14:40 is not a mark");
+    /* whatever the time, never more than 8 s and the call after the wait shows the mark */
+    for (int64_t t = mark - 15000; t <= mark + 15000; t += 37)
+    {
+        int64_t wt = widget_align_wait_ms(t, OFFSET_S, I5);
+        CHECK(wt >= 0 && wt <= WIDGET_ALIGN_LEAD_MS - WIDGET_ALIGN_DISPLAY_AHEAD_MS, "wait %lld", (long long)wt);
+        if (wt > 0)
+            CHECK(minute_of_day(t + wt) == 14 * 60 + 40 && widget_align_due_in_ms(t + wt, t + wt + 5000, OFFSET_S, I5) > 0, "after the wait at %lld", (long long)(t - mark));
+    }
+}
+
 static void test_elapsed(void)
 {
     CHECK(widget_align_elapsed_ms(1000, 400) == 600, "plain");
@@ -131,6 +335,9 @@ int main(void)
     test_due_now();
     test_old_bug_window();
     test_elapsed();
+    printf("corner of indoor_climate against the clock:\n");
+    test_corner_vs_clock();
+    test_display_time_and_wait();
     printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -44,9 +44,8 @@ static const bool SOURCE_HAS_GAS[] = { true, true, false };
 /* ───────────────────────── DRAWING ───────────────────────── */
 
 #define DEGREE_C                "\xC2\xB0" "C"
-/* The time in the corner is the one the screen will show once the e-paper refresh is over (it ends about 1 s
- * after the update call, measured on the board; same reasoning as WIDGET_ALIGN_DISPLAY_AHEAD_MS of the clock). */
-#define CLIMATE_DISPLAY_AHEAD_S 2
+/* The time in the corner is the time of the screen, the one the clock next to it shows: both take it from
+ * widget_schedule_display_time() (widget_align.h), read once for the widgets updated together. */
 
 #define RIGHT_INSET             16      /* the time of the measurement */
 #define RIGHT_INSET_NODATA      14      /* "No data" in its place (design: x 323, width 63) */
@@ -375,11 +374,9 @@ static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
     air_level_t air = (state == CLIMATE_OK && has_gas) ? air_feed(gas) : AIR_NOT_READY;
 
     bool time_valid = widget_schedule_time_is_synced();
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    time_t now = tv.tv_sec + CLIMATE_DISPLAY_AHEAD_S;       /* the screen shows the reading about 1 s after this call */
+    time_t shown = widget_schedule_display_time();          /* same rule and same reading as the clock's */
     struct tm local;
-    localtime_r(&now, &local);
+    localtime_r(&shown, &local);
 
     climate_view_t view;
     climate_model_build(&view, state, t, h, p, time_valid, &local, air);

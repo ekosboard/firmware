@@ -161,9 +161,7 @@ static esp_err_t clock_refresh(widget_t *widget, clock_widget_t *child)
 
     /* The screen shows the time once the e-paper refresh is over: a few seconds after this call. */
     bool synced = widget_schedule_time_is_synced();
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    time_t shown = tv.tv_sec + WIDGET_ALIGN_DISPLAY_AHEAD_MS / 1000;
+    time_t shown = widget_schedule_display_time();
     struct tm local;
     localtime_r(&shown, &local);
 

@@ -13,6 +13,12 @@
  * the minute of (now + WIDGET_ALIGN_DISPLAY_AHEAD_MS), which is the time the screen will show once the
  * refresh is over.
  *
+ * Every aligned widget of a screen that is due in the same cycle is updated in ONE hold of the LVGL lock, with one
+ * reading of the wall clock (update_manager_task.c, widget_schedule_batch_begin()): the e-paper flush of the first
+ * one used to hold the lock for 3 to 13 s before the next one ran, so that the time in the corner of indoor_climate
+ * (ahead of the clock in the list) was taken seconds before the clock's and showed another minute when the
+ * minute changed in between.
+ *
  * Pure arithmetic (no ESP-IDF, no LVGL): checked on the host. The glue is widget_schedule.c.
  */
 
@@ -52,6 +58,24 @@ extern "C" {
      *  that the caller may still hold) gives 0, not about 2^32 ms. A stamp more than 2^31 ms old is not
      *  distinguishable from one in the future: 0 as well (24 days, no widget interval comes near it). */
     uint32_t    widget_align_elapsed_ms(uint32_t now_ms, uint32_t stamp_ms);
+
+    /** The time an aligned widget draws: the time of the end of the refresh, that is `now` plus
+     *  WIDGET_ALIGN_DISPLAY_AHEAD_MS, in whole seconds (UTC, to be turned into local time by the caller). Every
+     *  widget that shows the time of the screen (the clock, the time in the corner of indoor_climate) takes it from
+     *  here, with the `now` of its batch (see widget_schedule_batch_begin()), so that two of them on one screen
+     *  never show two different minutes in the same refresh. */
+    int64_t     widget_align_display_time_s(int64_t now_utc_ms);
+
+    /**
+     * How long an update that runs now must still wait to show the right minute: 0 unless the minute mark that
+     * follows the end of the refresh (now + WIDGET_ALIGN_DISPLAY_AHEAD_MS) is at most
+     * WIDGET_ALIGN_LEAD_MS - WIDGET_ALIGN_DISPLAY_AHEAD_MS away, that is when the board woke for that mark
+     * (it wakes LEAD before) and is early: the update would show the previous minute and be due again at once,
+     * which draws the widget a second time a flush later (3 s on the board, and the wrong minute stays on the panel
+     * in between). Waiting until (mark - AHEAD) shows the mark in the first and only refresh. Never more than
+     * LEAD - AHEAD (8 s).
+     */
+    int64_t     widget_align_wait_ms(int64_t now_utc_ms, int32_t utc_offset_s, uint32_t interval_ms);
 
     /**
      * Milliseconds from now until the next update of an aligned widget is due (0 when it is due).

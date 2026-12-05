@@ -17,8 +17,9 @@
 #include "widget_schedule.h"
 
 #define MERGE_THRESHOLD_MS 5000  // Regroupe les updates ayant moins de 1s d'écart
+#define WIDGET_BATCH_MAX   8     // widgets on the wall clock updated together, see update_and_stamp()
 
-static esp_err_t run_update_data(widget_t *widget, uint64_t *called_at);
+static uint64_t run_update_data(widget_t **batch, size_t count);
 static void update_and_stamp(widget_t *widget, uint64_t cycle_time);
 static uint64_t schedule_time(const widget_t *widget, uint64_t cycle_time);
 static void note_update_result(widget_t *widget, esp_err_t err);
@@ -257,39 +258,104 @@ static void note_update_result(widget_t *widget, esp_err_t err)
     }
 }
 
-/* The update function of a widget, under the LVGL lock like every other call; the result is kept. A widget that
- * was never drawn has no LVGL object and answers with an error that says nothing about its data: not counted. */
-static esp_err_t run_update_data(widget_t *widget, uint64_t *called_at)
-{
-    esp_err_t err = ESP_FAIL;
-    if (called_at != NULL)
-        *called_at = 0;
-    if (lvgl_lock(-1))
-    {
-        /* The moment the update function runs: after the wait for the LVGL lock, which a flush of the e-paper
-         * holds for seconds (fw#79). */
-        if (called_at != NULL)
-            *called_at = esp_timer_get_time() / 1000;
-        err = widget->update_data_function();
-        bool drawn = (widget->lv_obj != NULL);
-        lvgl_unlock();
-        if (drawn)
-            note_update_result(widget, err);
-    }
-    return err;
-}
-
-/* Update a widget and stamp it. A widget on the wall clock (the clock) is stamped with the moment its update
- * function ran: it shows the minute of THAT moment, and widget_schedule counts the next wake-up from it. The
- * `current_time` of the cycle is taken when the cycle starts, before the widgets ahead of it in the list were
- * updated and their e-paper flush finished (3 to 13 s on the board): stamped with it, the clock was thought to
- * have served the previous minute mark, and the next update was "due 10 s before the mark that had just
- * passed", that is in 0 ms (fw#79). The other widgets keep the time of the cycle. */
-static void update_and_stamp(widget_t *widget, uint64_t cycle_time)
+/* The update functions of `count` widgets, in ONE hold of the LVGL lock and with one reading of the wall clock
+ * (widget_schedule_batch_begin()); the result of each is kept. A widget that was never drawn has no LVGL object and
+ * answers with an error that says nothing about its data: not counted. Returns the moment the functions ran, after
+ * the wait for the lock (a flush of the e-paper holds it for seconds, fw#79), or 0 when the lock was not taken. */
+static uint64_t run_update_data(widget_t **batch, size_t count)
 {
     uint64_t called_at = 0;
-    run_update_data(widget, &called_at);
-    widget->update_data_timestamp = (uint32_t)((called_at != 0 && widget_schedule_is_aligned(widget)) ? called_at : cycle_time);
+    esp_err_t err[WIDGET_BATCH_MAX];
+    bool drawn[WIDGET_BATCH_MAX];
+
+    if (!lvgl_lock(-1))
+        return 0;
+
+    called_at = esp_timer_get_time() / 1000;
+    widget_schedule_batch_begin();
+    for (size_t i = 0; i < count; i++)
+    {
+        err[i] = batch[i]->update_data_function();
+        drawn[i] = (batch[i]->lv_obj != NULL);
+    }
+    widget_schedule_batch_end();
+    lvgl_unlock();
+
+    for (size_t i = 0; i < count; i++)
+        if (drawn[i])
+            note_update_result(batch[i], err[i]);
+    return called_at;
+}
+
+/* Update a widget and stamp it. A widget on the wall clock (the clock, indoor_climate) is stamped with the moment
+ * its update function ran: it shows the minute of THAT moment, and widget_schedule counts the next wake-up from it.
+ * The `current_time` of the cycle is taken when the cycle starts, before the widgets ahead of it in the list were
+ * updated and their e-paper flush finished (3 to 13 s on the board): stamped with it, the clock was thought to
+ * have served the previous minute mark, and the next update was "due 10 s before the mark that had just
+ * passed", that is in 0 ms (fw#79). The other widgets keep the time of the cycle.
+ *
+ * The widgets on the wall clock that are due in this cycle are updated TOGETHER, in one hold of the lock: the flush
+ * that follows the first of them holds the lock for 3 to 13 s, and updated one after the other the time in the
+ * corner of indoor_climate (ahead of the clock in the list) was taken that long before the clock's, so that the two
+ * showed another minute when the minute changed in between (the corner is compared with the clock). Together, they
+ * take one time, and one refresh shows them. A widget that is not due (another interval) is left alone. */
+static void update_and_stamp(widget_t *widget, uint64_t cycle_time)
+{
+    widget_t *batch[WIDGET_BATCH_MAX];
+    size_t count = 0;
+
+    if (!widget_schedule_is_aligned(widget))
+    {
+        batch[count++] = widget;
+    }
+    else
+    {
+        uint64_t now_ms = esp_timer_get_time() / 1000;
+        screen_t *screen = get_active_screen();
+        bool listed = false;
+        for (widget_node_t *node = (screen != NULL) ? screen->widget_display_list : NULL;
+                node != NULL && count < WIDGET_BATCH_MAX; node = node->next)
+        {
+            widget_t *other = node->widget;
+            if (other == widget)
+            {
+                batch[count++] = other;
+                listed = true;
+            }
+            else if (widget_schedule_is_aligned(other) && !(other->flag & WIFI_REQUIRED) &&
+                    widget_schedule_is_in_window(other) &&
+                    widget_schedule_ms_until_next_update(other, now_ms) < MERGE_THRESHOLD_MS)
+            {
+                batch[count++] = other;
+            }
+        }
+        if (!listed)
+        {
+            /* not on the active screen (cannot happen from the loops below): alone */
+            batch[0] = widget;
+            count = 1;
+        }
+    }
+
+    /* Early for a minute mark (the board wakes LEAD before it): wait for it, so that the first draw shows the mark
+     * and the widgets are not drawn a second time one flush later. Nothing holds the LVGL lock while we wait. */
+    uint32_t wait_ms = 0;
+    for (size_t i = 0; i < count; i++)
+    {
+        uint32_t w = widget_schedule_aligned_wait_ms(batch[i]);
+        if (w > wait_ms)
+            wait_ms = w;
+    }
+    if (wait_ms > 0)
+    {
+        ESP_LOGI("UPDATE MANAGER", "%u widget(s) on the wall clock: waiting %" PRIu32 " ms for the minute mark", (unsigned)count, wait_ms);
+        vTaskDelay(pdMS_TO_TICKS(wait_ms));
+    }
+
+    uint64_t called_at = run_update_data(batch, count);
+    for (size_t i = 0; i < count; i++)
+        batch[i]->update_data_timestamp =
+            (uint32_t)((called_at != 0 && widget_schedule_is_aligned(batch[i])) ? called_at : cycle_time);
 }
 
 /* The time to give widget_schedule for a widget just updated: the cycle time for the plain ones, now for a

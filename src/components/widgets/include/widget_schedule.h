@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Sentinel
@@ -90,6 +91,30 @@ extern "C" {
      * @param current_time_ms Current timestamp in ms (esp_timer_get_time() / 1000).
      */
     bool widget_schedule_interval_expired(const widget_t *widget, uint64_t current_time_ms);
+
+    /**
+     * @brief How long an update of an aligned widget that runs now must wait to show the right minute (see
+     * widget_align_wait_ms()); 0 for another widget, when the time is not synced, or when nothing is to wait for.
+     */
+    uint32_t widget_schedule_aligned_wait_ms(const widget_t *widget);
+
+    /**
+     * @brief Opens a batch: the aligned widgets updated until widget_schedule_batch_end() read ONE wall-clock time.
+     *
+     * Call it under the LVGL lock, before the update functions of the widgets that are updated together, so that
+     * the time they draw (widget_schedule_display_time()) is the same to the second (see widget_align.h).
+     */
+    void widget_schedule_batch_begin(void);
+
+    /** @brief Closes the batch opened by widget_schedule_batch_begin() (under the LVGL lock). */
+    void widget_schedule_batch_end(void);
+
+    /**
+     * @brief The time a widget draws as "the time of the screen": the end of the refresh, UTC seconds
+     * (WIDGET_ALIGN_DISPLAY_AHEAD_MS after the wall clock of the batch, or after the wall clock now when no batch is
+     * open: the first draw of a screen). The clock and the time in the corner of indoor_climate use it.
+     */
+    time_t widget_schedule_display_time(void);
 
     /**
      * @brief Parses a "HH:MM" string into minutes since midnight.
