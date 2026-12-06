@@ -595,6 +595,59 @@ static void test_generator(void)
     CHECK_EQ(d.n, 0);
 }
 
+/* A real Google feed (21 events, 25 KB), anonymised: titles, places, guests, descriptions, the vendor X- lines and the
+ * address of the feed are gone; the structure and the dates are the real ones (a weekly series in the zone Europe/Paris
+ * that ended in 2017, three moved occurrences whose master is not in the feed, a one-day all-day event, singles). The
+ * expectations of the weekly series come from python-dateutil and zoneinfo, the others from reading the file. */
+static void test_real_feed(void)
+{
+    result_t r;
+    run_file("real_feed_anonymised.ics", NOW1, 90, PARIS, &r);
+    CHECK_EQ(r.status, ICAL_OK);
+    CHECK_EQ(r.st.vevents, 21);
+    CHECK_EQ(r.st.invalid, 0);
+    CHECK_EQ(r.st.zones, 1);
+    CHECK_EQ(r.st.skipped_series, 0);
+    CHECK(r.st.complete);
+    CHECK_EQ(r.n, 2);
+    expect(&r, 0, ut(2026, 12, 7, 13, 30), ut(2026, 12, 7, 14, 30), false, "Event 03");
+    expect(&r, 1, ut(2026, 12, 8, 14, 30), ut(2026, 12, 8, 15, 30), false, "Event 04");
+
+    /* the weekly series (Sun, Tue, Thu 23:00 Paris, one hour) across the change to summer time of 2016-03-27 */
+    run_file("real_feed_anonymised.ics", ut(2016, 3, 20, 12, 0), 14, PARIS, &r);
+    CHECK_EQ(r.n, 6);
+    expect(&r, 0, ut(2016, 3, 20, 22, 0), ut(2016, 3, 20, 23, 0), false, "Event 15");
+    expect(&r, 1, ut(2016, 3, 22, 22, 0), ut(2016, 3, 22, 23, 0), false, "Event 15");
+    expect(&r, 2, ut(2016, 3, 24, 22, 0), ut(2016, 3, 24, 23, 0), false, "Event 15");
+    expect(&r, 3, ut(2016, 3, 27, 21, 0), ut(2016, 3, 27, 22, 0), false, "Event 15");
+    expect(&r, 4, ut(2016, 3, 29, 21, 0), ut(2016, 3, 29, 22, 0), false, "Event 15");
+    expect(&r, 5, ut(2016, 3, 31, 21, 0), ut(2016, 3, 31, 22, 0), false, "Event 15");
+
+    /* the end of the series: UNTIL is 2017-04-11T21:00Z, that occurrence is the last one */
+    run_file("real_feed_anonymised.ics", ut(2017, 4, 5, 12, 0), 15, PARIS, &r);
+    CHECK_EQ(r.n, 3);
+    expect(&r, 0, ut(2017, 4, 6, 21, 0), ut(2017, 4, 6, 22, 0), false, "Event 15");
+    expect(&r, 1, ut(2017, 4, 9, 21, 0), ut(2017, 4, 9, 22, 0), false, "Event 15");
+    expect(&r, 2, ut(2017, 4, 11, 21, 0), ut(2017, 4, 11, 22, 0), false, "Event 15");
+
+    /* the same series seen from another zone: the time of day follows Paris, not the board */
+    run_file("real_feed_anonymised.ics", ut(2016, 3, 20, 12, 0), 14, "EST5EDT,M3.2.0,M11.1.0", &r);
+    CHECK_EQ(r.n, 6);
+    expect(&r, 3, ut(2016, 3, 27, 21, 0), ut(2016, 3, 27, 22, 0), false, "Event 15");
+
+    /* a moved occurrence whose master is not in the feed is listed as it stands, once */
+    run_file("real_feed_anonymised.ics", ut(2024, 4, 5, 6, 0), 1, PARIS, &r);
+    CHECK_EQ(r.n, 1);
+    CHECK_EQ(r.ev[0].start, ut(2024, 4, 5, 8, 0));
+    CHECK_EQ(r.ev[0].end, ut(2024, 4, 5, 9, 0));
+
+    /* the all-day event of 2018-04-07 (one day) */
+    run_file("real_feed_anonymised.ics", ut(2018, 4, 6, 12, 0), 3, PARIS, &r);
+    CHECK_EQ(r.n, 1);
+    CHECK(r.ev[0].all_day);
+    CHECK_EQ(r.ev[0].end - r.ev[0].start, 86400);
+}
+
 int main(int argc, char **argv)
 {
     g_dir = argc > 1 ? argv[1] : "fixtures";
@@ -607,6 +660,7 @@ int main(int argc, char **argv)
     test_unsupported();
     test_misc_text();
     test_google_style();
+    test_real_feed();
     test_vtz_rdate();
     test_this_and_future();
     test_bad_input();
@@ -615,7 +669,7 @@ int main(int argc, char **argv)
     test_posix_against_libc();
     test_local_to_utc();
     test_huge();
-    static const char *const fz[] = { "google_style.ics", "misc_text.ics", "tz_dst.ics", "until_count.ics", "moved_occurrence.ics" };
+    static const char *const fz[] = { "google_style.ics", "misc_text.ics", "tz_dst.ics", "until_count.ics", "moved_occurrence.ics", "real_feed_anonymised.ics" };
     for (size_t i = 0; i < sizeof(fz) / sizeof(fz[0]); i++)
         fuzz_one(fz[i]);
     printf("%d checks, %d failed, %u log lines\n", g_checks, g_failed, g_log_lines);
