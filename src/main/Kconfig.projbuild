@@ -37,4 +37,23 @@ menu "EKOS -- UI"
             the layout changes, a press on a switch or the end of the session. The spec leaves this choice open
             ("replace the current screen, or keep the gear alone"): switch it off to keep the widgets on the display.
 
+    config EKOS_LVGL_POOL_PSRAM
+        bool "Keep the LVGL memory pool (64 KB) in PSRAM instead of internal RAM"
+        depends on SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+        default y
+        help
+            LVGL allocates its objects, styles and layout data from one static pool of LV_MEM_SIZE
+            bytes (64 KB here), which is 77 % of the internal .bss. With this option the pool is
+            placed in the .ext_ram.bss section (PSRAM), which gives 64 KB back to the internal heap.
+            The pool is still a plain static array: nothing is allocated at run time and the size
+            stays CONFIG_LV_MEM_SIZE_KILOBYTES. LVGL then reads and writes its objects through the
+            PSRAM cache, which is slower than internal RAM: on the GT911 board the render and layout of
+            the google_calendar screen took 61 to 64 ms in internal RAM and 94 to 96 ms in PSRAM, the
+            clock screen 87 ms in both, and the e-paper flush that follows is 3.9 s either way.
+            Switch it off to put the pool back in internal RAM.
+            LVGL is called from tasks, under lvgl_lock(), not from interrupt handlers (read in the code).
+            The managed LVGL component is not patched: src/CMakeLists.txt defines
+            LV_ATTRIBUTE_LARGE_RAM_ARRAY for it, which the stock lv_mem_core_builtin.c puts in front
+            of its pool.
+
 endmenu
