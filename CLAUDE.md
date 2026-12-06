@@ -654,6 +654,39 @@ Also seen while reading, not changed: `MAX_WIDGETS_QUEUE` is 4 and `widgets_put_
 than 4 widgets can lose some while the manager waits for the LVGL lock (the LVGL task holds it during an e-paper flush,
 which takes seconds). `success_count` stays 0.
 
+## Calendar widgets: `ical`, `calendar_view`, `google_calendar`
+
+- `src/components/ical/` reads a whole iCalendar feed held in memory (pure C, no ESP-IDF call, public header `include/ical.h`
+  says what is understood). One VEVENT or many, folded lines, UTC / floating / `TZID` times (the `VTIMEZONE` blocks of the feed,
+  the zone of the board as the fallback), all-day and multi-day events, `RRULE` (DAILY, WEEKLY, MONTHLY, YEARLY, INTERVAL, COUNT,
+  UNTIL, BYDAY with a rank, BYMONTHDAY, BYMONTH, BYSETPOS, WKST), `RDATE`, `EXDATE`, `RECURRENCE-ID` (moved or cancelled
+  occurrences), `STATUS:CANCELLED`. A rule it does not expand (HOURLY, BYWEEKNO, BYYEARDAY, BYHOUR, a rank in a WEEKLY rule...) leaves
+  the whole series out and says so in the log: never an event on a wrong day. The feed buffer is rewritten in place; the work area is
+  about 20 KB from `malloc()`.
+- Host tests, from anywhere (gcc, cJSON not needed): `sh src/components/ical/tests/host/run.sh` (fixtures with hand-written
+  expectations, a 3.6 MB feed, truncation at every length and random mutations of the fixtures, the POSIX zones against the C library
+  of the host, largest stack frame, all under ASan and UBSan); `sh src/components/ical/tests/host/run.sh diff [cases] [seed]`
+  compares the expansion with python-dateutil and `zoneinfo` on random feeds (needs python-dateutil; 12 000 cases, 0 difference
+  on 2026-12-06). The feeds are synthetic.
+- `widgets/widget_utils/calendar_view.c` is the drawing apple_calendar always had (a frame, the events grouped by day), moved out so
+  that every calendar widget looks the same. `sh src/components/widgets/tests/host/run-view.sh` runs the old drawing (a frozen copy of
+  `apple_calendar.c` of `fca14a7`) and the new one on the same events against a recording stub of LVGL and compares every call: identical.
+  `widgets/widget_utils/calendar_feed.c` holds what `google_calendar` decides outside LVGL and the network (settings, address, the text
+  of each state, what stays on the screen after a failed update); `run-feed.sh` tests it.
+- `google_calendar` (template `google_calendar.json`): settings `ics_url` (type `url`, `secret`, not required: the next step, OAuth2
+  and the Calendar API, will add optional keys to the same `widget_type`), `days_ahead` (default 7), `max_events` (1 to 16, default 16);
+  `update_interval` 1 h. The feed is fetched with `https_get_limited()` (2 MB at most, the buffer is in PSRAM). The address is a secret:
+  never logged, wiped after the request; `webcal://` is read as `https://`. States on the display, never "Loading..." for ever:
+  `No calendar set` (empty address, shown at once), `Time not synced`, `Check the calendar address` (not an address, or the server
+  answered 401, 403, 404, 410), `Calendar unavailable` (no network, server error, feed cut short, no memory), `Calendar too big`,
+  `Not a calendar feed`. After a failed update the events of the last good one that are still on stay on the screen.
+  An event that began before today (several days long, or over midnight) is drawn under today's title.
+- Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 688 bytes (0x2c8920, standard,
+  53.6% of the 6 MB slot free) and 2 938 992 bytes (0x2cd870, GT911, 53.3%); 23 warnings each, none in `ical`, `calendar_view`,
+  `calendar_feed` or `google_calendar`; `src/sdkconfig` only gains `CONFIG_WIDGET_GOOGLE_CALENDAR=y`. All host tests of the tree pass.
+  **Never run on a board**: the real feed, the TLS fetch, the time and memory of a cycle and the look on the e-paper are not measured
+  (see `~/ekos-recovery/google-calendar/REPORT.md`).
+
 ## Known issues
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
