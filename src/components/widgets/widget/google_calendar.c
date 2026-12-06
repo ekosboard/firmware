@@ -26,6 +26,11 @@
 
 static const char *TAG = "WIDGET_GOOGLE_CALENDAR";
 
+/* Internal RAM that must be free before the TLS session (see update_data). Measured on a GT911 board, 2026-12-06: the
+ * handshake with Google takes about 45 KB at its peak; free before it: 73 KB in a normal update cycle, 45 KB while the HTTP
+ * server runs. */
+#define CAL_TLS_INTERNAL_MIN 56000
+
 /* Later (OAuth2 and the Calendar API) this widget_type gets more settings and another source behind the same
  * drawing: the state and the drawing below do not depend on where the events come from. */
 
@@ -122,10 +127,10 @@ static void ical_log(void *user, const char *msg)
 
 static void log_memory(const char *when)
 {
-    ESP_LOGI(TAG, "%s: free heap %u, lowest ever %u, free external %u, largest internal block %u, task stack never below %u bytes free",
-            when, (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
-            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-            (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    ESP_LOGI(TAG, "%s: free internal %u (lowest ever %u, largest block %u), free external %u, task stack never below %u bytes free",
+            when, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
 /* Shows the state `status` after a failed update: the events of the last update that are still on stay; with none
@@ -185,6 +190,20 @@ esp_err_t widget_google_calendar_update_data(void)
     {
         int http = -1, len = 0;
         log_memory("before the request");
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < CAL_TLS_INTERNAL_MIN)
+        {
+            /* A TLS session to Google takes about 45 KB of internal RAM at its peak (measured). While the HTTP server is
+             * up the board has about 45 KB free: the handshake then ends with the heap down to a few hundred bytes, or fails.
+             * Not tried: what is on the screen stays, and the update manager runs this update again when the session ends. */
+            ESP_LOGW(TAG, "not enough internal memory for a TLS session now (%u bytes free, %u needed): update postponed",
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)CAL_TLS_INTERNAL_MIN);
+            if (url != NULL)
+            {
+                memset(url, 0, strlen(url));
+                free(url);
+            }
+            return ESP_FAIL;
+        }
         esp_err_t err = https_get_limited(url, CAL_FEED_BODY_MAX, &body, &http, &len);
         if (url != NULL)
         {
