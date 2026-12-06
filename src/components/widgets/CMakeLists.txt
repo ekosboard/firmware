@@ -69,6 +69,7 @@ idf_component_register(
     "widget_utils/weather_view.c"
     "widget_utils/weather_widget.c"
     "widget_utils/http_button_logic.c"
+    "widget_utils/calendar_view.c"
 
     INCLUDE_DIRS
     "include"

@@ -2,10 +2,10 @@
 #include "widget/apple_calendar.h"
 #include "widget_autogen.h"
 #include "widget_config_list.h"
+#include "calendar_view.h"
 #include "HTTPS_request.h"
 #include "esp_log.h"
 #include "mbedtls/base64.h"
-#include "font.h"
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
@@ -78,166 +78,16 @@ static int build_report_body(char *out_buf, size_t out_buf_len, int days_ahead)
             start_str, end_str);
 }
 
-/* Formate une date pour l'en-tête de section : "Lundi 18 juin" */
-static void format_day_header(time_t t, char *out_buf, size_t out_buf_len)
+/* Le dessin est celui de calendar_view.c (partagé avec les autres widgets calendrier). */
+static void get_item(const void *ctx, int index, calendar_view_item_t *out)
 {
-    struct tm *tm_local = localtime(&t);
-    strftime(out_buf, out_buf_len, "%A %d %B", tm_local);
-    // Capitalise la première lettre (strftime renvoie en minuscules sur Newlib)
-    if (out_buf[0] >= 'a' && out_buf[0] <= 'z')
-        out_buf[0] -= 32;
-}
-
-/* Formate une heure "HH:MM\nHH:MM" (début\nfin) ou "" si all_day. */
-static void format_event_hours(const caldav_event_t *ev, char *out_buf, size_t out_buf_len)
-{
-    if (ev->all_day)
-    {
-        out_buf[0] = '\0';
-        return;
-    }
-    struct tm *tm_start = localtime(&ev->dtstart);
-    char start[6], end_s[6];
-    strftime(start, sizeof(start), "%H:%M", tm_start);
-    struct tm *tm_end = localtime(&ev->dtend);
-    strftime(end_s, sizeof(end_s), "%H:%M", tm_end);
-    snprintf(out_buf, out_buf_len, "%s\n%s", start, end_s);
-}
-
-/* Compare deux time_t pour vérifier s'ils tombent le même jour calendaire. */
-static bool same_day(time_t a, time_t b)
-{
-    struct tm ta, tb;
-    localtime_r(&a, &ta);
-    localtime_r(&b, &tb);
-    return ta.tm_year == tb.tm_year &&
-        ta.tm_mon  == tb.tm_mon  &&
-        ta.tm_mday == tb.tm_mday;
-}
-
-// ----------------------------------------------------------------------------
-// Rendu LVGL
-// ----------------------------------------------------------------------------
-
-/* Construit l'arbre LVGL à partir des événements stockés dans child.
- * Appelé par draw() et aussi après update_data() pour rafraîchir l'affichage. */
-static void render_events(lv_obj_t *parent, apple_calendar_t *child)
-{
-    // Nettoie les enfants existants sans supprimer le container parent
-    lv_obj_clean(parent);
-
-    if (child->event_count == 0)
-    {
-        lv_obj_t *lbl = lv_label_create(parent);
-        lv_label_set_text(lbl, "No upcoming events");
-        lv_obj_set_style_text_font(lbl, &roboto_reg_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-        return;
-    }
-
-    time_t current_day = 0; // sentinelle "pas encore de jour en cours"
-
-    for (int i = 0; i < child->event_count; i++)
-    {
-        const caldav_event_t *ev = &child->events[i];
-
-        /* --- En-tête de jour si on change de journée --- */
-        if (!same_day(current_day, ev->dtstart))
-        {
-            current_day = ev->dtstart;
-
-            char day_str[48];
-            format_day_header(current_day, day_str, sizeof(day_str));
-
-            lv_obj_t *day_container = lv_obj_create(parent);
-            lv_obj_set_width(day_container, LV_PCT(100));
-            lv_obj_set_height(day_container, LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_all(day_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_bottom(day_container, 6, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_margin_all(day_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_bg_opa(day_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(day_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_radius(day_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_layout(day_container, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_flex_flow(day_container, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-            lv_obj_t *day_title = lv_label_create(day_container);
-            lv_label_set_text(day_title, day_str);
-            lv_obj_set_style_text_font(day_title, &roboto_bold_24, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_bottom(day_title, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-            /* Events container sous ce titre de jour */
-            lv_obj_t *events_container = lv_obj_create(day_container);
-            lv_obj_set_width(events_container, LV_PCT(100));
-            lv_obj_set_height(events_container, LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_all(events_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_row(events_container, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_margin_all(events_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_bg_opa(events_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(events_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_radius(events_container, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_layout(events_container, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_flex_flow(events_container, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-            /* On va ajouter les event_rows à events_container.
-             * Pour ça on continue la boucle avec `parent` temporairement
-             * pointé sur events_container — mais on ne peut pas modifier
-             * `parent` en cours de boucle proprement sans un second pointeur.
-             * Solution : on utilise une boucle interne sur tous les events
-             * du même jour, puis on avance i en conséquence. */
-            int j = i;
-            while (j < child->event_count && same_day(ev->dtstart, child->events[j].dtstart))
-            {
-                const caldav_event_t *ev_j = &child->events[j];
-
-                lv_obj_t *event_row = lv_obj_create(events_container);
-                lv_obj_set_width(event_row, LV_PCT(100));
-                lv_obj_set_height(event_row, LV_SIZE_CONTENT);
-                lv_obj_set_style_pad_all(event_row, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_pad_left(event_row, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_pad_right(event_row, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_pad_top(event_row, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_pad_bottom(event_row, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_margin_all(event_row, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_bg_opa(event_row, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_color(event_row, lv_color_hex(0xff000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_width(event_row, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_side(event_row, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_opa(event_row, LV_OPA_30, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_radius(event_row, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_layout(event_row, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_flex_flow(event_row, LV_FLEX_FLOW_ROW, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_flex_align(event_row,
-                        LV_FLEX_ALIGN_SPACE_BETWEEN,
-                        LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-
-                /* Heures (colonne gauche) */
-                char hours_str[16];
-                format_event_hours(ev_j, hours_str, sizeof(hours_str));
-
-                if (hours_str[0] != '\0')
-                {
-                    lv_obj_t *lbl_hours = lv_label_create(event_row);
-                    lv_label_set_text(lbl_hours, hours_str);
-                    lv_obj_set_style_text_font(lbl_hours, &roboto_reg_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-                    lv_obj_set_width(lbl_hours, 80); // largeur fixe pour aligner les titres
-                }
-
-                /* Titre de l'événement (colonne droite) */
-                lv_obj_t *lbl_summary = lv_label_create(event_row);
-                lv_label_set_text(lbl_summary, ev_j->summary[0] ? ev_j->summary : "(untitled)");
-                lv_obj_set_style_text_font(lbl_summary, &roboto_bold_22, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_flex_grow(lbl_summary, 1);
-                lv_label_set_long_mode(lbl_summary, LV_LABEL_LONG_DOT);
-
-                j++;
-            }
-
-            /* La boucle externe reprend à j (premier event du jour suivant).
-             * On décrémente pour compenser le i++ de la boucle for. */
-            i = j - 1;
-        }
-    }
+    const apple_calendar_t *child = ctx;
+    const caldav_event_t *ev = &child->events[index];
+    out->dtstart = ev->dtstart;
+    out->dtend = ev->dtend;
+    out->all_day = ev->all_day;
+    out->day = ev->dtstart;
+    out->summary = ev->summary;
 }
 
 // ----------------------------------------------------------------------------
@@ -254,36 +104,8 @@ esp_err_t widget_apple_calendar_draw(lv_obj_t *screen)
     memset(&child, 0, sizeof(apple_calendar_t));
     widget->child = &child;
 
-    widget->lv_obj = lv_obj_create(screen);
-    lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
-    lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
-    lv_obj_set_style_pad_all(widget->lv_obj, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(widget->lv_obj, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_color(widget->lv_obj, lv_color_hex(0xff000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_opa(widget->lv_obj, LV_OPA_30, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(widget->lv_obj, 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_side(widget->lv_obj, LV_BORDER_SIDE_RIGHT | LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_layout(widget->lv_obj, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_flex_flow(widget->lv_obj, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    child.container_content = lv_obj_create(widget->lv_obj);
-    lv_obj_set_width(child.container_content, LV_PCT(100));
-    lv_obj_set_flex_grow(child.container_content, 1);
-    lv_obj_set_style_pad_all(child.container_content, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_row(child.container_content, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_margin_all(child.container_content, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(child.container_content, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(child.container_content, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(child.container_content, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_layout(child.container_content, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_flex_flow(child.container_content, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
-
     // Affichage initial vide (les données arrivent via update_data)
-    lv_obj_t *lbl_loading = lv_label_create(child.container_content);
-    lv_label_set_text(lbl_loading, "Loading...");
-    lv_obj_set_style_text_font(lbl_loading, &roboto_reg_18, LV_PART_MAIN | LV_STATE_DEFAULT);
-
+    calendar_view_create(screen, widget, &child.container_content, "Loading...");
 
     return ESP_OK;
 }
@@ -436,6 +258,6 @@ esp_err_t widget_apple_calendar_update_data(void)
     }
 
     /* --- Redraw LVGL --- */
-    render_events(child->container_content, child);
+    calendar_view_render(child->container_content, child->event_count, get_item, child);
     return ESP_OK;
 }
