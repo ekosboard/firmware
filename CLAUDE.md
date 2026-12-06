@@ -702,6 +702,32 @@ which takes seconds). `success_count` stays 0.
 - Not done on a board: a timer wake update (only boot and end-of-session updates were seen), the standard variant, the other two sizes
   (M, S), a calendar with a lot of events near the 2 MB cap, an event moved or cancelled in Google (the probe only saw a new one).
 
+## LVGL memory pool in PSRAM (`CONFIG_EKOS_LVGL_POOL_PSRAM`)
+
+LVGL allocates from one static pool of `CONFIG_LV_MEM_SIZE_KILOBYTES` (64 KB), `work_mem_int` in `lv_mem_core_builtin.c`: 77 % of the
+internal `.bss`. `CONFIG_EKOS_LVGL_POOL_PSRAM` (`main/Kconfig.projbuild`, default on) moves it to `.ext_ram.bss.lvgl_pool` (PSRAM)
+without touching the managed `lvgl` component: `src/CMakeLists.txt` defines `LV_ATTRIBUTE_LARGE_RAM_ARRAY` for the `lvgl__lvgl` target
+(it has to come after `project()`: the component is unknown while the `CMakeLists.txt` of ours run). The option is a plain static
+array, nothing is allocated at run time.
+
+Measured on 2026-12-06 on the desk GT911 board (A = pool in internal RAM, B = in PSRAM, same tree, temporary instrumentation that is
+not in the repo; report `~/ekos-recovery/lvgl-pool/REPORT.md` on m2):
+
+- Static internal RAM (DIRAM) 192 857 to 127 321 bytes (GT911), 192 421 to 126 885 (standard); PSRAM static +65 536. `ekos.bin` unchanged.
+- Free internal heap with the HTTP server up (config window): 52 to 53 KB to 117 KB (`GET config/diagnostic` `heap_internal_free`:
+  52 019 to 120 943 with the clean image). Wi-Fi on, no HTTP: 68.8 to 133.4 KB. Timer wake, Wi-Fi off: 131 to 195 KB.
+- The Google TLS handshake needs 44.7 KB (A) and 45.2 KB (B) of internal RAM (A: 68.6 KB free before the request, 23.9 KB at the lowest; B: 106.3 and
+  61.2). With the pool in internal RAM `google_calendar` postpones its update in a config session (41 KB free < 56 000, seen); with
+  the pool in PSRAM it runs in the session (seen, window after an OTA, download 2.1 s, read 33 ms, draw 54 ms, same as A outside a session).
+- Render and layout of a full screen (`lv_timer_handler` minus the flush callback), 6 to 8 samples each: screen 0 (clock, indoor
+  climate, battery) 87 ms in A and 87.5 ms in B; screen 1 (google_calendar L) 61 to 64 ms in A, 94 to 96 ms in B (+50 %, +33 ms).
+  The e-paper flush is 3.9 s and does not change, so the whole `lv_timer_handler` goes from about 3.92 s to 3.96 s. The widgets' own
+  `update_data_function` is unchanged (clock 2 to 5 ms, indoor climate 183 ms, google_calendar draw 55 and 54 ms).
+- LVGL pool use never went above 23.6 KB (28.8 KB once, in a press session) of the 62 KB, so the pool could be made smaller. Not
+  measured with every widget.
+- Soaks: A 42 min and B 37 min, clock every 5 minutes (8 and 9 timer wakes), B with a press session at the end: no panic, no watchdog,
+  no `Flush timeout`, no LVGL memory message.
+
 ## Known issues
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
