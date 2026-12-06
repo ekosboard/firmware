@@ -70,6 +70,7 @@ idf_component_register(
     "widget_utils/weather_widget.c"
     "widget_utils/http_button_logic.c"
     "widget_utils/calendar_view.c"
+    "widget_utils/calendar_feed.c"
 
     INCLUDE_DIRS
     "include"
@@ -84,6 +85,7 @@ idf_component_register(
     screen_manager
     data_providers
     caldav
+    ical
     nvs_flash
     HTTPS_request
 )

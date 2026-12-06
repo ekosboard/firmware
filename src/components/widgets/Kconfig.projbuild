@@ -20,6 +20,10 @@ menu "EKOS -- Widgets"
         bool "Enable Foobar Widget"
         default y
 
+    config WIDGET_GOOGLE_CALENDAR
+        bool "Enable Google Calendar Widget"
+        default y
+
     config WIDGET_HTTP_BUTTON
         bool "Enable Http Button Widget"
         default y
