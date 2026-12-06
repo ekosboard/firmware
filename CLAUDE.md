@@ -681,11 +681,26 @@ which takes seconds). `success_count` stays 0.
   answered 401, 403, 404, 410), `Calendar unavailable` (no network, server error, feed cut short, no memory), `Calendar too big`,
   `Not a calendar feed`. After a failed update the events of the last good one that are still on stay on the screen.
   An event that began before today (several days long, or over midnight) is drawn under today's title.
-- Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 688 bytes (0x2c8920, standard,
-  53.6% of the 6 MB slot free) and 2 938 992 bytes (0x2cd870, GT911, 53.3%); 23 warnings each, none in `ical`, `calendar_view`,
-  `calendar_feed` or `google_calendar`; `src/sdkconfig` only gains `CONFIG_WIDGET_GOOGLE_CALENDAR=y`. All host tests of the tree pass.
-  **Never run on a board**: the real feed, the TLS fetch, the time and memory of a cycle and the look on the e-paper are not measured
-  (see `~/ekos-recovery/google-calendar/REPORT.md`).
+- Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 224 bytes (0x2c8750, standard,
+  53.6% of the 6 MB slot free) and 2 938 512 bytes (0x2cd690, GT911, 53.3%); 19 distinct warnings each, none in `ical`,
+  `calendar_view`, `calendar_feed` or `google_calendar`; the builds do not rewrite `src/sdkconfig`. All host tests of the tree pass.
+- Seen on the desk GT911 board on 2026-12-06 (auth disabled, real Google "secret address in iCal format", widget on screen 1,
+  images installed with `flash_window.py`): the feed is 26 KB (23 to 24 events), Google accepts `Accept: application/json` (HTTP 200,
+  `text/calendar`), the events on the screen are the ones of the feed (the maintainer compared with Google Calendar on a phone: "looks
+  right"); an event created in Google at 13:36 was in the feed at the first poll, 53 s later at most. A normal update cycle: download
+  2.0 to 2.6 s, read 32 ms, draw 55 ms; internal RAM free 72.9 KB before the request and 28.3 KB at the lowest of the handshake (about
+  45 KB used at the peak), PSRAM 8.2 MB free, 6.0 MB during the request (the 2 MB buffer), task stack never below 3.6 KB free.
+- TLS to Google needs two things. (1) `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y` in `src/sdkconfig` (+ about 700 bytes of
+  heap): `calendar.google.com` sends GTS Root R4 cross-signed by GlobalSign, and without it the handshake ended with `No matching trusted
+  root certificate found` (seen; the option selects `MBEDTLS_X509_TRUSTED_CERT_CALLBACK`). (2) About 45 KB of INTERNAL RAM at the peak
+  (`MBEDTLS_INTERNAL_MEM_ALLOC`, 16 KB in + 4 KB out buffers): while the HTTP server runs (config session) the board has only about 45 KB
+  free, and the handshake failed (`mbedtls_ssl_handshake returned -0x008D`, PSA insufficient memory, 3 tries of 4) with the heap down
+  to 440 bytes. The widget therefore postpones its update below 56 000 bytes of free internal RAM (`CAL_TLS_INTERNAL_MIN`): nothing is
+  drawn, the update manager runs it again when the session ends (seen: 20 s after `config/complete`, success). Not checked: other
+  TLS widgets in a config session (none failed in the logs kept since 2026-12-03), `MBEDTLS_EXTERNAL_MEM_ALLOC` or
+  `MBEDTLS_DYNAMIC_BUFFER` as a general fix (a global choice, not tried).
+- Not done on a board: a timer wake update (only boot and end-of-session updates were seen), the standard variant, the other two sizes
+  (M, S), a calendar with a lot of events near the 2 MB cap, an event moved or cancelled in Google (the probe only saw a new one).
 
 ## Known issues
 
