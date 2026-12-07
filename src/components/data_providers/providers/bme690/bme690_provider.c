@@ -26,11 +26,16 @@ static struct bme69x_dev        s_dev;
 static struct bme69x_conf       s_conf;
 static i2c_master_dev_handle_t  s_i2c_dev = NULL;
 
-// Gas channel: one forced measurement heats the plate to 320 C for 150 ms (the usual setting of the Bosch
-// examples). The gas resistance is a raw value in ohms, not an air quality index: the widget turns it into a
+// Gas channel: one forced measurement heats the plate (CONFIG_PROVIDER_BME690_HEATR_TEMP_C for
+// CONFIG_PROVIDER_BME690_HEATR_DUR_MS, 320 C and 2 s by default). 150 ms, the setting of the Bosch examples, is
+// too short for one reading every 5 min: the sensor is cold at each reading and sits at the floor of its
+// converter. The gas resistance is a raw value in ohms, not an air quality index: the widget turns it into a
 // RELATIVE level (components/widgets/widget_utils/air_quality.c). The heater runs only during a reading.
-#define BME690_HEATR_TEMP_C     320
-#define BME690_HEATR_DUR_MS     150
+#define BME690_HEATR_TEMP_C     CONFIG_PROVIDER_BME690_HEATR_TEMP_C
+#define BME690_HEATR_DUR_MS     CONFIG_PROVIDER_BME690_HEATR_DUR_MS
+/* One number that names the heater profile, given with every reading so that a consumer can tell when the scale of
+ * the gas resistance changed (float: exact up to 2^24, 400 * 10000 + 4000 fits). */
+#define BME690_GAS_PROFILE_ID   ((float)(BME690_HEATR_TEMP_C * 10000 + BME690_HEATR_DUR_MS))
 
 // Plausible readings. Anything outside is a bus or formula problem, never shown as a measure.
 #define BME690_T_MIN_C      (-40.0f)
@@ -253,11 +258,12 @@ static esp_err_t bme690_provider_read(provider_data_t *out)
             data.temperature, data.humidity, pressure_hpa, data.gas_resistance, gas_valid);
 
     out->status = PROVIDER_STATUS_OK;
-    out->count  = 4;
+    out->count  = 5;
     set_float(&out->values[0], "temperature", data.temperature);
     set_float(&out->values[1], "humidity",    data.humidity);
     set_float(&out->values[2], "pressure",    pressure_hpa);
     set_float(&out->values[3], "gas_resistance", gas_valid ? data.gas_resistance : 0.0f);
+    set_float(&out->values[4], "gas_profile", BME690_GAS_PROFILE_ID);
     return ESP_OK;
 }
 

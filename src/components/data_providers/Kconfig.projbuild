@@ -206,6 +206,28 @@ menu "EKOS -- Data Providers"
             Exposes: temperature (float), humidity (float),
                      pressure (float). No gas measurement (heater off).
 
+    config PROVIDER_BME690_HEATR_TEMP_C
+        int "BME690 gas heater: plate temperature (deg C)"
+        depends on PROVIDER_BME690
+        default 320
+        range 200 400
+        help
+            Plate temperature of the gas measurement. 320 is the usual value of the Bosch examples.
+
+    config PROVIDER_BME690_HEATR_DUR_MS
+        int "BME690 gas heater: heating time of one reading (ms)"
+        depends on PROVIDER_BME690
+        default 2000
+        range 20 4000
+        help
+            How long the plate is heated before the resistance is read. With 150 ms (the Bosch example) the
+            sensor, read once every 5 min, sits at the floor of its converter (5685 ohm, the reading is
+            saturated and is not given): measured on the desk board on 2026-12-07. One second or more reads
+            well above it. The heater draws about 11.6 mA while on.
+            Changing this value changes the scale of the gas resistance: the air baseline kept in NVS is
+            dropped at the first reading with another profile (the air level shows "not ready" until a new
+            baseline has been observed).
+
     config PROVIDER_BME680
         bool "Enable BME680 Provider (I2C)"
         default n

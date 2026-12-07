@@ -320,11 +320,12 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
  * compiled in, or no chip answered at boot); CLIMATE_SENSOR_ERROR when one is there but did not give a
  * reading. *has_gas tells whether the chosen sensor has a gas channel; *gas is 0 when the gas value is not
  * valid. */
-static climate_state_t ic_read_sensor(float *t, float *h, float *p, float *gas, bool *has_gas, const char **source)
+static climate_state_t ic_read_sensor(float *t, float *h, float *p, float *gas, float *gas_profile, bool *has_gas, const char **source)
 {
     climate_state_t result = CLIMATE_NO_SENSOR;
     *has_gas = false;
     *gas = 0.0f;
+    *gas_profile = 0.0f;
     *source = NULL;
 
     for (size_t i = 0; i < SOURCE_COUNT; i++)
@@ -348,6 +349,8 @@ static climate_state_t ic_read_sensor(float *t, float *h, float *p, float *gas, 
             return result;
         if (SOURCE_HAS_GAS[i] && provider_data_get_float(data, "gas_resistance", gas) != ESP_OK)
             *gas = 0.0f;
+        if (SOURCE_HAS_GAS[i] && provider_data_get_float(data, "gas_profile", gas_profile) != ESP_OK)
+            *gas_profile = 0.0f;                        /* a provider that does not name its profile: one scale only */
         return CLIMATE_OK;
     }
     return result;
@@ -358,12 +361,13 @@ static climate_state_t ic_read_sensor(float *t, float *h, float *p, float *gas, 
 
 #define AIR_NVS_NAMESPACE       "air_rel"
 #define AIR_NVS_KEY             "state"
-#define AIR_NVS_VERSION         1
+#define AIR_NVS_VERSION         2
 
 typedef struct {
     uint32_t    version;
     float       baseline_ohm;
     uint32_t    span_s;
+    float       profile;        /* heater profile of the provider when the baseline was kept (0: none named) */
 } air_blob_t;
 
 static air_state_t  s_air;
@@ -371,6 +375,7 @@ static bool         s_air_started;
 static float        s_air_saved_baseline;
 static uint32_t     s_air_saved_span;
 static int64_t      s_air_last_us;
+static float        s_air_profile;      /* heater profile behind the baseline */
 
 static void air_load(void)
 {
@@ -384,6 +389,7 @@ static void air_load(void)
         nvs_close(handle);
     }
     air_relative_init(&s_air, blob.baseline_ohm, blob.span_s);
+    s_air_profile = blob.profile;
     s_air_saved_baseline = s_air.baseline_ohm;
     s_air_saved_span = s_air.baseline_span_s;
     s_air_started = true;
@@ -396,7 +402,8 @@ static void air_save_if_needed(void)
     if (!air_relative_should_save(&s_air, s_air_saved_baseline, s_air_saved_span))
         return;
 
-    air_blob_t blob = { .version = AIR_NVS_VERSION, .baseline_ohm = s_air.baseline_ohm, .span_s = s_air.baseline_span_s };
+    air_blob_t blob = { .version = AIR_NVS_VERSION, .baseline_ohm = s_air.baseline_ohm, .span_s = s_air.baseline_span_s,
+                        .profile = s_air_profile };
     nvs_handle_t handle;
     if (nvs_open(AIR_NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK)
         return;
@@ -408,12 +415,24 @@ static void air_save_if_needed(void)
     nvs_close(handle);
 }
 
-static air_level_t air_feed(float gas_ohm)
+static air_level_t air_feed(float gas_ohm, float profile)
 {
     if (!s_air_started)
         air_load();
     if (!(gas_ohm > 0.0f))
         return AIR_NOT_READY;
+
+    /* The scale of the gas resistance depends on the heater profile (150 ms reads 6 kohm, 2 s reads 40 kohm): a
+     * baseline kept with another profile says nothing about this one. Start again: the level shows "not ready"
+     * (never a wrong value) until the baseline has been observed long enough. */
+    if (profile != s_air_profile)
+    {
+        ESP_LOGW(TAG, "air (relative): heater profile %.0f, the baseline was kept with %.0f: starting again", profile, s_air_profile);
+        air_relative_init(&s_air, 0.0f, 0);
+        s_air_profile = profile;
+        s_air_saved_baseline = 0.0f;
+        s_air_saved_span = 0;
+    }
 
     int64_t now_us = esp_timer_get_time();
     int64_t dt_s = (s_air_last_us != 0) ? (now_us - s_air_last_us) / 1000000 : 0;
@@ -434,12 +453,12 @@ static air_level_t air_feed(float gas_ohm)
 /* Reads the sensor and the system time, then shows them. Under the LVGL lock, widget drawn. */
 static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
 {
-    float t = 0.0f, h = 0.0f, p = 0.0f, gas = 0.0f;
+    float t = 0.0f, h = 0.0f, p = 0.0f, gas = 0.0f, gas_profile = 0.0f;
     bool has_gas = false;
     const char *source = NULL;
-    climate_state_t state = ic_read_sensor(&t, &h, &p, &gas, &has_gas, &source);
+    climate_state_t state = ic_read_sensor(&t, &h, &p, &gas, &gas_profile, &has_gas, &source);
 
-    air_level_t air = (state == CLIMATE_OK && has_gas) ? air_feed(gas) : AIR_NOT_READY;
+    air_level_t air = (state == CLIMATE_OK && has_gas) ? air_feed(gas, gas_profile) : AIR_NOT_READY;
 
     bool time_valid = widget_schedule_time_is_synced();
     time_t shown = widget_schedule_display_time();          /* same rule and same reading as the clock's */
