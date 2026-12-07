@@ -19,9 +19,10 @@
 /*
  * Indoor climate widget: temperature, humidity, pressure and a relative air level from the sensor on the
  * board. Layout and positions follow the design (design/SPEC.md 8.2, design/round4/elements.json): three
- * classes (S 200x160, M 400x240, L 400x320 with the air band, which needs a gas channel), the largest one
- * whose reference size fits in the box; everything is anchored to the top-left corner of the widget (the
- * right-hand items to the right edge), nothing is scaled. No setting: metric units only.
+ * classes (S 200x160, M 400x240, L 400x320), the largest one whose reference size fits in the box; the top
+ * part is anchored to the top-left corner of the widget (the right-hand items to the right edge), the air band
+ * to the bottom of the box, nothing is scaled. The air band is in all three classes, and in none when the
+ * sensor has no gas channel. No setting: metric units only.
  *
  * Two halves, so that the look can change without touching the logic:
  *   - DATA   : climate_model.c (what to show, as strings), air_quality.c (the relative air level), the
@@ -96,6 +97,25 @@ static lv_obj_t *ic_new_label(lv_obj_t *parent)
     return label;
 }
 
+/* Hatching of the calibrating state: bars of 2 px every 4 px, as an 8x8 1-bit image tiled over the segment.
+ * Palette: index 0 transparent, index 1 black; each row 0xCC = black, black, clear, clear, black, black, clear, clear. */
+static const uint8_t HATCH_MAP[] = {
+    0x00, 0x00, 0x00, 0x00,     /* palette 0: transparent (B, G, R, A) */
+    0x00, 0x00, 0x00, 0xFF,     /* palette 1: opaque black */
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+};
+#define HATCH_TILE      8
+
+static const lv_image_dsc_t HATCH_IMAGE = {
+    .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_I1, .flags = 0, .w = HATCH_TILE, .h = HATCH_TILE,
+                .stride = 1 },
+    .data_size = sizeof(HATCH_MAP),
+    .data = HATCH_MAP,
+};
+
+#define SEG_BORDER      2       /* frame of an empty segment */
+#define HATCH_MARGIN    2       /* clear px between the frame and the first bar, and before the frame at the end */
+
 static lv_obj_t *ic_new_bar(lv_obj_t *parent)
 {
     lv_obj_t *bar = lv_obj_create(parent);
@@ -147,7 +167,16 @@ static void ic_build(lv_obj_t *screen, widget_t *widget, indoor_climate_t *c)
         c->air_seg[i] = ic_new_bar(widget->lv_obj);
         lv_obj_set_style_border_color(c->air_seg[i], lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_border_opa(c->air_seg[i], LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_size(c->air_seg[i], 86, 12);
+        lv_obj_set_style_border_width(c->air_seg[i], SEG_BORDER, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+        /* hatching: a child inside the frame, transparent, with the tiled image as background */
+        c->air_hatch[i] = lv_obj_create(c->air_seg[i]);
+        lv_obj_remove_style_all(c->air_hatch[i]);
+        lv_obj_remove_flag(c->air_hatch[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(c->air_hatch[i], LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_image_src(c->air_hatch[i], &HATCH_IMAGE, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_image_tiled(c->air_hatch[i], true, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_add_flag(c->air_hatch[i], LV_OBJ_FLAG_HIDDEN);
     }
 
     ic_set_text(c->hum_label, "Humidity");
@@ -155,12 +184,71 @@ static void ic_build(lv_obj_t *screen, widget_t *widget, indoor_climate_t *c)
     ic_set_text(c->air_label, "Air quality");
 }
 
-/* Class, positions, fonts, strings. Under the LVGL lock. */
-static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t *v, bool has_gas)
+/* One segment of the air band: full (a level reached), frame (empty), or frame + hatching (calibrating). */
+static void ic_style_segment(indoor_climate_t *c, int i, const climate_rect_t *r, bool filled, bool hatched)
 {
-    climate_class_t cls = climate_model_class(widget->width, widget->height, has_gas);
+    lv_obj_set_pos(c->air_seg[i], r->x, r->y);
+    lv_obj_set_size(c->air_seg[i], r->w, r->h);
+    lv_obj_set_style_bg_opa(c->air_seg[i], filled ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(c->air_seg[i], filled ? 0 : SEG_BORDER, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    ic_set_hidden(c->air_hatch[i], !hatched);
+    if (hatched)
+    {
+        /* inside the frame: HATCH_MARGIN clear px, then a 2 px bar every 4 px, the last bar ending at least
+         * HATCH_MARGIN px before the frame; the bars fill the inside from top to bottom */
+        int32_t inner_w = r->w - 2 * SEG_BORDER;
+        int32_t avail = inner_w - 2 * HATCH_MARGIN;
+        int32_t bars = (avail + 2) / 4;
+        if (bars < 1)
+            bars = 1;
+        lv_obj_set_pos(c->air_hatch[i], HATCH_MARGIN, 0);
+        lv_obj_set_size(c->air_hatch[i], 4 * (bars - 1) + 2, r->h - 2 * SEG_BORDER);
+    }
+}
+
+/* The air band, anchored to the bottom of the box (positions: climate_model_air_layout). */
+static void ic_apply_air_band(indoor_climate_t *c, climate_class_t cls, const climate_view_t *v, int32_t width, int32_t height)
+{
+    bool band = (v->air_state != CLIMATE_AIR_NONE);
+    climate_air_layout_t l;
+    climate_model_air_layout(cls, width, height, &l);
+
+    ic_set_hidden(c->air_rule, !band || !l.has_rule);
+    ic_set_hidden(c->air_label, !band || !l.has_label);
+    ic_set_hidden(c->air_word, !band);
+    for (int i = 0; i < 4; i++)
+        ic_set_hidden(c->air_seg[i], !band);
+    if (!band)
+        return;
+
+    if (l.has_rule)
+    {
+        lv_obj_set_size(c->air_rule, l.rule.w, l.rule.h);
+        lv_obj_set_pos(c->air_rule, l.rule.x, l.rule.y);
+    }
+    if (l.has_label)
+        ic_place(c->air_label, &roboto_reg_18, false, l.label_x, l.label_y);
+
+    ic_set_text(c->air_word, v->air_word);
+    if (cls == CLIMATE_CLASS_S)
+        ic_place(c->air_word, &roboto_bold_18, l.word_right, l.word_inset, l.word_y);
+    else
+        ic_place(c->air_word, &roboto_bold_22, l.word_right, l.word_inset, l.word_y);
+
+    for (int i = 0; i < 4; i++)
+    {
+        bool filled = (v->air_state == CLIMATE_AIR_LEVEL && i < v->air_filled);
+        ic_style_segment(c, i, &l.seg[i], filled, v->air_state == CLIMATE_AIR_CALIBRATING);
+    }
+}
+
+/* Class, positions, fonts, strings. Under the LVGL lock. */
+static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t *v)
+{
+    climate_class_t cls = climate_model_class(widget->width, widget->height);
     bool big = (cls != CLIMATE_CLASS_S);
-    bool band = (cls == CLIMATE_CLASS_L);
+    climate_top_layout_t top = climate_model_top_layout(cls);
 
     lv_obj_set_size(c->rule, widget->width - 32, 2);                    /* 16 px from the left and right edges */
     lv_obj_align(c->rule, LV_ALIGN_TOP_LEFT, 16, 44);
@@ -181,68 +269,48 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
     ic_set_hidden(c->hum, !big && !v->valid);
     ic_set_hidden(c->press, !big && !v->valid);
 
-    ic_set_hidden(c->air_rule, !band);
-    ic_set_hidden(c->air_label, !band);
-    ic_set_hidden(c->air_word, !band);
-    for (int i = 0; i < 4; i++)
-        ic_set_hidden(c->air_seg[i], !band);
+    ic_apply_air_band(c, cls, v, widget->width, widget->height);
 
     if (!big)
     {
         /* S: one big value, one line under it */
-        ic_place(c->temp, &roboto_bold_64, false, 13, 45);
+        ic_place(c->temp, &roboto_bold_64, false, 13, top.temp_y);
         if (v->valid)
         {
-            ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_28, &roboto_bold_64, v->temperature, 13, 6, 53);
+            ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_28, &roboto_bold_64, v->temperature, 13, 6, top.temp_unit_y);
 
             char text[16];
             snprintf(text, sizeof(text), "%s %%", v->humidity);
             ic_set_text(c->hum, text);
-            ic_place(c->hum, &roboto_reg_18, false, 15, 124);
+            ic_place(c->hum, &roboto_reg_18, false, 15, top.row_y);
             snprintf(text, sizeof(text), "%s hPa", v->pressure);
             ic_set_text(c->press, text);
-            ic_place(c->press, &roboto_reg_18, true, 14, 124);
+            ic_place(c->press, &roboto_reg_18, true, 14, top.row_y);
         }
         else
         {
             ic_set_text(c->nodata, CLIMATE_NODATA);
-            ic_place(c->nodata, &roboto_reg_18, false, 15, 124);
+            ic_place(c->nodata, &roboto_reg_18, false, 15, top.row_y);
         }
         return;
     }
 
     /* M and L: three measures */
-    ic_place(c->temp, &roboto_bold_96, false, 12, 41);
+    ic_place(c->temp, &roboto_bold_96, false, 12, top.temp_y);
     if (v->valid)
-        ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_48, &roboto_bold_96, v->temperature, 12, 8, 52);
+        ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_48, &roboto_bold_96, v->temperature, 12, 8, top.temp_unit_y);
 
-    ic_place(c->hum_label, &roboto_reg_18, false, 15, 155);
-    ic_place(c->press_label, &roboto_reg_18, false, 207, 155);
+    ic_place(c->hum_label, &roboto_reg_18, false, 15, top.row_label_y);
+    ic_place(c->press_label, &roboto_reg_18, false, 207, top.row_label_y);
 
     ic_set_text(c->hum, v->humidity);
-    ic_place(c->hum, &roboto_bold_48, false, 14, 174);
+    ic_place(c->hum, &roboto_bold_48, false, 14, top.row_y);
     ic_set_text(c->press, v->pressure);
-    ic_place(c->press, &roboto_bold_48, false, 206, 174);
+    ic_place(c->press, &roboto_bold_48, false, 206, top.row_y);
     if (v->valid)
     {
-        ic_place_unit(c->hum_unit, "%", &roboto_reg_28, &roboto_bold_48, v->humidity, 14, 6, 194);
-        ic_place_unit(c->press_unit, "hPa", &roboto_reg_22, &roboto_bold_48, v->pressure, 206, 6, 199);
-    }
-
-    if (band)
-    {
-        lv_obj_set_size(c->air_rule, widget->width - 32, 2);
-        lv_obj_align(c->air_rule, LV_ALIGN_TOP_LEFT, 16, 240);
-        ic_place(c->air_label, &roboto_reg_18, false, 16, 257);
-        ic_set_text(c->air_word, v->air_word);
-        ic_place(c->air_word, &roboto_bold_22, true, 15, 255);
-        for (int i = 0; i < 4; i++)
-        {
-            bool filled = (i < v->air_level);
-            lv_obj_align(c->air_seg[i], LV_ALIGN_TOP_LEFT, 16 + 94 * i, 290);
-            lv_obj_set_style_bg_opa(c->air_seg[i], filled ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(c->air_seg[i], filled ? 0 : 2, LV_PART_MAIN | LV_STATE_DEFAULT);
-        }
+        ic_place_unit(c->hum_unit, "%", &roboto_reg_28, &roboto_bold_48, v->humidity, 14, 6, top.hum_unit_y);
+        ic_place_unit(c->press_unit, "hPa", &roboto_reg_22, &roboto_bold_48, v->pressure, 206, 6, top.press_unit_y);
     }
 }
 
@@ -379,9 +447,9 @@ static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
     localtime_r(&shown, &local);
 
     climate_view_t view;
-    climate_model_build(&view, state, t, h, p, time_valid, &local, air);
+    climate_model_build(&view, state, t, h, p, time_valid, &local, air, has_gas);
 
-    ic_apply(widget, c, &view, has_gas);
+    ic_apply(widget, c, &view);
 
     if (!view.valid)
         ESP_LOGW(TAG, "%s: showing \"no data\"", view.status);

@@ -21,10 +21,11 @@ typedef struct indoor_climate_s {
     lv_obj_t    *hum_unit;
     lv_obj_t    *press;             /* class S: "1013 hPa" in one label; M and L: the number */
     lv_obj_t    *press_unit;
-    lv_obj_t    *air_rule;          /* class L */
-    lv_obj_t    *air_label;
+    lv_obj_t    *air_rule;          /* air band (all classes, none without a gas channel): the rule is class L only */
+    lv_obj_t    *air_label;         /* classes M and L */
     lv_obj_t    *air_word;
     lv_obj_t    *air_seg[4];
+    lv_obj_t    *air_hatch[4];      /* child of each segment: the hatching of the calibrating state */
 } indoor_climate_t;
 
 #ifdef __cplusplus

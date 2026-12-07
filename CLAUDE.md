@@ -673,6 +673,12 @@ which takes seconds). `success_count` stays 0.
   `apple_calendar.c` of `fca14a7`) and the new one on the same events against a recording stub of LVGL and compares every call: identical.
   `widgets/widget_utils/calendar_feed.c` holds what `google_calendar` decides outside LVGL and the network (settings, address, the text
   of each state, what stays on the screen after a failed update); `run-feed.sh` tests it.
+- `indoor_climate` air band (`widgets/widget/indoor_climate.c`, data and positions in `widgets/widget_utils/climate_model.c`): the band is
+  in all three layout classes, anchored to the bottom of the box. Class: `w >= 400 && h >= 320` L, `w >= 400 && h >= 240` M, else S (the
+  gas channel no longer matters for the class). States, in priority: no data (`--`, four empty frames), calibrating (`AIR_NOT_READY`:
+  "Calibrating", four hatched frames, never a level by default), level 1 to 4 (Poor to Excellent). A sensor without a gas channel
+  (BME280) gets no band in any class. The hatching is a child of each segment with an 8x8 1-bit image tiled as background. Host test of
+  the class limits, the states and the positions: `sh src/components/widgets/tests/host/run-climate.sh`.
 - `google_calendar` (template `google_calendar.json`): settings `ics_url` (type `url`, `secret`, not required: the next step, OAuth2
   and the Calendar API, will add optional keys to the same `widget_type`), `days_ahead` (default 7), `max_events` (1 to 16, default 16);
   `update_interval` 1 h. The feed is fetched with `https_get_limited()` (2 MB at most, the buffer is in PSRAM). The address is a secret:
