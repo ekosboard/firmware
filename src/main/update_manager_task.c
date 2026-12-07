@@ -15,6 +15,7 @@
 #include "wake_coordinator.h"
 #include "widget.h"
 #include "widget_schedule.h"
+#include "wifi_cycle.h"
 
 #define MERGE_THRESHOLD_MS 5000  // Regroupe les updates ayant moins de 1s d'écart
 #define WIDGET_BATCH_MAX   8     // widgets on the wall clock updated together, see update_and_stamp()
@@ -416,9 +417,27 @@ static void do_update(widget_t *widget, bool *wifi_required_for_update, uint64_t
     }
 }
 
+static bool wifi_driver_up(void)
+{
+    wifi_mode_t mode;
+    return esp_wifi_get_mode(&mode) == ESP_OK;
+}
+
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required_for_update)
 {
     widget_node_t *current = NULL;
+
+    /* The Wi-Fi is started at a wake-up from the bit of the cycle before, which is about the next widget update, not
+     * about a change of screen: a screen switch (screen scheduler) to a screen whose widget needs the network and has
+     * no data yet finds the Wi-Fi off. Start it here, or the wait below would end on nothing and the widget would be
+     * called failed (journal 2026-12-07 18:01, "No data" five minutes after a boot). */
+    if (wifi_cycle_plan(true, wifi_driver_up()) == WIFI_CYCLE_START_AND_WAIT)
+    {
+        ESP_LOGW("UPDATE MANAGER", "a widget of screen %u needs the network and the Wi-Fi is off: starting it",
+                (unsigned)get_active_screen()->id);
+        power_manager_start_wifi_now();
+    }
+
     EventBits_t wifi_event_bits = xEventGroupWaitBits(
             s_wifi_event_group,
             WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT,
@@ -443,9 +462,10 @@ static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, b
             current = current->next;
         }
     }
-    else
+    else if (wifi_cycle_attempt(wifi_driver_up(), false) == WIFI_ATTEMPT_FAILED)
     {
-        /* No network in this cycle: the widgets that need it have no data (the "No data" screen, below) */
+        /* The Wi-Fi was up and the link did not come: the widgets that need it have no data (the "No data" screen,
+         * below). Not reached without an attempt (driver down): that says nothing about their data. */
         for (current = get_active_screen()->widget_display_list; current != NULL; current = current->next)
         {
             if ((current->widget->flag & WIFI_REQUIRED) && widget_schedule_is_in_window(current->widget))

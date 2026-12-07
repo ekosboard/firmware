@@ -66,5 +66,8 @@ void        notify_screen_manager(uint8_t action, uint8_t screen_id);
 
 void        power_manager_task(void *pvParameters);
 void        update_manager_task(void *pvParameters);
+/* Starts the Wi-Fi in the middle of a cycle (the update manager, when a widget of the screen needs the network and
+ * the power manager did not start it at the wake-up); the power manager stops it before the next sleep. */
+void        power_manager_start_wifi_now(void);
 
 #endif

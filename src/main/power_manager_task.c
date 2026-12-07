@@ -19,6 +19,18 @@
 #include <stdint.h>
 
 
+/* The Wi-Fi is up and must be stopped before the next sleep. True at the boot (the init state started it). Set again
+ * when the power manager starts the Wi-Fi at a wake-up, and when the update manager starts it in its cycle
+ * (power_manager_start_wifi_now()): the update manager and the power manager never run at the same time (the power
+ * manager waits for the notification the update manager sends at the end of its cycle), so a plain flag is enough. */
+static volatile bool s_wifi_needed_to_stop = true;
+
+void power_manager_start_wifi_now(void)
+{
+    clean_start_wifi();
+    s_wifi_needed_to_stop = true;
+}
+
 static void enable_gpio_wakeup()
 {
     gpio_config_t io_conf = {
@@ -100,7 +112,6 @@ void power_manager_task(void *pvParameters)
     TaskHandle_t *setup_task_handle = (TaskHandle_t*)pvParameters;
 
     uint32_t wakeup_time;
-    static bool wifi_needed_to_stop = true;
     display_t *display = get_main_display();
 
     while (42)
@@ -123,13 +134,13 @@ void power_manager_task(void *pvParameters)
             if (lvgl_tick_stop() != ESP_OK)
                 ESP_LOGE("POWER MANAGER", "LVGL timer stop errorr");
 
-            if (wifi_needed_to_stop == true)
+            if (s_wifi_needed_to_stop == true)
             {
                 clean_stop_wifi();
                 xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
                 //FIXME: utiliser WIFI_EVENT_STA_STOP
                 vTaskDelay(pdMS_TO_TICKS(2000));
-                wifi_needed_to_stop = false;
+                s_wifi_needed_to_stop = false;
             }
 
             // Programmer le sleep
@@ -224,7 +235,7 @@ void power_manager_task(void *pvParameters)
             {
                 ESP_LOGW("POWER MANAGER: ", "awake: GPIO");
                 clean_start_wifi();
-                wifi_needed_to_stop = true;
+                s_wifi_needed_to_stop = true;
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
                 esp_event_post_to(state_manager_loop, CONFIG_EVENT, CONFIG_BEGIN_ISR, NULL, 0, portMAX_DELAY);
             }
@@ -234,7 +245,7 @@ void power_manager_task(void *pvParameters)
                 if (wifi_needed_to_start == true)
                 {
                     clean_start_wifi();
-                    wifi_needed_to_stop = true;
+                    s_wifi_needed_to_stop = true;
                 }
                 xTaskNotifyGive(setup_task_handle[SCREEN_SCHEDULER_TASK]);
             }
