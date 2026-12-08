@@ -3,11 +3,6 @@
 
 #include "esp_err.h"
 #include "misc/lv_types.h"
-#include "ical.h"
-#include "calendar_feed.h"
-#include <stdbool.h>
-#include <stdint.h>
-#include <time.h>
 
 #define GOOGLE_CALENDAR_FILE_PATH "google_calendar.json"
 
@@ -16,15 +11,8 @@
 #define GCAL_CFG_DAYS_AHEAD     "days_ahead"
 #define GCAL_CFG_MAX_EVENTS     "max_events"
 
-/* The child of the widget: what was read at the last successful update (kept when the next one fails) and the
- * container the drawing goes in. */
-typedef struct google_calendar_s {
-    ical_event_t    events[CAL_FEED_MAX_EVENTS];
-    uint8_t         event_count;
-    bool            have_data;          /* an update succeeded since the start */
-    time_t          today_start;        /* local midnight of the day drawn: an event already on goes under that day */
-    lv_obj_t       *container_content;
-} google_calendar_t;
+/* The child of the widget (widget->child) is a calendar_events_t (calendar_events.h): the events of the last successful update
+ * (kept when the next one fails) and the container the drawing goes in. */
 
 #ifdef __cplusplus
 extern "C" {

@@ -144,3 +144,28 @@ size_t calendar_feed_drop_finished(ical_event_t *events, size_t count, int64_t n
     }
     return w;
 }
+
+cal_feed_status_t calendar_feed_read(char *feed, size_t len, int64_t now, int days, const char *board_tz,
+        ical_log_fn log, void *log_user, ical_event_t *out, size_t max_events, size_t *count, ical_stats_t *stats)
+{
+    const ical_options_t opt = {
+        .now = now,
+        .window_end = now + (int64_t)days * 86400,
+        .board_tz = board_tz,
+        .log = log,
+        .log_user = log_user,
+    };
+    return calendar_feed_status_from_ical(ical_parse(feed, len, &opt, out, max_events, count, stats));
+}
+
+const char *calendar_feed_failure_message(ical_event_t *events, size_t *count, bool have_data, int64_t now,
+        cal_feed_status_t status)
+{
+    if (have_data)
+    {
+        *count = calendar_feed_drop_finished(events, *count, now);
+        if (*count > 0)
+            return NULL;
+    }
+    return calendar_feed_status_text(status);
+}
