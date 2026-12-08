@@ -101,6 +101,27 @@ extern "C" {
 
     bool                check_widget_type_by_id(const char *id, widget_type_t type);
 
+    /**
+     * @brief Tells whether a widget has been drawn: it owns an LVGL object and its child.
+     *
+     * Both are set by the draw function only. A widget that is stored on a screen but never drawn (its screen
+     * was not shown since the boot, or the draw was not run yet) has `lv_obj == NULL` and `child == NULL`;
+     * the draw, update and data update functions of the widgets are not all written to cope with that.
+     */
+    bool                widget_is_drawn(const widget_t *widget);
+
+    /**
+     * @brief The one way to call the data update function of a widget (ekos-firmware#67).
+     *
+     * Runs `update_data_function` only when the widget is drawn, so that no data update dereferences the NULL
+     * `child` (simple_date, day_weather, stock_chart do not check it). Call it with the LVGL lock held, like the
+     * draw and erase functions that set and clear the two pointers.
+     *
+     * @return the result of the update function, or ESP_ERR_INVALID_STATE (nothing was called) when the widget
+     *         is not drawn or has no data update function.
+     */
+    esp_err_t           widget_run_update_data(widget_t *widget);
+
     /** Checks if a widget of a specific type exists in any screen's widget list.
      * Used as a singleton guard on register to prevent cross-screen duplicates.
      *

@@ -261,8 +261,9 @@ static void note_update_result(widget_t *widget, esp_err_t err)
 
 /* The update functions of `count` widgets, in ONE hold of the LVGL lock and with one reading of the wall clock
  * (widget_schedule_batch_begin()); the result of each is kept. A widget that was never drawn has no LVGL object and
- * answers with an error that says nothing about its data: not counted. Returns the moment the functions ran, after
- * the wait for the lock (a flush of the e-paper holds it for seconds, fw#79), or 0 when the lock was not taken. */
+ * its update function is not called (widget_run_update_data()): the error says nothing about its data, not counted.
+ * Returns the moment the functions ran, after the wait for the lock (a flush of the e-paper holds it for seconds,
+ * fw#79), or 0 when the lock was not taken. */
 static uint64_t run_update_data(widget_t **batch, size_t count)
 {
     uint64_t called_at = 0;
@@ -276,8 +277,10 @@ static uint64_t run_update_data(widget_t **batch, size_t count)
     widget_schedule_batch_begin();
     for (size_t i = 0; i < count; i++)
     {
-        err[i] = batch[i]->update_data_function();
-        drawn[i] = (batch[i]->lv_obj != NULL);
+        /* Not called at all for a widget that was never drawn: simple_date, day_weather and stock_chart
+         * dereference their child, which only the draw function sets (ekos-firmware#67). */
+        drawn[i] = widget_is_drawn(batch[i]);
+        err[i] = widget_run_update_data(batch[i]);
     }
     widget_schedule_batch_end();
     lvgl_unlock();

@@ -201,14 +201,15 @@ static void data_refresh_task(void *arg)
 
         /* The widget may have been erased since the job was built (a later PUT of the layout). Draw and erase run
          * under this lock too, so what is seen here stays true until the unlock. The update functions of
-         * day_weather, simple_date and stock_chart do not check their child (NULL after an erase). */
-        if (widget->lv_obj == NULL || widget->child == NULL)
+         * day_weather, simple_date and stock_chart do not check their child (NULL after an erase, or before the
+         * first draw): widget_run_update_data() does not call them for a widget that is not drawn. */
+        if (!widget_is_drawn(widget))
         {
             lvgl_unlock();
             continue;
         }
 
-        esp_err_t err = widget->update_data_function();
+        esp_err_t err = widget_run_update_data(widget);
         lvgl_unlock();
 
         if (err == ESP_OK)
