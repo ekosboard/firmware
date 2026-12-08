@@ -67,11 +67,11 @@ idf.py -B build/std-new -DSDKCONFIG=build/std-new/sdkconfig -DSDKCONFIG_DEFAULTS
 
 Verified on `dev` (`ee18ba0`) with IDF 6.0.1, no board involved: standard 36 s, GT911 35 s, both
 first try in a fresh build dir; `src/sdkconfig` is byte-identical afterwards. `ekos.bin` is about
-2.2 MB (0x2232e0 standard, 0x226a10 GT911) in a 6 MB slot (64% free). Each build prints 23
+2.2 MB (0x2232e0 standard, 0x226a10 GT911) in a 6 MB slot (64% free). Each build then printed 23
 warnings (unused `TAG` variables, 5 deprecated `XML_GetCurrentLineNumber` calls in `caldav`, a few
-unused variables and functions); a change should add none. CI builds the GT911 variant by appending
-`CONFIG_USE_GT911=y` to the tracked `sdkconfig`; the `sdkconfig.gt911` overlay above does the same
-without touching it.
+unused variables and functions). `caldav` no longer uses expat: since 2026-12-08 each build prints 18;
+a change should add none. CI builds the GT911 variant by appending `CONFIG_USE_GT911=y` to the tracked
+`sdkconfig`; the `sdkconfig.gt911` overlay above does the same without touching it.
 
 On `fb1fc76` (IDF 5.3.5) a fresh build dir failed once on the generated
 `widgets/Kconfig.projbuild`; that did not happen on `df97d4c`.
@@ -681,7 +681,7 @@ Also seen while reading, not changed: `MAX_WIDGETS_QUEUE` is 4 and `widgets_put_
 than 4 widgets can lose some while the manager waits for the LVGL lock (the LVGL task holds it during an e-paper flush,
 which takes seconds). `success_count` stays 0.
 
-## Calendar widgets: `ical`, `calendar_view`, `google_calendar`
+## Calendar widgets: `ical`, `calendar_view`, `google_calendar`, `apple_calendar`
 
 - `src/components/ical/` reads a whole iCalendar feed held in memory (pure C, no ESP-IDF call, public header `include/ical.h`
   says what is understood). One VEVENT or many, folded lines, UTC / floating / `TZID` times (the `VTIMEZONE` blocks of the feed,
@@ -700,6 +700,12 @@ which takes seconds). `success_count` stays 0.
   `apple_calendar.c` of `fca14a7`) and the new one on the same events against a recording stub of LVGL and compares every call: identical.
   `widgets/widget_utils/calendar_feed.c` holds what `google_calendar` decides outside LVGL and the network (settings, address, the text
   of each state, what stays on the screen after a failed update); `run-feed.sh` tests it.
+- `widgets/widget_utils/calendar_events.c` is the update cycle `google_calendar` and `apple_calendar` share (settings, address, time check, RAM
+  guard before TLS, download, read, the text of each state, what stays after a failure). It owns the expanded event list (`calendar_events_t`:
+  `ical_event_t` entries in PSRAM, sorted, the nearest kept) and hands it to `calendar_view`: this is the list a week view will consume. A widget
+  is a thin file giving a `calendar_source_t` (a `fetch` callback and an optional `unwrap`). `sh src/components/widgets/tests/host/run-widgets.sh`
+  compiles the real `google_calendar.c` and `apple_calendar.c` with LVGL and the network stubbed: both draw the same calendar with identical LVGL
+  calls (7 feeds, 2 CalDAV layouts), every state, the request and the log (never the address, the account, the password or a title), the cap.
 - `indoor_climate` air band (`widgets/widget/indoor_climate.c`, data and positions in `widgets/widget_utils/climate_model.c`): the band is
   in all three layout classes, anchored to the bottom of the box. Class: `w >= 400 && h >= 320` L, `w >= 400 && h >= 240` M, else S (the
   gas channel no longer matters for the class). States, in priority: no data (`--`, four empty frames), calibrating (`AIR_NOT_READY`:
@@ -714,6 +720,16 @@ which takes seconds). `success_count` stays 0.
   answered 401, 403, 404, 410), `Calendar unavailable` (no network, server error, feed cut short, no memory), `Calendar too big`,
   `Not a calendar feed`. After a failed update the events of the last good one that are still on stay on the screen.
   An event that began before today (several days long, or over midnight) is drawn under today's title.
+- `apple_calendar` (template `apple_calendar.json`): settings `caldav_url` (the calendar collection itself: there is no discovery), `username`,
+  `password_or_asp` (`secret`), `days_ahead`, `max_events`; `update_interval` 1 d. It shows what `google_calendar` shows, the same way. The `caldav`
+  component only talks CalDAV: `caldav_report_body()` and `caldav_basic_auth()` build the request (REPORT calendar-query with a UTC time-range,
+  `Depth: 1`, sent by `https_request_limited()`), `caldav_extract_calendars()` takes the `calendar-data` of the multistatus (CDATA or escaped text,
+  rewritten in place, nothing allocated) and `ical_parse()` expands it on the board: RRULE, EXDATE, RECURRENCE-ID, TZID, all-day, CANCELLED. A series
+  and its moved occurrences may come in several objects of the answer: they are read as one text. 401, 403, 404 and 410 say `Check the calendar
+  address`; a redirect (3xx) is not followed. The old expat parser and field-by-field reader (TZID ignored, no recurrence, first 32 objects in server
+  order) are gone. `sh src/components/caldav/tests/host/run.sh` (ASan and UBSan): request vectors, synthetic iCloud / SabreDAV fixtures, and the
+  parity check: every feed of the `ical` test set wrapped as a CalDAV answer (one object per UID or per VEVENT, CDATA or escaped) gives exactly the
+  events of the feed itself; cut at every length and mutated answers never crash.
 - Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 224 bytes (0x2c8750, standard,
   53.6% of the 6 MB slot free) and 2 938 512 bytes (0x2cd690, GT911, 53.3%); 19 distinct warnings each, none in `ical`,
   `calendar_view`, `calendar_feed` or `google_calendar`; the builds do not rewrite `src/sdkconfig`. All host tests of the tree pass.
