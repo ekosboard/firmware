@@ -25,6 +25,11 @@
  * manager waits for the notification the update manager sends at the end of its cycle), so a plain flag is enough. */
 static volatile bool s_wifi_needed_to_stop = true;
 
+bool power_manager_wifi_is_up(void)
+{
+    return s_wifi_needed_to_stop;
+}
+
 void power_manager_start_wifi_now(void)
 {
     clean_start_wifi();

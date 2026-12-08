@@ -26,6 +26,7 @@ static uint64_t schedule_time(const widget_t *widget, uint64_t cycle_time);
 static void note_update_result(widget_t *widget, esp_err_t err);
 static void show_nodata_or_widgets(screen_t *screen);
 static void do_update(widget_t *widget, bool *wifi_required, uint64_t cycle_time);
+static bool wifi_driver_up(void);
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required);
 static uint32_t time_retry_delay_ms(void);
 static void time_retry_advance(void);
@@ -67,8 +68,7 @@ void update_manager_task(void *pvParameters)
             ESP_LOGI("UPDATE MANAGER", "GET NOTIF");
 
             bool time_was_synced = widget_schedule_time_is_synced();
-            wifi_mode_t wifi_mode;
-            if (!time_was_synced && esp_wifi_get_mode(&wifi_mode) == ESP_OK)
+            if (!time_was_synced && wifi_driver_up())
             {
                 /* No valid time and the Wi-Fi driver is up (boot, wake of the retry below, press of a
                  * switch): this cycle waits for the connection, whatever the widgets need. */
@@ -417,10 +417,12 @@ static void do_update(widget_t *widget, bool *wifi_required_for_update, uint64_t
     }
 }
 
+/* Is the Wi-Fi up? The power manager's own record of what it started and stopped (and of the boot), not a question to
+ * the driver: it does not depend on what esp_wifi_get_mode() says after esp_wifi_deinit(), which was not checked on the
+ * board. */
 static bool wifi_driver_up(void)
 {
-    wifi_mode_t mode;
-    return esp_wifi_get_mode(&mode) == ESP_OK;
+    return power_manager_wifi_is_up();
 }
 
 static void do_wifi_update(uint64_t current_time, uint32_t *next_update_delay, bool *wifi_required_for_update)

@@ -69,5 +69,8 @@ void        update_manager_task(void *pvParameters);
 /* Starts the Wi-Fi in the middle of a cycle (the update manager, when a widget of the screen needs the network and
  * the power manager did not start it at the wake-up); the power manager stops it before the next sleep. */
 void        power_manager_start_wifi_now(void);
+/* The Wi-Fi is up (started by the init state, or by the power manager or the update manager, and not yet stopped by
+ * the power manager): true at the boot, false from the stop that precedes a sleep until the next start. */
+bool        power_manager_wifi_is_up(void);
 
 #endif
