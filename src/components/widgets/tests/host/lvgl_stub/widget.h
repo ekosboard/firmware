@@ -12,6 +12,9 @@ typedef struct widget_s {
     void            *child;
     uint16_t        pos_x, pos_y, height, width;
     widget_config_t *config;
+    esp_err_t       (*update_data_function)(void);
 } widget_t;
 esp_err_t get_widget_by_type(const widget_type_t type, widget_t **widget_info);
+bool widget_is_drawn(const widget_t *widget);
+esp_err_t widget_run_update_data(widget_t *widget);
 #endif
