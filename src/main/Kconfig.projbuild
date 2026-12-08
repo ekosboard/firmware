@@ -38,15 +38,18 @@ menu "EKOS -- UI"
             ("replace the current screen, or keep the gear alone"): switch it off to keep the widgets on the display.
 
     config EKOS_LVGL_POOL_PSRAM
-        bool "Keep the LVGL memory pool (64 KB) in PSRAM instead of internal RAM"
+        bool "Keep the LVGL memory pool in PSRAM instead of internal RAM"
         depends on SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
         default y
         help
             LVGL allocates its objects, styles and layout data from one static pool of LV_MEM_SIZE
-            bytes (64 KB here), which is 77 % of the internal .bss. With this option the pool is
-            placed in the .ext_ram.bss section (PSRAM), which gives 64 KB back to the internal heap.
+            bytes. With the pool at 64 KB it was 77 % of the internal .bss. With this option the pool is
+            placed in the .ext_ram.bss section (PSRAM), which gives the whole pool back to the internal
+            heap (64 KB at the usual size).
             The pool is still a plain static array: nothing is allocated at run time and the size
-            stays CONFIG_LV_MEM_SIZE_KILOBYTES. LVGL then reads and writes its objects through the
+            stays CONFIG_LV_MEM_SIZE_KILOBYTES. It is 96 KB for the test of the 32-event cap of the
+            calendar widgets (64 KB otherwise): the 32 KB more cost PSRAM only, nothing in internal RAM.
+            LVGL then reads and writes its objects through the
             PSRAM cache, which is slower than internal RAM: on the GT911 board the render and layout of
             the google_calendar screen took 61 to 64 ms in internal RAM and 94 to 96 ms in PSRAM, the
             clock screen 87 ms in both, and the e-paper flush that follows is 3.9 s either way.
