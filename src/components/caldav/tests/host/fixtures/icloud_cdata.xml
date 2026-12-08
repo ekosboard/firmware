@@ -1,0 +1,194 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<multistatus xmlns='DAV:'>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0001.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=2@U=0f3a"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+CALSCALE:GREGORIAN
+BEGIN:VTIMEZONE
+TZID:Europe/Paris
+X-LIC-LOCATION:Europe/Paris
+BEGIN:DAYLIGHT
+TZOFFSETFROM:+0100
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU
+DTSTART:19810329T020000
+TZNAME:UTC+2
+TZOFFSETTO:+0200
+END:DAYLIGHT
+BEGIN:STANDARD
+TZOFFSETFROM:+0200
+RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU
+DTSTART:19961027T030000
+TZNAME:UTC+1
+TZOFFSETTO:+0100
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+CREATED:20261020T081500Z
+DTEND;TZID=Europe/Paris:20261102T110000
+RRULE:FREQ=WEEKLY;BYDAY=MO
+TRANSP:OPAQUE
+SUMMARY:Weekly sync
+DTSTART;TZID=Europe/Paris:20261102T100000
+DTSTAMP:20261208T080000Z
+EXDATE;TZID=Europe/Paris:20261221T100000
+UID:weekly-sync-0001@synthetic.invalid
+SEQUENCE:1
+BEGIN:VALARM
+X-WR-ALARMUID:00000000-0000-0000-0000-000000000001
+UID:00000000-0000-0000-0000-000000000001
+TRIGGER:-PT15M
+DESCRIPTION:Event reminder
+ACTION:DISPLAY
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+CREATED:20261208T081500Z
+DTEND;TZID=Europe/Paris:20261215T160000
+TRANSP:OPAQUE
+SUMMARY:Weekly sync (moved)
+DTSTART;TZID=Europe/Paris:20261215T150000
+DTSTAMP:20261208T080000Z
+UID:weekly-sync-0001@synthetic.invalid
+RECURRENCE-ID;TZID=Europe/Paris:20261214T100000
+SEQUENCE:1
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0002.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=1@U=77c1"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VEVENT
+CREATED:20260901T090000Z
+DTEND:20261209T143000Z
+TRANSP:OPAQUE
+SUMMARY:Call (UTC)
+DTSTART:20261209T140000Z
+DTSTAMP:20261208T080000Z
+UID:call-utc-0002@synthetic.invalid
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0003.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=1@U=9d02"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VEVENT
+DTEND;VALUE=DATE:20261226
+TRANSP:TRANSPARENT
+SUMMARY:Holiday
+DTSTART;VALUE=DATE:20261224
+DTSTAMP:20261208T080000Z
+UID:holiday-0003@synthetic.invalid
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0004.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=1@U=51ee"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VEVENT
+DTEND:20261024T093000
+RRULE:FREQ=MONTHLY;BYMONTHDAY=24
+SUMMARY:Monthly report
+DTSTART:20261024T090000
+DTSTAMP:20261208T080000Z
+UID:monthly-0004@synthetic.invalid
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0005.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=1@U=a8b0"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VTIMEZONE
+TZID:America/New_York
+BEGIN:DAYLIGHT
+TZOFFSETFROM:-0500
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+DTSTART:20070311T020000
+TZNAME:EDT
+TZOFFSETTO:-0400
+END:DAYLIGHT
+BEGIN:STANDARD
+TZOFFSETFROM:-0400
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+DTSTART:20071104T020000
+TZNAME:EST
+TZOFFSETTO:-0500
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+DTEND;TZID=America/New_York:20261215T210000
+RRULE:FREQ=YEARLY
+SUMMARY:Yearly party
+DTSTART;TZID=America/New_York:20261215T190000
+DTSTAMP:20261208T080000Z
+UID:party-0005@synthetic.invalid
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+  <response>
+    <href>/1234567890/calendars/home/AAAA-0006.ics</href>
+    <propstat>
+      <prop>
+        <getetag>"C=1@U=e4c9"</getetag>
+        <calendar-data xmlns='urn:ietf:params:xml:ns:caldav'><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VEVENT
+DTEND:20261210T123000Z
+STATUS:CANCELLED
+SUMMARY:Cancelled lunch
+DTSTART:20261210T113000Z
+DTSTAMP:20261208T080000Z
+UID:cancelled-0006@synthetic.invalid
+END:VEVENT
+END:VCALENDAR
+]]></calendar-data>
+      </prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+</multistatus>
