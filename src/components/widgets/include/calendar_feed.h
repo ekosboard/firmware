@@ -13,7 +13,7 @@
 
 #define CAL_FEED_DEFAULT_DAYS   7
 #define CAL_FEED_MAX_DAYS       366
-#define CAL_FEED_MAX_EVENTS     16
+#define CAL_FEED_MAX_EVENTS     32
 #define CAL_FEED_BODY_MAX       (2u * 1024u * 1024u)    /* a feed above this is refused, not read */
 
 typedef enum {

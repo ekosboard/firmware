@@ -713,7 +713,7 @@ which takes seconds). `success_count` stays 0.
   (BME280) gets no band in any class. The hatching is a child of each segment with an 8x8 1-bit image tiled as background. Host test of
   the class limits, the states and the positions: `sh src/components/widgets/tests/host/run-climate.sh`.
 - `google_calendar` (template `google_calendar.json`): settings `ics_url` (type `url`, `secret`, not required: the next step, OAuth2
-  and the Calendar API, will add optional keys to the same `widget_type`), `days_ahead` (default 7), `max_events` (1 to 16, default 16);
+  and the Calendar API, will add optional keys to the same `widget_type`), `days_ahead` (default 7), `max_events` (1 to 32, default 16);
   `update_interval` 1 h. The feed is fetched with `https_get_limited()` (2 MB at most, the buffer is in PSRAM). The address is a secret:
   never logged, wiped after the request; `webcal://` is read as `https://`. States on the display, never "Loading..." for ever:
   `No calendar set` (empty address, shown at once), `Time not synced`, `Check the calendar address` (not an address, or the server
@@ -730,6 +730,15 @@ which takes seconds). `success_count` stays 0.
   order) are gone. `sh src/components/caldav/tests/host/run.sh` (ASan and UBSan): request vectors, synthetic iCloud / SabreDAV fixtures, and the
   parity check: every feed of the `ical` test set wrapped as a CalDAV answer (one object per UID or per VEVENT, CDATA or escaped) gives exactly the
   events of the feed itself; cut at every length and mutated answers never crash.
+- The cap of the two calendar widgets, `CAL_FEED_MAX_EVENTS`, is 32 FOR TEST (one commit: reverting it gives 16 again; it holds the constant,
+  the `max` of `max_events` in both templates and the tests that follow the constant; the template default stays 16). The bound lives
+  nowhere else: not in `api/openapi.yaml` or `api/schema/` (`max` is any number there, the app reads the template). An empty or invalid
+  `max_events` gives the cap, so 32. The lists are in PSRAM (7 936 bytes each; internal static RAM went from 19 920 to 10 208 bytes against
+  dev). `calendar_view` makes 3 objects per day title and 3 per event (2 for an all-day one), whatever the widget size (the frame only
+  clips): up to 194 objects for 32 events on 32 days, 101 on one day; at 780x464 4 to 7 rows are visible, at 320x200 1 or 2. On the real
+  LVGL on the host (`~/ekos-recovery/apple-calendar-ical/measure`, 64-bit, so an upper bound) an event costs 1.0 to 2.0 KB of the LVGL
+  pool, 64 KB for 32 events on 32 days: to check on the board against the 64 KB pool (`LV_USE_ASSERT_MALLOC` is on, a failed allocation
+  stops the task).
 - Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 224 bytes (0x2c8750, standard,
   53.6% of the 6 MB slot free) and 2 938 512 bytes (0x2cd690, GT911, 53.3%); 19 distinct warnings each, none in `ical`,
   `calendar_view`, `calendar_feed` or `google_calendar`; the builds do not rewrite `src/sdkconfig`. All host tests of the tree pass.

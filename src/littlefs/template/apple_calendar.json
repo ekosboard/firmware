@@ -14,6 +14,6 @@
         { "key": "username", "type": "string", "label": "User name", "required": true, "default": "" },
         { "key": "password_or_asp", "type": "string", "label": "Password or app-specific password", "secret": true, "required": true, "default": "" },
         { "key": "days_ahead", "type": "integer", "label": "Days ahead", "min": 1, "default": "7" },
-        { "key": "max_events", "type": "integer", "label": "Most events shown", "min": 1, "max": 16, "default": "16" }
+        { "key": "max_events", "type": "integer", "label": "Most events shown", "min": 1, "max": 32, "default": "16" }
     ]
 }

@@ -23,9 +23,13 @@ static void url_case(const char *in, cal_feed_status_t want, const char *want_ur
 int main(void)
 {
     int d, m;
+    char top[16], over[16];
+    snprintf(top, sizeof top, "%d", CAL_FEED_MAX_EVENTS);
+    snprintf(over, sizeof over, "%d", CAL_FEED_MAX_EVENTS + 1);
     CHECK(calendar_feed_settings("7", "16", &d, &m) && d == 7 && m == 16);
-    CHECK(calendar_feed_settings(NULL, NULL, &d, &m) && d == 7 && m == 16);
-    CHECK(calendar_feed_settings("", "", &d, &m) && d == 7 && m == 16);
+    CHECK(calendar_feed_settings("7", top, &d, &m) && d == 7 && m == CAL_FEED_MAX_EVENTS);
+    CHECK(calendar_feed_settings(NULL, NULL, &d, &m) && d == 7 && m == CAL_FEED_MAX_EVENTS);
+    CHECK(calendar_feed_settings("", "", &d, &m) && d == 7 && m == CAL_FEED_MAX_EVENTS);
     CHECK(calendar_feed_settings(" 30 ", "3", &d, &m) && d == 30 && m == 3);
     CHECK(!calendar_feed_settings("0", "16", &d, &m) && d == 7);
     CHECK(!calendar_feed_settings("-4", "16", &d, &m) && d == 7);
@@ -33,9 +37,9 @@ int main(void)
     CHECK(!calendar_feed_settings("5x", "16", &d, &m) && d == 7);
     CHECK(!calendar_feed_settings("367", "16", &d, &m) && d == 7);
     CHECK(calendar_feed_settings("366", "1", &d, &m) && d == 366 && m == 1);
-    CHECK(!calendar_feed_settings("7", "0", &d, &m) && m == 16);
-    CHECK(!calendar_feed_settings("7", "17", &d, &m) && m == 16);
-    CHECK(!calendar_feed_settings("7", "99999999999999999999", &d, &m) && m == 16);
+    CHECK(!calendar_feed_settings("7", "0", &d, &m) && m == CAL_FEED_MAX_EVENTS);
+    CHECK(!calendar_feed_settings("7", over, &d, &m) && m == CAL_FEED_MAX_EVENTS);
+    CHECK(!calendar_feed_settings("7", "99999999999999999999", &d, &m) && m == CAL_FEED_MAX_EVENTS);
 
     url_case(NULL, CAL_FEED_NO_CALENDAR, NULL);
     url_case("", CAL_FEED_NO_CALENDAR, NULL);
