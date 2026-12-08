@@ -125,9 +125,10 @@ cleanup:
 }
 
 
-esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int *out_status, int *out_len)
+esp_err_t https_request_limited(const char *url, esp_http_client_method_t method, const http_header_t *headers,
+        size_t header_count, const char *body, size_t body_len, size_t max_len, char **out_buf, int *out_status, int *out_len)
 {
-    if (!url || !out_buf || max_len == 0)
+    if (!url || !out_buf || max_len == 0 || (body_len > 0 && !body))
         return ESP_ERR_INVALID_ARG;
 
     *out_buf = NULL;
@@ -150,15 +151,31 @@ esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int
     }
 
     char *buf = NULL;
-    esp_http_client_set_method(client, HTTP_METHOD_GET);
-    esp_http_client_set_header(client, "Accept", "application/json");
+    esp_http_client_set_method(client, method);
+    for (size_t i = 0; i < header_count; i++)
+    {
+        if (headers[i].key && headers[i].value)
+            esp_http_client_set_header(client, headers[i].key, headers[i].value);
+    }
 
-    esp_err_t ret = esp_http_client_open(client, 0);
+    esp_err_t ret = esp_http_client_open(client, body_len);
     if (ret != ESP_OK)
     {
         /* The URL is not logged: it may carry a key. */
         ESP_LOGE(TAG, "Failed to open HTTP connection: %s", esp_err_to_name(ret));
         goto cleanup;
+    }
+
+    for (size_t sent = 0; sent < body_len;)
+    {
+        const int n = esp_http_client_write(client, body + sent, body_len - sent);
+        if (n <= 0)
+        {
+            ESP_LOGE(TAG, "Failed to write request body");
+            ret = ESP_FAIL;
+            goto cleanup;
+        }
+        sent += (size_t)n;
     }
 
     int64_t content_length = esp_http_client_fetch_headers(client);
@@ -243,6 +260,13 @@ cleanup:
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return ret;
+}
+
+
+esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int *out_status, int *out_len)
+{
+    static const http_header_t accept[] = { { "Accept", "application/json" } };
+    return https_request_limited(url, HTTP_METHOD_GET, accept, 1, NULL, 0, max_len, out_buf, out_status, out_len);
 }
 
 

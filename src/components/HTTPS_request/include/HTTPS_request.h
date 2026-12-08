@@ -52,6 +52,17 @@ extern "C" {
     /*     - other: the connection could not be opened or the headers not read (no network, DNS, TLS). */
     esp_err_t https_get_limited(const char *url, size_t max_len, char **out_buf, int *out_status, int *out_len);
 
+    /* Any method, headers and request body, with the ceiling and the buffer of https_get_limited() (which is this call with a */
+    /* GET and `Accept: application/json`): for the answer of a CalDAV REPORT, a few hundred KB of XML. */
+    /* @Parameters: */
+    /*     - method, headers, header_count: as for https_request_raw(). */
+    /*     - body, body_len: the request body (NULL and 0 for none), sent in one write. */
+    /*     - max_len, out_buf, out_status, out_len: as for https_get_limited(). A 2xx body is read (207 Multi-Status */
+    /*       included); any other status leaves *out_buf NULL and the return value ESP_OK. */
+    /* The URL and the headers (Authorization) are never logged. */
+    esp_err_t https_request_limited(const char *url, esp_http_client_method_t method, const http_header_t *headers,
+            size_t header_count, const char *body, size_t body_len, size_t max_len, char **out_buf, int *out_status, int *out_len);
+
     /* Performs an HTTPS GET request and retrieves the response. */
     /* @Parameters: */
     /*     - url: Target URL to send the GET request to. */
