@@ -6,5 +6,6 @@ comp=$here/../..
 out=${TMPDIR:-/tmp}/test_calendar_feed.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -I"$comp/include" -I"$comp/../ical/include" \
-    "$here/test_calendar_feed.c" "$comp/widget_utils/calendar_feed.c" -o "$out"
+    "$here/test_calendar_feed.c" "$comp/widget_utils/calendar_feed.c" \
+    "$comp/../ical/ical.c" "$comp/../ical/ical_rrule.c" "$comp/../ical/ical_zone.c" -o "$out"
 "$out"

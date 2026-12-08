@@ -88,6 +88,60 @@ int main(void)
     CHECK(calendar_feed_drop_finished(ev, 3, 1000) == 0);
     CHECK(calendar_feed_drop_finished(ev, 0, 1000) == 0);
 
+    /* the window and the reading: the same for every calendar widget */
+    {
+        static const char feed[] =
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nUID:a@x\r\nDTSTART:20261210T100000Z\r\nDTEND:20261210T110000Z\r\nSUMMARY:Inside\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:b@x\r\nDTSTART:20261225T100000Z\r\nDTEND:20261225T110000Z\r\nSUMMARY:After the window\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:c@x\r\nDTSTART:20261201T100000Z\r\nDTEND:20261201T110000Z\r\nSUMMARY:Before\r\nEND:VEVENT\r\n"
+            "END:VCALENDAR\r\n";
+        const int64_t now = 1796724000;                 /* 2026-12-08 10:00:00 UTC */
+        char *buf = strdup(feed);
+        ical_event_t out[4];
+        size_t n = 99;
+        ical_stats_t st;
+        CHECK(calendar_feed_read(buf, strlen(buf), now, 7, "CET-1CEST,M3.5.0,M10.5.0/3", NULL, NULL, out, 4, &n, &st) == CAL_FEED_OK);
+        CHECK(n == 1 && strcmp(out[0].summary, "Inside") == 0 && st.in_window == 1 && st.complete);
+        free(buf);
+        buf = strdup(feed);
+        CHECK(calendar_feed_read(buf, strlen(buf), now, 30, NULL, NULL, NULL, out, 4, &n, NULL) == CAL_FEED_OK && n == 2);
+        CHECK(strcmp(out[0].summary, "Inside") == 0 && strcmp(out[1].summary, "After the window") == 0);   /* sorted */
+        free(buf);
+        buf = strdup(feed);
+        CHECK(calendar_feed_read(buf, strlen(buf), now, 30, NULL, NULL, NULL, out, 1, &n, &st) == CAL_FEED_OK && n == 1);
+        CHECK(strcmp(out[0].summary, "Inside") == 0 && st.in_window == 2);  /* the nearest are kept, the farthest cut */
+        free(buf);
+        char html[] = "<html><body>Sign in</body></html>";
+        CHECK(calendar_feed_read(html, strlen(html), now, 7, NULL, NULL, NULL, out, 4, &n, NULL) == CAL_FEED_NOT_A_CALENDAR && n == 0);
+        char cut[] = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a@x\r\nDTSTART:20261210T100000Z\r\n";
+        CHECK(calendar_feed_read(cut, strlen(cut), now, 7, NULL, NULL, NULL, out, 4, &n, NULL) == CAL_FEED_UNAVAILABLE);
+    }
+
+    /* what an update that failed leaves on the screen */
+    {
+        ical_event_t e[3];
+        memset(e, 0, sizeof(e));
+        e[0].start = 100; e[0].end = 200; strcpy(e[0].summary, "over");
+        e[1].start = 150; e[1].end = 400; strcpy(e[1].summary, "on");
+        e[2].start = 500; e[2].end = 600; strcpy(e[2].summary, "later");
+        size_t k = 3;
+        CHECK(calendar_feed_failure_message(e, &k, true, 260, CAL_FEED_UNAVAILABLE) == NULL && k == 2);   /* the old events stay */
+        CHECK(strcmp(e[0].summary, "on") == 0);
+        k = 2;
+        const char *m = calendar_feed_failure_message(e, &k, true, 1000, CAL_FEED_UNAVAILABLE);          /* all over: the state */
+        CHECK(m != NULL && strcmp(m, "Calendar unavailable") == 0 && k == 0);
+        k = 2;
+        m = calendar_feed_failure_message(e, &k, false, 260, CAL_FEED_REFUSED);                          /* never read: the state */
+        CHECK(m != NULL && strcmp(m, "Check the calendar address") == 0);
+        for (int s = CAL_FEED_NO_CALENDAR; s <= CAL_FEED_MEMORY; s++)
+        {
+            k = 0;
+            m = calendar_feed_failure_message(e, &k, false, 0, (cal_feed_status_t)s);
+            CHECK(m != NULL && m[0] != '\0' && strcmp(m, "Loading...") != 0);
+        }
+    }
+
     printf("calendar_feed: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

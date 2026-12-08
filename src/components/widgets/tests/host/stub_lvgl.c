@@ -1,4 +1,8 @@
 #include "lvgl_stub.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -13,7 +17,6 @@ void stub_trace_reset(void) { used = 0; trace[0] = '\0'; next_id = 0; }
 const char *stub_trace(void) { return trace; }
 
 static void log_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-#include <stdarg.h>
 static void log_(const char *fmt, ...)
 {
     va_list ap;
@@ -49,3 +52,24 @@ lv_color_t lv_color_hex(uint32_t c) { return c; }
 STYLE(pad_all) STYLE(pad_bottom) STYLE(pad_left) STYLE(pad_right) STYLE(pad_top) STYLE(pad_row) STYLE(margin_all)
 STYLE(bg_opa) STYLE(border_width) STYLE(radius) STYLE(layout) STYLE(flex_flow) STYLE(border_color) STYLE(border_side)
 STYLE(border_opa)
+
+/* the log of the ESP-IDF code under test, and what the stubs of the platform say */
+static char log_buf[1 << 18];
+static size_t log_used;
+void stub_log(const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    if (log_used + 400 >= sizeof(log_buf))
+        return;
+    log_used += (size_t)snprintf(log_buf + log_used, 64, "%s: ", tag);
+    va_start(ap, fmt);
+    log_used += (size_t)vsnprintf(log_buf + log_used, 330, fmt, ap);
+    va_end(ap);
+    log_buf[log_used++] = '\n';
+    log_buf[log_used] = '\0';
+}
+const char *stub_log_text(void) { return log_buf; }
+void stub_log_reset(void) { log_used = 0; log_buf[0] = '\0'; }
+
+size_t stub_free_internal = 80000;
+int64_t esp_timer_get_time(void) { static int64_t t; return t += 1000; }
