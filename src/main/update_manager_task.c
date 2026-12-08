@@ -19,6 +19,7 @@
 
 #define MERGE_THRESHOLD_MS 5000  // Regroupe les updates ayant moins de 1s d'écart
 #define WIDGET_BATCH_MAX   8     // widgets on the wall clock updated together, see update_and_stamp()
+#define SCREEN_MANAGER_IDLE_WAIT_MS 30000   // longest wait for the screen manager task at the start of a cycle
 
 static uint64_t run_update_data(widget_t **batch, size_t count);
 static void update_and_stamp(widget_t *widget, uint64_t cycle_time);
@@ -74,6 +75,12 @@ void update_manager_task(void *pvParameters)
                  * switch): this cycle waits for the connection, whatever the widgets need. */
                 wifi_required_for_update = true;
             }
+
+            /* The screen that was asked for (the screen scheduler switched to it, a press, the app) is drawn by the screen
+             * manager task, which may still be busy with the refresh of the e-paper before it: the widgets of the screen
+             * are updated once they are drawn (a widget that is not drawn is not updated and is stamped as if it had been,
+             * and a date drawn afterwards would stay at its placeholder until the next interval). Bounded. */
+            screen_manager_wait_idle(SCREEN_MANAGER_IDLE_WAIT_MS);
 
             next_update_delay = UINT32_MAX;
             aligned_next = NULL;

@@ -2,6 +2,7 @@
 #define SCREEN_MANAGER_H
 
 // Bit masks for screen actions
+#include <stdbool.h>
 #include <stdint.h>
 #define SCREEN_ID_MASK          0x000000FF
 #define SCREEN_ACTION_MASK      0x0000FF00
@@ -36,6 +37,10 @@ extern "C" {
 
     void        screen_manager_task(void *pvParameters);
     void        notify_screen_manager(uint8_t action, uint8_t screen_id);
+
+    /** Waits at most timeout_ms until every request made with notify_screen_manager() has been served.
+     *  @return true when the task is idle, false on the timeout. */
+    bool        screen_manager_wait_idle(uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }
