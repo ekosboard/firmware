@@ -620,6 +620,33 @@ that draws answers `{"success_count":0,"failed_updates":[]}`, one for a widget t
 answers `failed_updates: [{"id":"foobar","reason":"Widget ID not found"}]`; `GET /api/ui/screens/layout`
 still returns every setting of a widget, `internal` ones and API keys included, in clear.
 
+## Screen manager requests: a FIFO, not a notification
+
+`notify_screen_manager(action, screen_id)` (`components/screen_manager/screen_manager_task.c`) used to send a FreeRTOS task
+notification with `eSetValueWithOverwrite`, which holds ONE value: while the task was busy (a full refresh of the e-paper takes ≈ 13 s) a
+second request replaced the first, so the DRAW_ONLY of the screen scheduler could be lost and the widgets of the new screen left undrawn
+(the family of fw#67). The requests now wait in a FIFO of `SCREEN_REQUESTS_MAX` = 8 (`screen_requests.c`, pure C, host tests in
+`components/screen_manager/tests/host`, `sh run.sh`):
+
+- every request is served, in the order it was made; a request equal to the last waiting one (same action, same screen) is merged; when
+  the queue is full the OLDEST waiting request is dropped (WARN `queue full`), which takes a burst of more than 8 requests during one refresh;
+- `notify_screen_manager()` never blocks (a spinlock for a few instructions, the log is written outside of it) and is safe from the LVGL
+  callback of the side bar; the waiting requests are in RAM and survive a light sleep;
+- `screen_manager_wait_idle(timeout_ms)` (polls every 50 ms, holds no lock, at most 30 s) is called at the start of a cycle of the update
+  manager: the board stays awake at most the time the current refresh still needs, and goes on with a WARN `still busy after` if the task is stuck;
+- a stale request is still served: FORCE_REFRESH and SHOW take the screen that is active when they are served (log `request N was for screen
+  X, the active screen is Y: used`), a DRAW_ONLY(N) keeps its id; the log says `request A for screen N queued (K waiting, task busy)`.
+
+What it changes for the user: two quick presses of the buttons are two screen changes (the display ends on the last one), every
+DRAW_ONLY + FORCE_REFRESH pair (scheduler, boot, end of the config window) is always served as a pair (one more full refresh at the first
+boot of a board whose slot is not its stored screen), and a client that hammers `POST /api/ui/screens/active` costs one refresh per distinct
+request: the app holds its buttons for 5 s (mobile-app#113).
+
+Checked on the desk board on 2026-12-08 and 09 (GT911, image of `fix/screen-manager-notify`): a boot with a slot different from the stored
+screen (`Screen id` twice, then `Switching to screen`, `Screen id` twice), buttons 1 and 2 short, button 1 long, the side bar, the end of the
+config window, two presses in a row (`2 waiting`, served in order); 0 `Guru Meditation`, `queue full`, `still busy after` and `Set active
+screen failed`. Not seen on the board: a full queue and a stale request (host test only). Report: `~/ekos-recovery/fw-notify/REPORT.md` on m2.
+
 ## Widgets and the display after the setup wizard (fw#70)
 
 Cause, read in the code (branch `fix/auth-d1-and-layout-redraw`): `PUT /api/ui/widgets` queues the widgets and
