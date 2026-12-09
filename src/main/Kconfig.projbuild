@@ -47,8 +47,11 @@ menu "EKOS -- UI"
             placed in the .ext_ram.bss section (PSRAM), which gives the whole pool back to the internal
             heap (64 KB at the usual size).
             The pool is still a plain static array: nothing is allocated at run time and the size
-            stays CONFIG_LV_MEM_SIZE_KILOBYTES. It is 96 KB for the test of the 32-event cap of the
-            calendar widgets (64 KB otherwise): the 32 KB more cost PSRAM only, nothing in internal RAM.
+            stays CONFIG_LV_MEM_SIZE_KILOBYTES. It is 96 KB because of the 32-event cap of the calendar
+            widgets (it was 64 KB with a cap of 16): the 32 KB more cost PSRAM only, nothing in internal
+            RAM. On the GT911 board a calendar widget with 32 events (it builds the objects of all of
+            them) was drawn in that pool, update after update, with no LVGL assertion. Not measured:
+            the pool use itself (the firmware does not log it) and whether 64 KB would have been enough.
             LVGL then reads and writes its objects through the
             PSRAM cache, which is slower than internal RAM: on the GT911 board the render and layout of
             the google_calendar screen took 61 to 64 ms in internal RAM and 94 to 96 ms in PSRAM, the
