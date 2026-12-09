@@ -801,6 +801,67 @@ not in the repo; report `~/ekos-recovery/lvgl-pool/REPORT.md` on m2):
   pool use itself was NOT read (no `lv_mem_monitor` in the firmware; instrumentation would need a reflash), so it is not known whether 64 KB
   would have been enough for that calendar (5 objects, 32 events on 30 days); the 32-day worst case above was not played on the board.
 
+## Internal RAM lost at every TLS handshake (fw#85, fixed in `crt_bundle_ekos.c`)
+
+Seen on 2026-12-09 on the desk GT911 board (`apple_calendar` every 5 min, no HTTP server): the free internal RAM read just
+before the request fell by about 260 bytes per Wi-Fi wake and never came back: 36 points from 10:45 to 14:00 went from
+146 811 to 136 455, least-squares slope -258 B per wake (about -3 KB per hour), no plateau. The guard of the TLS widgets
+(`CAL_TLS_INTERNAL_MIN`, 56 000) would have been crossed in about 27 h at 5-minute wakes, in about 12 days at the 1-hour
+default. Same slope with `google_calendar` (10-minute and 60-minute wakes, images of 2026-12-06 to 12-08): the loss follows
+the number of Wi-Fi wakes, not the time. Timer wakes without Wi-Fi do not lose anything (`MEMP int_free` 131 031 at 8 wakes
+and 195 295 at 9 wakes, to the byte, `~/ekos-recovery/lvgl-pool/raw/{A,B}-soak.log`).
+
+- **Cause.** With `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y` (needed for `calendar.google.com`, see the TLS
+  paragraph above) ESP-IDF 6.0.1 verifies every server certificate through `esp_crt_ca_cb_callback()`
+  (`mbedtls/esp_crt_bundle/esp_crt_bundle.c`), which builds a CA candidate for each certificate it finds in the bundle:
+  the structure, the name of the subject (`subject_raw.p`) and, for each name of the issuer, the `oid.p` and `val.p`
+  buffers, each from its own `calloc`. `mbedtls_x509_crt_free()` frees the structure and the named data of `subject.next`
+  (shallow), and `raw.p` only when `own_buffer` is set: `subject_raw.p`, `oid.p` and `val.p` stay lost. 9 blocks of 2 to
+  99 bytes (164 bytes of data, about 250 with the heap overhead) per handshake, in internal RAM (`MBEDTLS_INTERNAL_MEM_ALLOC`).
+  Every HTTPS request whose chain reaches a certificate of the bundle is concerned (calendars, weather, the other TLS widgets), not only Google's.
+- **How it was found.** Temporary image (kept out of the repo, `~/ekos-recovery/heap-leak/` on m2: patch, overlay, logs):
+  `heap_caps_get_free_size()` logged at 28 points of the Wi-Fi cycle, and `CONFIG_HEAP_TRACING_STANDALONE` (stack depth 12,
+  hash map, 1500 records in PSRAM) from the 3rd to the 5th Wi-Fi stop, listing what is still alive. The Wi-Fi-off level
+  (2 s after `clean_stop_wifi()`) read 205 559, 205 311, 205 055 at three consecutive stops (-248, -256); the trace counted 27 internal blocks still alive; the dump
+  of the IDF (`heap_trace_dump_caps()`) was cut by the interrupt watchdog after 16 of them (it prints with the interrupts off:
+  print the records yourself with `heap_trace_get()` and a delay), all from `esp_crt_copy_asn1` / `esp_crt_ca_cb_callback`
+  under `mbedtls_ssl_handshake`, in the sizes 99, 3, 2, 3, 12, 3, 16, 3, 23 bytes, the series twice (one per Wi-Fi cycle; resolve the addresses
+  with `xtensa-esp32s3-elf-addr2line -e ekos.elf` on the ELF of the image that ran). The Wi-Fi driver and the netif are balanced to the byte
+  (`esp_wifi_init` -56 392 and `esp_wifi_deinit` +56 392; netif create -492 and destroy +492); mDNS, SNTP, DNS and
+  `esp_http_client` were not isolated one by one (their steps include the connection state), they are cleared by the trace
+  (nothing alive after the fix) and by the constant Wi-Fi-off level.
+- **Fix.** `ekos_crt_bundle_attach()` (`components/HTTPS_request/crt_bundle_ekos.c`) calls `esp_crt_bundle_attach()`, reads
+  back the callback it installed and replaces it with one that calls it and then moves those buffers into one block that
+  the candidate owns (`ekos_crt_own_in_one_block()` in `crt_candidate.c`: `raw.p` with `own_buffer`), which mbedtls frees
+  with the candidate. Every `esp_http_client_config_t` of `HTTPS_request` uses it. Without the option it is
+  `esp_crt_bundle_attach()` as is. Re-check when ESP-IDF is updated: the wrapper can go if the IDF frees them itself.
+- **IDF workaround, to remove when IDF fixes it.** `crt_bundle_ekos.c` replaces behaviour the IDF provides, so it would hide a later
+  upstream fix. Validated on ESP-IDF 6.0.1 only: on any other version the build prints `#warning "re-check fw#85: is
+  esp_crt_ca_cb_callback() still leaking? if not, remove ekos_crt_bundle_attach()"` (a real warning: the file has
+  `-Wno-error=cpp`, the IDF builds with `-Werror`). To tell it is fixed (the host test cannot, it models the structures): build
+  without the wrapper (`esp_crt_bundle_attach` back in the `HTTPS_request*.c`) on the new IDF and read the free internal RAM
+  with the Wi-Fi off over several consecutive wakes that each make a TLS request: constant to a few bytes (6.0.1: about -250
+  per wake), or run the heap trace above and check that no block from `esp_crt_copy_asn1` stays. Then delete `crt_bundle_ekos.c`,
+  `crt_candidate.c` and `tests/host`. No upstream Espressif issue or fix for `esp_crt_ca_cb_callback` was found on 2026-12-09
+  (GitHub issues and forum searched); not reported by us.
+- **Host test** (`sh src/components/HTTPS_request/tests/host/run.sh`, gcc, ASan + UBSan + LeakSanitizer): the candidates built
+  as the IDF builds them (6 shapes x 50 rounds) and freed as `mbedtls_x509_crt_free()` frees them, no leak; a parsed
+  certificate is not touched; without the fix the same candidates are reported (control), and a no-op and a "no free" mutation
+  of the fix fail the test. The host has no mbedtls: the structures are a model (`tests/host/stub/mbedtls/x509_crt.h`); the
+  real layout is checked by the build of both variants and by the board.
+- **On the board** (GT911, image of the fix, temporary instrumentation as above, 2026-12-09 14:51 to 15:12): the Wi-Fi-off
+  level read 205 791 at five consecutive stops (before the fix: -248 and -256 per stop), 201 691 twice with the trace on
+  (-4 100 once: its hash map), and the trace listed **no** internal block still alive. Soak on the clean image of the fix (GT911, no instrumentation, 5-minute wakes, same widget configuration as before), 2026-12-09 15:19 to 18:22, 36 wakes: free internal before the request 146 799, then 146 175 .. 145 795 .. 146 175 with no trend (least squares slope **-2.8 bytes per wake** from the third point, -6 from the first; before the fix: -258 over 38 points, then 15 points at about -250), no reset and no panic; free PSRAM flat at 8 092 1xx (slope -1.6 bytes per wake over 3 h, against -240 measured by the trace at three stops), so the lwIP TIME_WAIT blocks do level off.
+- **What stays.** Free PSRAM still goes down by about 240 bytes per wake while the wakes follow each other (8 158 348,
+  8 158 108, 8 157 876 at three stops): the trace lists the TCP PCB of the closed connection (208 bytes) and the lwIP
+  timers it keeps (16 bytes each), all `memp_malloc` of lwIP, in PSRAM (`WiFi/LWIP prefer SPIRAM`). lwIP counts the 120 s
+  of TIME_WAIT in its own ticks, which only run while the board is awake (about 10 s per wake), so a PCB stays for about 12
+  wakes and then goes: a plateau, not a leak. Not shown on the board for longer than the soak above; it does not touch the
+  internal RAM that the TLS guard reads.
+- **Not checked.** The standard variant on a board (it builds); a handshake that fails halfway (the candidate is freed by
+  mbedtls in the same way); the `malloc` failure of the one block in `ekos_crt_own_in_one_block()` (the candidate then stays
+  as the IDF built it, so it leaks as before: not injected).
+
 ## Known issues
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +

@@ -16,3 +16,6 @@ idf_component_register(
     esp-tls
     mbedtls
 )
+
+# The version gate of crt_bundle_ekos.c is a #warning: the IDF builds with -Werror, which would make it an error.
+set_source_files_properties("crt_bundle_ekos.c" PROPERTIES COMPILE_OPTIONS "-Wno-error=cpp")
