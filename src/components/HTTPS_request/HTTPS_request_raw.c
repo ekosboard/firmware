@@ -1,5 +1,5 @@
 #include "HTTPS_request.h"
-#include "esp_crt_bundle.h"
+#include "crt_bundle_ekos.h"
 #include "esp_log.h"
 #include <string.h>
 #include <stdlib.h>
@@ -42,7 +42,7 @@ esp_err_t https_request_raw(const char *url,
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .crt_bundle_attach = ekos_crt_bundle_attach,
         .timeout_ms = 10000,
     };
 

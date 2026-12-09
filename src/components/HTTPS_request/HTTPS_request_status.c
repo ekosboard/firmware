@@ -1,5 +1,5 @@
 #include "HTTPS_request.h"
-#include "esp_crt_bundle.h"
+#include "crt_bundle_ekos.h"
 #include "esp_log.h"
 
 static const char *TAG = "HTTPS_request_status";
@@ -19,7 +19,7 @@ esp_err_t https_get_status(const char *url, int timeout_ms, int *out_status)
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,     /* used for https only */
+        .crt_bundle_attach = ekos_crt_bundle_attach,     /* used for https only */
         .timeout_ms = timeout_ms,
         .disable_auto_redirect = true,
         .buffer_size = 512,

@@ -1,5 +1,5 @@
 #include "HTTPS_request.h"
-#include "esp_crt_bundle.h"
+#include "crt_bundle_ekos.h"
 #include "esp_err.h"
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
@@ -22,7 +22,7 @@ esp_err_t https_get_dyn(const char *url, char **out_buf, int *out_status, int *o
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .crt_bundle_attach = ekos_crt_bundle_attach,
         .timeout_ms = 10000,
     };
 
@@ -139,7 +139,7 @@ esp_err_t https_request_limited(const char *url, esp_http_client_method_t method
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .crt_bundle_attach = ekos_crt_bundle_attach,
         .timeout_ms = 10000,
     };
 
@@ -283,7 +283,7 @@ esp_err_t https_get(const char *url, char *out_buf, size_t max_len, int *out_sta
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .crt_bundle_attach = ekos_crt_bundle_attach,
         .timeout_ms = 10000,
     };
 
@@ -349,7 +349,7 @@ esp_err_t https_post(const char *url, const char *post_data, size_t post_len, ch
 
     esp_http_client_config_t config = {
         .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .crt_bundle_attach = ekos_crt_bundle_attach,
         .timeout_ms = 10000,
     };
 
