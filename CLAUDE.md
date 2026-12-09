@@ -730,15 +730,18 @@ which takes seconds). `success_count` stays 0.
   order) are gone. `sh src/components/caldav/tests/host/run.sh` (ASan and UBSan): request vectors, synthetic iCloud / SabreDAV fixtures, and the
   parity check: every feed of the `ical` test set wrapped as a CalDAV answer (one object per UID or per VEVENT, CDATA or escaped) gives exactly the
   events of the feed itself; cut at every length and mutated answers never crash.
-- The cap of the two calendar widgets, `CAL_FEED_MAX_EVENTS`, is 32 FOR TEST (one commit: reverting it gives 16 again; it holds the constant,
+- The cap of the two calendar widgets, `CAL_FEED_MAX_EVENTS`, is 32 (one commit, "raise the calendar event cap from 16 to 32": reverting it gives 16 again; it holds the constant,
   the `max` of `max_events` in both templates and the tests that follow the constant; the template default stays 16). The bound lives
   nowhere else: not in `api/openapi.yaml` or `api/schema/` (`max` is any number there, the app reads the template). An empty or invalid
   `max_events` gives the cap, so 32. The lists are in PSRAM (7 936 bytes each; internal static RAM went from 19 920 to 10 208 bytes against
   dev). `calendar_view` makes 3 objects per day title and 3 per event (2 for an all-day one), whatever the widget size (the frame only
   clips): up to 194 objects for 32 events on 32 days, 101 on one day; at 780x464 4 to 7 rows are visible, at 320x200 1 or 2. On the real
   LVGL on the host (`~/ekos-recovery/apple-calendar-ical/measure`, 64-bit, so an upper bound) an event costs 1.0 to 2.0 KB of the LVGL
-  pool, 64 KB for 32 events on 32 days: to check on the board against the 96 KB pool (`ccaa586`, for test) (`LV_USE_ASSERT_MALLOC` is on, a failed allocation
-  stops the task).
+  pool, 64 KB for 32 events on 32 days, against the 96 KB pool (`LV_USE_ASSERT_MALLOC` is on, a failed allocation stops the task). Seen on the desk
+  GT911 board on 2026-12-09 (real iCloud calendar, 36 to 37 occurrences in a window of 30 days, `max_events` 32): 32 shown, the widget builds the
+  objects of all 32 and the frame clips what does not fit (5 rows visible on the screen); download 1.9 to 2.8 s, read 57 to 60 ms, draw 321 to 354 ms;
+  no LVGL assertion, panic or watchdog in the 5 updates read. NOT measured: the LVGL pool use (the firmware does not log it), the worst case of
+  32 different days, and the widget at its other sizes.
 - Built on 2026-12-06 (IDF 6.0.1, fresh build dirs, std then GT911): both compile, `ekos.bin` 2 918 224 bytes (0x2c8750, standard,
   53.6% of the 6 MB slot free) and 2 938 512 bytes (0x2cd690, GT911, 53.3%); 19 distinct warnings each, none in `ical`,
   `calendar_view`, `calendar_feed` or `google_calendar`; the builds do not rewrite `src/sdkconfig`. All host tests of the tree pass.
@@ -762,7 +765,7 @@ which takes seconds). `success_count` stays 0.
 
 ## LVGL memory pool in PSRAM (`CONFIG_EKOS_LVGL_POOL_PSRAM`)
 
-LVGL allocates from one static pool of `CONFIG_LV_MEM_SIZE_KILOBYTES` (64 KB until `ccaa586`, 96 KB for the test of the 32-event calendar cap; the measurements below are with 64), `work_mem_int` in `lv_mem_core_builtin.c`: 77 % of the
+LVGL allocates from one static pool of `CONFIG_LV_MEM_SIZE_KILOBYTES` (96 KB since the calendar cap went to 32, 64 KB before; the measurements below up to the cap paragraph are with 64), `work_mem_int` in `lv_mem_core_builtin.c`: 77 % of the
 internal `.bss`. `CONFIG_EKOS_LVGL_POOL_PSRAM` (`main/Kconfig.projbuild`, default on) moves it to `.ext_ram.bss.lvgl_pool` (PSRAM)
 without touching the managed `lvgl` component: `src/CMakeLists.txt` defines `LV_ATTRIBUTE_LARGE_RAM_ARRAY` for the `lvgl__lvgl` target
 (it has to come after `project()`: the component is unknown while the `CMakeLists.txt` of ours run). The option is a plain static
@@ -781,17 +784,22 @@ not in the repo; report `~/ekos-recovery/lvgl-pool/REPORT.md` on m2):
   climate, battery) 87 ms in A and 87.5 ms in B; screen 1 (google_calendar L) 61 to 64 ms in A, 94 to 96 ms in B (+50 %, +33 ms).
   The e-paper flush is 3.9 s and does not change, so the whole `lv_timer_handler` goes from about 3.92 s to 3.96 s. The widgets' own
   `update_data_function` is unchanged (clock 2 to 5 ms, indoor climate 183 ms, google_calendar draw 55 and 54 ms).
-- LVGL pool use never went above 23.6 KB (28.8 KB once, in a press session) of the 62 KB (62 KB usable of 64 KB; about 94 KB usable of 96 KB), so the pool could be made smaller (true for 16 events, see the 32-event cap below). Not
+- LVGL pool use never went above 23.6 KB (28.8 KB once, in a press session) of the 62 KB (62 KB usable of 64 KB; about 94 KB usable of 96 KB), so the pool could have been made smaller (true for 16 events, see the 32-event cap below). Not
   measured with every widget.
 - Soaks: A 42 min and B 37 min, clock every 5 minutes (8 and 9 timer wakes), B with a press session at the end: no panic, no watchdog,
   no `Flush timeout`, no LVGL memory message.
-- For the calendar cap of 32 (`d5a4310`) the pool is 96 KB (`ccaa586`, for test: one line of `src/sdkconfig`, `CONFIG_LV_MEM_SIZE_KILOBYTES`):
+- For the calendar cap of 32 the pool is 96 KB (commit "raise the LVGL memory pool from 64 to 96 KB": one line of `src/sdkconfig`, `CONFIG_LV_MEM_SIZE_KILOBYTES`):
   +32 768 bytes of static PSRAM (`.ext_ram.bss` 193 264 to 226 032 in the standard build, `.dram0.bss` unchanged at 10 208), checked on the four builds
   (standard, GT911, and both with the card's `sdkconfig`, which has to say 96 too). Worst case of the cap (32 events on 32 different days, all with hours,
   widget 704x464) on the real LVGL on the host (64-bit, an upper bound; `~/ekos-recovery/apple-calendar-ical/measure`, `LV_MEM_KB=96 sh run.sh worst`):
   76.5 KB used, 9 KB free in a 96 KB pool (94.9 KB usable); a 64 KB pool (62.4 KB usable) fails after about 20 events. On the board (32-bit,
   about 0.55 to 0.7 of that) the same case needs about 42 to 54 KB: a margin of about 8 to 20 KB with 64 KB, about 40 to 52 KB with 96 KB, before the
-  other widgets of the screen. To confirm on the board.
+  other widgets of the screen. Seen on the GT911 board on 2026-12-09 (96 KB pool, flashed image of `feat/apple-calendar-ical`, ELF pool symbol 0x18000):
+  the update with 36 to 37 occurrences in the window and 32 shown was done 5 times in 22 minutes (once with the config session open, then on 4 timer wakes of 5 minutes):
+  no `LV_ASSERT`, panic, reset or watchdog; draw 321 to 354 ms, Wi-Fi on 8.0 to 8.5 s per timer wake (6.5 s with 3 events and the old code); internal RAM free 121 KB (session open) and 144.8 to 145.6 KB (timer wakes) before the request, 121 KB and 144.3 to 145.1 KB after, 75.4 KB at the lowest
+  (the TLS handshake, with the HTTP server up; the update guard is 56 000), PSRAM 8.09 MB free before and after (5.93 MB during the request). The
+  pool use itself was NOT read (no `lv_mem_monitor` in the firmware; instrumentation would need a reflash), so it is not known whether 64 KB
+  would have been enough for that calendar (5 objects, 32 events on 30 days); the 32-day worst case above was not played on the board.
 
 ## Known issues
 
