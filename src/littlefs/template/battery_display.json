@@ -3,7 +3,7 @@
     "widget_type": "battery_display",
     "label": "Battery",
     "description": "Shows battery charge percentage and voltage. Reads directly from the on-board ADC, no network required.",
-    "iconType": "",
+    "iconType": "󰂁",
     "size": { "width": 150, "height": 100 },
     "position": { "x": 0, "y": 0 },
     "update_interval": "1h",
