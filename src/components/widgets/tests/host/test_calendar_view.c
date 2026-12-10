@@ -65,6 +65,37 @@ static void compare(const char *what, const char *a, const char *b)
     printf("FAIL %s: the recordings differ at line %d\n  old: %.80s\n  new: %.80s\n", what, line, p, q);
 }
 
+/* A copy of a trace without the lines that begin with one of the prefixes (NULL ends the list). */
+static char *without(const char *trace, const char *const *prefixes)
+{
+    char *out = malloc(strlen(trace) + 1), *w = out;
+    for (const char *p = trace; *p;)
+    {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) + 1 : strlen(p);
+        bool drop = false;
+        for (int i = 0; prefixes[i]; i++)
+            if (strncmp(p, prefixes[i], strlen(prefixes[i])) == 0)
+                drop = true;
+        if (!drop)
+        {
+            memcpy(w, p, len);
+            w += len;
+        }
+        p += len;
+    }
+    *w = '\0';
+    return out;
+}
+
+static int count_of(const char *trace, const char *line)
+{
+    int n = 0;
+    for (const char *p = trace; (p = strstr(p, line)) != NULL; p += strlen(line))
+        n++;
+    return n;
+}
+
 static time_t at(int y, int m, int d, int h, int mi)
 {
     struct tm tm = { .tm_year = y - 1900, .tm_mon = m - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi, .tm_isdst = -1 };
@@ -136,7 +167,9 @@ int main(void)
     free(old);
     free(neu);
 
-    /* 4. the frame of the widget: the old draw, the new create */
+    /* 4. the box of the widget: the old draw, the new create. The 4 px border at 30 %, radius 4, right and bottom sides of the old
+     * box (object 0) is the frame of widget_frame.c now (one call, widget_frame_apply(), the stub of this test records it):
+     * those five calls of the old draw are the only difference. */
     stub_trace_reset();
     lv_obj_t screen = { 3999 };
     widget_apple_calendar_draw(&screen);
@@ -146,7 +179,22 @@ int main(void)
     lv_obj_t *content;
     calendar_view_create(&screen, &g_widget, &content, "Loading...");
     neu = dup_trace();
-    compare("frame of the widget", old, neu);
+    static const char *const old_frame[] = { "style_radius(0, 4, ", "style_border_color(0, ", "style_border_opa(0, ", "style_border_width(0, 4, ",
+                                             "style_border_side(0, ", NULL };
+    /* the new box also says what the old border reserved: no border of the theme, 8 + 4 px of padding right and bottom */
+    static const char *const new_frame[] = { "frame(0, 704, 464)\n", "style_border_width(0, 0, ", "style_pad_right(0, 12, ", "style_pad_bottom(0, 12, ", NULL };
+    char *old_rest = without(old, old_frame), *new_rest = without(neu, new_frame);
+    compare("box of the widget without its frame", old_rest, new_rest);
+    g_checks++;
+    if (count_of(old, "style_border_side(0, ") != 1 || count_of(neu, "frame(0, 704, 464)\n") != 1 ||
+            count_of(neu, "style_border_width(0, 0, ") != 1 || count_of(neu, "style_border_side(0, ") != 0 ||
+            count_of(neu, "style_pad_right(0, 12, ") != 1 || count_of(neu, "style_pad_bottom(0, 12, ") != 1)
+    {
+        g_failed++;
+        printf("FAIL the box has its frame exactly once, from widget_frame_apply() (704x464)\n");
+    }
+    free(old_rest);
+    free(new_rest);
     free(old);
     free(neu);
 

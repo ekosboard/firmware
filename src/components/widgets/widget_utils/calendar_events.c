@@ -1,5 +1,6 @@
 #include "calendar_events.h"
 #include "widget.h"
+#include "widget_frame.h"
 #include "widget_schedule.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -80,6 +81,7 @@ esp_err_t calendar_events_resize(widget_t *widget)
         return ESP_OK;                  /* never drawn: nothing to move */
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     return ESP_OK;
 }
 
