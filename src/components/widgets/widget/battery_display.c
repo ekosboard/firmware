@@ -3,6 +3,7 @@
 #include "provider_manager.h"
 #include "font.h"
 #include "widget.h"
+#include "widget_frame.h"
 #include "widget_config_list.h"
 #include "core/lv_obj.h"
 #include "esp_log.h"
@@ -38,6 +39,7 @@ esp_err_t widget_battery_display_update(void)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     return ESP_OK;
 }
 
@@ -110,7 +112,8 @@ static void widget_battery_display_build(lv_obj_t *screen, widget_t *widget)
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_style_bg_opa(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);   /* no border of the theme: the padding is the content area */
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* bottom and right frame, inside the box */
     lv_obj_set_style_layout(widget->lv_obj, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_flex_flow(widget->lv_obj, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_flex_main_place(widget->lv_obj, LV_FLEX_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);

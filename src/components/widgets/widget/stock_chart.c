@@ -20,6 +20,7 @@
 #include "misc/lv_style.h"
 #include "misc/lv_types.h"
 #include "widget.h"
+#include "widget_frame.h"
 #include "widgets/chart/lv_chart.h"
 #include "widgets/chart/lv_chart_private.h"
 #include <stdlib.h>
@@ -66,6 +67,7 @@ esp_err_t   widget_stock_chart_update(void)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x,  widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     return ESP_OK;
 }
 
@@ -183,10 +185,10 @@ static void widget_stock_chart(lv_obj_t *screen, widget_t *widget)
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_style_pad_all(widget->lv_obj, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_layout(widget->lv_obj, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_flex_flow(widget->lv_obj, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_flex_align(widget->lv_obj, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* bottom and right frame, inside the box (after the padding) */
     {
         // content container
         stock_chart_child.container_content = lv_obj_create(widget->lv_obj);
@@ -208,18 +210,14 @@ static void widget_stock_chart(lv_obj_t *screen, widget_t *widget)
                 lv_obj_set_style_bg_opa(stock_chart_child.container_row[i], LV_OPA_TRANSP, 0);
                 lv_obj_set_style_border_width(stock_chart_child.container_row[i], 0, 0);
                 lv_obj_set_style_pad_all(stock_chart_child.container_row[i], 0, 0);
-                lv_obj_set_style_pad_left(stock_chart_child.container_row[i], 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+                lv_obj_set_style_pad_left(stock_chart_child.container_row[i], 12, LV_PART_MAIN | LV_STATE_DEFAULT);       /* 8 + the 4 px of the row border the frame of the box replaces */
+                lv_obj_set_style_pad_bottom(stock_chart_child.container_row[i], 4, LV_PART_MAIN | LV_STATE_DEFAULT);
                 lv_obj_set_flex_flow(stock_chart_child.container_row[i], LV_FLEX_FLOW_ROW);
                 lv_obj_set_flex_align(stock_chart_child.container_row[i],
                         LV_FLEX_ALIGN_START,
                         LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER
                         );
-                lv_obj_set_style_radius(stock_chart_child.container_row[i], 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_color(stock_chart_child.container_row[i], lv_color_hex(0xff000000), LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_opa(stock_chart_child.container_row[i], LV_OPA_30, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_width(stock_chart_child.container_row[i], 4, LV_PART_MAIN | LV_STATE_DEFAULT);
-                lv_obj_set_style_border_side(stock_chart_child.container_row[i], LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN | LV_STATE_DEFAULT);
                 {
                     // symbol container
                     stock_chart_child.container_symbol[i] = lv_obj_create(stock_chart_child.container_row[i]);
