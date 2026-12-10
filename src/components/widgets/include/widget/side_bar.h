@@ -3,15 +3,23 @@
 
 #include "esp_err.h"
 #include "misc/lv_types.h"
+#include "side_bar_model.h"
 
 #define SIDE_BAR_FILE_PATH "side_bar.json"
 
+/* The LVGL objects of the bar (design/SPEC.md 4). widget->lv_obj is the bar itself (80 x 480 at x = 720); the three
+ * zones STATUS, NAV and LAST are groups of it, so that a change in one zone invalidates the area of that zone only. */
 typedef struct side_bar_s {
-    lv_obj_t    *container_status;
-    lv_obj_t    *container_widget;;
+    lv_obj_t    *rule;                          /* the 2 px rule on the left edge */
 
-    lv_obj_t    *status_icon[2];
-    lv_obj_t    *widget_icon[5];
+    lv_obj_t    *nav;                           /* NAV zone, 80 x 288 at (0, 96) */
+    lv_obj_t    *prev;                          /* arrow up */
+    lv_obj_t    *next;                          /* arrow down */
+    lv_obj_t    *frame;                         /* 2 px frame of the current box */
+    lv_obj_t    *num[SIDE_BAR_MAX_SCREENS];     /* the numbers 1, 2, 3 */
+    lv_obj_t    *tap_prev;                      /* touch zones (GT911 variant only; NULL otherwise) */
+    lv_obj_t    *tap_next;
+    lv_obj_t    *tap_case[SIDE_BAR_MAX_SCREENS];
 } side_bar_t;
 
 #ifdef __cplusplus

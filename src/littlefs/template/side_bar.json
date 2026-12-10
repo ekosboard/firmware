@@ -2,10 +2,27 @@
     "schema": 1,
     "widget_type": "side_bar",
     "label": "Side bar",
-    "description": "A thin sidebar showing time, date, and system status, designed to sit at the edge of the screen.",
-    "iconType": "",
-    "size": { "width": 64, "height": 454, "min": { "width": 48, "height": 200 }, "max": { "width": 96, "height": 480 } },
-    "position": { "x": 728, "y": 8 },
+    "description": "Battery, current screen, alert and last refresh. Fixed on the right edge of the screen.",
+    "iconType": "",
+    "size": {
+        "width": 80,
+        "height": 480,
+        "min": {
+            "width": 80,
+            "height": 480
+        },
+        "max": {
+            "width": 80,
+            "height": 480
+        }
+    },
+    "position": {
+        "x": 720,
+        "y": 0
+    },
     "update_interval": "1d",
-    "requires": { "wifi": false }
+    "requires": {
+        "wifi": false
+    },
+    "settings": []
 }
