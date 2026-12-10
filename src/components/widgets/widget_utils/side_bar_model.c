@@ -1,6 +1,8 @@
 #include "side_bar_model.h"
 
+#include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* ───────────────────────── navigation geometry ───────────────────────── */
 
@@ -84,4 +86,92 @@ int side_bar_tap_target(const uint8_t *screens, int n, int current_screen, int t
 int side_bar_ink_left(int centre, int ink_w)
 {
     return centre - ink_w / 2;
+}
+
+/* ───────────────────────── STATUS: the battery ───────────────────────── */
+
+void side_bar_battery_state(bool known, float pct, side_bar_battery_t *out)
+{
+    *out = (side_bar_battery_t){ 0 };
+
+    if (!known || isnan(pct))
+    {
+        out->pct = -1;
+        out->glyph = SIDE_BAR_GLYPH_BAT_EMPTY;
+        snprintf(out->text, sizeof(out->text), "--%%");
+        return;
+    }
+
+    if (pct < 0.0f)
+        pct = 0.0f;
+    if (pct > 100.0f)
+        pct = 100.0f;
+
+    out->known = true;
+    out->pct = (int)(pct + 0.5f);
+    out->inverted = out->pct < SIDE_BAR_BAT_LOW;
+    if (out->pct >= SIDE_BAR_BAT_FULL)
+        out->glyph = SIDE_BAR_GLYPH_BAT_FULL;
+    else if (out->pct >= SIDE_BAR_BAT_HALF)
+        out->glyph = SIDE_BAR_GLYPH_BAT_HALF;
+    else if (out->pct >= SIDE_BAR_BAT_LOW)
+        out->glyph = SIDE_BAR_GLYPH_BAT_QUARTER;
+    else
+        out->glyph = SIDE_BAR_GLYPH_BAT_EMPTY;
+    snprintf(out->text, sizeof(out->text), "%d%%", out->pct);
+}
+
+void side_bar_battery_layout(int text_w, int *icon_x, int *text_x)
+{
+    int total = SIDE_BAR_BAT_ICON_W + SIDE_BAR_BAT_GAP + text_w;
+    int left = (2 * SIDE_BAR_CENTER_X + 1 - total) / 2;     /* floor(41.5 - total / 2) */
+
+    if (left < 0)
+        left = 0;
+    *icon_x = left;
+    *text_x = left + SIDE_BAR_BAT_ICON_W + SIDE_BAR_BAT_GAP;
+}
+
+int side_bar_utf8(uint32_t cp, char out[5])
+{
+    int n;
+
+    if (cp < 0x80)
+    {
+        out[0] = (char)cp;
+        n = 1;
+    }
+    else if (cp < 0x800)
+    {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        n = 2;
+    }
+    else if (cp < 0x10000)
+    {
+        if (cp >= 0xD800 && cp <= 0xDFFF)
+        {
+            out[0] = '\0';
+            return 0;
+        }
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        n = 3;
+    }
+    else if (cp <= 0x10FFFF)
+    {
+        out[0] = (char)(0xF0 | (cp >> 18));
+        out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    }
+    else
+    {
+        out[0] = '\0';
+        return 0;
+    }
+    out[n] = '\0';
+    return n;
 }

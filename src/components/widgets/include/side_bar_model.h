@@ -85,6 +85,52 @@ int side_bar_tap_target(const uint8_t *screens, int n, int current_screen, int t
  * half of the ink, rounded down), which is not where LVGL puts it when it centres the advance. */
 int side_bar_ink_left(int centre, int ink_w);
 
+/* ───────────────────────── STATUS: the battery (SPEC 4.2, 4.3) ───────────────────────── */
+
+/* Glyph and text side by side, centred together on x = 41 (761 on the screen). The glyph box is 24 wide, the text box
+ * follows 3 px after it (the 4 px of the SPEC are between the inks). */
+#define SIDE_BAR_BAT_ICON_W     24
+#define SIDE_BAR_BAT_GAP        3
+#define SIDE_BAR_BAT_ICON_Y     10
+#define SIDE_BAR_BAT_TEXT_Y     12
+
+/* Below SIDE_BAR_BAT_LOW % the cell is inverted: a black rectangle of 64 x 28 at (9, 8), glyph and text in white.
+ * The thresholds are the ones the SPEC proposes (to be set with the protection stop, in volts). */
+#define SIDE_BAR_BAT_FULL       70      /* >= : battery-full  U+F240 */
+#define SIDE_BAR_BAT_HALF       35      /* >= : battery-half  U+F242 */
+#define SIDE_BAR_BAT_LOW        15      /* >= : battery-quarter U+F243, below: battery-empty U+F244 and inverted */
+#define SIDE_BAR_BAT_CELL_X     9
+#define SIDE_BAR_BAT_CELL_Y     8
+#define SIDE_BAR_BAT_CELL_W     64
+#define SIDE_BAR_BAT_CELL_H     28
+
+#define SIDE_BAR_GLYPH_BAT_FULL     0xF240u
+#define SIDE_BAR_GLYPH_BAT_HALF     0xF242u
+#define SIDE_BAR_GLYPH_BAT_QUARTER  0xF243u
+#define SIDE_BAR_GLYPH_BAT_EMPTY    0xF244u
+
+typedef struct {
+    bool        known;          /* false: no reading (the provider is missing or in error): "--%", never a made-up value */
+    int         pct;            /* the rounded percentage, 0 to 100; -1 when unknown */
+    uint32_t    glyph;          /* code point of the glyph in symbol_nerdfont_24 */
+    bool        inverted;       /* white on a black cell: below SIDE_BAR_BAT_LOW % */
+    char        text[8];        /* "86%", "100%", "--%" */
+} side_bar_battery_t;
+
+/* What the STATUS zone shows for a reading. The glyph and the inversion follow the rounded value, so that what is
+ * written is what decides: 69.6 reads "70%" and shows the full battery. A value outside 0 to 100 is brought back to
+ * it; NaN is "no reading". Without a reading the glyph is the empty one, not inverted (the same rule as the
+ * battery_display widget): an unknown level is not an alarm. */
+void side_bar_battery_state(bool known, float pct, side_bar_battery_t *out);
+
+/* x (in the bar) of the glyph box and of the text box for a text `text_w` px wide: the group of both, with the gap
+ * between them, is centred on x = 41.5, rounded down (733 and 760 for "86%", 728 and 755 for "100%" on the screen). */
+void side_bar_battery_layout(int text_w, int *icon_x, int *text_x);
+
+/* UTF-8 of a code point (the icon fonts are addressed by it): writes at most 5 bytes with the final 0, returns the
+ * length, 0 for a value that is not a character. */
+int side_bar_utf8(uint32_t code_point, char out[5]);
+
 #ifdef __cplusplus
 }
 #endif

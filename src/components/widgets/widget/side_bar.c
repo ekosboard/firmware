@@ -5,6 +5,7 @@
 #include "icons.h"
 #include "screen_manager.h"
 #include "widget.h"
+#include "provider_manager.h"
 #include "esp_log.h"
 #include "display/lv_display_private.h"
 #include <stdio.h>
@@ -73,6 +74,12 @@ static void side_bar_set_pos(lv_obj_t *obj, int x, int y)
 {
     if (lv_obj_get_style_x(obj, LV_PART_MAIN) != x || lv_obj_get_style_y(obj, LV_PART_MAIN) != y)
         lv_obj_set_pos(obj, x, y);
+}
+
+static void side_bar_set_text_color(lv_obj_t *label, lv_color_t color)
+{
+    if (!lv_color_eq(lv_obj_get_style_text_color(label, LV_PART_MAIN), color))
+        lv_obj_set_style_text_color(label, color, 0);
 }
 
 static void side_bar_set_font(lv_obj_t *label, const lv_font_t *font)
@@ -286,6 +293,52 @@ static void side_bar_apply_nav(side_bar_t *c, int n, int rank)
 #endif
 }
 
+/* ───────────────────────── STATUS: the battery ───────────────────────── */
+
+static void side_bar_build_status(side_bar_t *c, lv_obj_t *bar)
+{
+    c->status = side_bar_box(bar, 0, SIDE_BAR_STATUS_Y, SIDE_BAR_WIDTH, SIDE_BAR_STATUS_H);
+
+    /* the cell first, so that the glyph and the text are drawn over it */
+    c->bat_cell = side_bar_box(c->status, SIDE_BAR_BAT_CELL_X, SIDE_BAR_BAT_CELL_Y - SIDE_BAR_STATUS_Y,
+            SIDE_BAR_BAT_CELL_W, SIDE_BAR_BAT_CELL_H);
+    lv_obj_set_style_bg_color(c->bat_cell, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(c->bat_cell, LV_OPA_COVER, 0);
+    lv_obj_add_flag(c->bat_cell, LV_OBJ_FLAG_HIDDEN);
+
+    c->bat_icon = side_bar_label(c->status, &symbol_nerdfont_24, ICON_BATTERY_BATTERY_EMPTY);
+    c->bat_pct = side_bar_label(c->status, &roboto_bold_16, "--%");
+}
+
+/* What the battery provider says, or "no reading": the provider is missing, in error or has no value. */
+static void side_bar_read_battery(side_bar_battery_t *b)
+{
+    const provider_data_t *data = NULL;
+    float pct = 0.0f;
+    bool known = provider_get("battery", &data) == ESP_OK && data != NULL && data->status == PROVIDER_STATUS_OK &&
+            provider_data_get_float(data, "battery_pct", &pct) == ESP_OK;
+
+    side_bar_battery_state(known, pct, b);
+}
+
+static void side_bar_apply_battery(side_bar_t *c, const side_bar_battery_t *b)
+{
+    char glyph[5];
+    int icon_x, text_x;
+    lv_color_t ink = b->inverted ? lv_color_white() : lv_color_black();
+
+    side_bar_utf8(b->glyph, glyph);
+    side_bar_set_text(c->bat_icon, glyph);
+    side_bar_set_text(c->bat_pct, b->text);
+    side_bar_set_text_color(c->bat_icon, ink);
+    side_bar_set_text_color(c->bat_pct, ink);
+    side_bar_set_hidden(c->bat_cell, !b->inverted);
+
+    side_bar_battery_layout(lv_text_get_width(b->text, strlen(b->text), &roboto_bold_16, 0), &icon_x, &text_x);
+    side_bar_set_pos(c->bat_icon, icon_x, SIDE_BAR_BAT_ICON_Y - SIDE_BAR_STATUS_Y);
+    side_bar_set_pos(c->bat_pct, text_x, SIDE_BAR_BAT_TEXT_Y - SIDE_BAR_STATUS_Y);
+}
+
 /* ───────────────────────── build and refresh ───────────────────────── */
 
 static void side_bar_build(lv_obj_t *screen, widget_t *widget, side_bar_t *c)
@@ -301,6 +354,7 @@ static void side_bar_build(lv_obj_t *screen, widget_t *widget, side_bar_t *c)
     lv_obj_set_style_bg_color(c->rule, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(c->rule, LV_OPA_COVER, 0);
 
+    side_bar_build_status(c, widget->lv_obj);
     side_bar_build_nav(c, widget->lv_obj);
 }
 
@@ -312,7 +366,10 @@ static void side_bar_refresh(widget_t *widget, side_bar_t *c)
     uint8_t screens[SIDE_BAR_MAX_SCREENS];
     int n = side_bar_screens(display, screens);
     int rank = side_bar_nav_rank(screens, n, side_bar_current_screen(display, widget));
+    side_bar_battery_t battery;
 
+    side_bar_read_battery(&battery);
+    side_bar_apply_battery(c, &battery);
     side_bar_apply_nav(c, n, rank);
 }
 

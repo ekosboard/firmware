@@ -12,6 +12,11 @@
 typedef struct side_bar_s {
     lv_obj_t    *rule;                          /* the 2 px rule on the left edge */
 
+    lv_obj_t    *status;                        /* STATUS zone, 80 x 96 at (0, 0) */
+    lv_obj_t    *bat_cell;                      /* black cell behind the battery, shown below 15 % */
+    lv_obj_t    *bat_icon;                      /* battery glyph */
+    lv_obj_t    *bat_pct;                       /* "86%" */
+
     lv_obj_t    *nav;                           /* NAV zone, 80 x 288 at (0, 96) */
     lv_obj_t    *prev;                          /* arrow up */
     lv_obj_t    *next;                          /* arrow down */
