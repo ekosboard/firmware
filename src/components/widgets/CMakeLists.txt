@@ -56,6 +56,7 @@ idf_component_register(
     "widget_schedule.c"
     "widget_utils/widget_align.c"
     "widget_utils/widget_drawn.c"
+    "widget_utils/widget_frame.c"
     "widget_utils/clock_model.c"
     "widget_utils/climate_model.c"
     "widget_utils/air_quality.c"

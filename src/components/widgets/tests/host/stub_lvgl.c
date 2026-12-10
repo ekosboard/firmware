@@ -46,6 +46,7 @@ void lv_obj_set_height(lv_obj_t *o, int h) { log_("height(%d, %d)", o->id, h); }
 void lv_obj_set_flex_grow(lv_obj_t *o, int g) { log_("flex_grow(%d, %d)", o->id, g); }
 void lv_obj_set_flex_align(lv_obj_t *o, int a, int b, int c) { log_("flex_align(%d, %d, %d, %d)", o->id, a, b, c); }
 void lv_label_set_long_mode(lv_obj_t *o, int m) { log_("long_mode(%d, %d)", o->id, m); }
+void widget_frame_apply(lv_obj_t *o, int w, int h) { log_("frame(%d, %d, %d)", o->id, w, h); }
 void lv_obj_set_style_text_font(lv_obj_t *o, const lv_font_t *f, lv_style_selector_t s) { log_("style_font(%d, %s, %u)", o->id, f->name, s); }
 lv_color_t lv_color_hex(uint32_t c) { return c; }
 #define STYLE(name) void lv_obj_set_style_##name(lv_obj_t *o, int32_t v, lv_style_selector_t s) { log_("style_" #name "(%d, %d, %u)", o->id, v, s); }
