@@ -540,6 +540,22 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
   script, not run). Fill in the template and the draw, erase and update functions, and add
   `CONFIG_WIDGET_<NAME>=y` to `src/sdkconfig` (see above; not tried). A `settings` entry marked
   `internal` is a constant the widget reads and the user cannot set.
+- Widget frame (2026-12-09, Raphael's decision): the box of every widget has a 4 px black border on its right and
+  bottom sides, to structure a screen with several small widgets. It is applied by ONE helper,
+  `widget_frame_apply(box, w, h)` (`widgets/widget_utils/widget_frame.c`, `include/widget_frame.h`), called by each
+  widget right after the size and position of its box are set, in its draw and again in its update (the size can
+  cross the limit). The rule "big means no frame" lives there only, as one threshold: no frame for a box of
+  `WIDGET_FRAME_BIG_W` x `WIDGET_FRAME_BIG_H` (480 x 320) or more in both directions, tested on the instance size
+  (`widget->width` and `height`, not the template size). The helper keeps the content area of the box as it was
+  before the call (padding compensated side by side), so a widget keeps the positions of its design: it never
+  sets a border or a frame itself, and a widget that places things up to the edge must keep 8 px clear on the
+  right and at the bottom (a content that reaches the last 4 px is covered, the frame is drawn above it). The
+  frame is the box style, not a child object: `lv_obj_clean(box)` does not remove it. Black and opaque: on the 1-bit
+  panel any opacity above zero is solid black anyway (the 30 % of the old border was black). `side_bar` has none.
+  A box that had its own padding or border says so before the call (`border_width 0` and its padding, as
+  `simple_date.c` does: 8 px, and 8 + `WIDGET_FRAME_WIDTH` on the right and at the bottom), because the LVGL theme
+  adds a 2 px border to a fresh `lv_obj_create` and the helper keeps what it finds.
+  Tests: `sh components/widgets/tests/host/run-frame.sh` (real LVGL, I1 display; 175 checks).
 
 ## HTTP API contract
 
