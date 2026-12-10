@@ -1,4 +1,5 @@
 #include "weather_widget.h"
+#include "widget_frame.h"
 #include "HTTPS_request.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -88,6 +89,7 @@ esp_err_t weather_widget_draw(weather_widget_t *w, widget_t *widget, lv_obj_t *s
     weather_view_create(&w->view, screen, widget->pos_x, widget->pos_y, widget->width, widget->height);
     widget->lv_obj = w->view.root;
     widget->child = w;
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* bottom and right frame, inside the box */
     render(w, widget);
     return ESP_OK;
 }
@@ -109,6 +111,7 @@ esp_err_t weather_widget_update(weather_widget_t *w, widget_t *widget)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     render(w, widget);                  /* the layout depends on the size, the view on the settings */
     return ESP_OK;
 }

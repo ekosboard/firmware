@@ -4,6 +4,7 @@
 #include "data_provider.h"
 #include "provider_manager.h"
 #include "widget.h"
+#include "widget_frame.h"
 #include "widget_schedule.h"
 #include "widget_autogen.h"
 #include "font.h"
@@ -137,6 +138,7 @@ static void ic_build(lv_obj_t *screen, widget_t *widget, indoor_climate_t *c)
     lv_obj_remove_flag(widget->lv_obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* bottom and right frame, inside the box */
     lv_obj_set_style_text_color(widget->lv_obj, lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
 
     c->icon = ic_new_label(widget->lv_obj);
@@ -516,6 +518,7 @@ esp_err_t widget_indoor_climate_update(void)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     ic_refresh(widget, (indoor_climate_t *)widget->child);      /* new size */
     return ESP_OK;
 }

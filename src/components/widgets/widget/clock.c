@@ -2,6 +2,7 @@
 #include "clock_model.h"
 #include "widget_align.h"
 #include "widget.h"
+#include "widget_frame.h"
 #include "widget_autogen.h"
 #include "font.h"
 #include "esp_log.h"
@@ -77,6 +78,7 @@ static void clock_build(lv_obj_t *screen, widget_t *widget, clock_widget_t *chil
     lv_obj_remove_flag(widget->lv_obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* bottom and right frame, inside the box */
 
     child->rule = lv_obj_create(widget->lv_obj);
     lv_obj_remove_style_all(child->rule);
@@ -216,6 +218,7 @@ esp_err_t widget_clock_update(void)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     clock_refresh(widget, (clock_widget_t *)widget->child);     /* new size or new style */
     return ESP_OK;
 }
