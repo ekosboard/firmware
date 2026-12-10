@@ -25,7 +25,6 @@
 #include "http_button_logic.h"
 #include "UI.h"
 #include "widget.h"
-#include "widget_frame.h"
 #include "wifi.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -503,7 +502,7 @@ esp_err_t widget_http_button_draw(lv_obj_t *screen)
     lv_obj_set_style_border_width(box, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(box, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(box, 0, LV_PART_MAIN);
-    widget_frame_apply(box, widget->width, widget->height);     /* bottom and right frame, inside the box */
+    /* No frame on this widget for the first shipment (decision of 2026-12-10); a later update may add one with widget_frame_apply(). */
 
     widget->lv_obj = box;
     widget->child = &s_hb;
@@ -539,7 +538,6 @@ esp_err_t widget_http_button_update(void)
 
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
-    widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
     populate(widget);
     return ESP_OK;
 }
