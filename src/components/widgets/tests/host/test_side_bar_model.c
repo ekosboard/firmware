@@ -1,7 +1,9 @@
 /* Host test of side_bar_model.c: the geometry and the choices of the side bar, against the numbers of the design
  * (design/SPEC.md 4.1 to 4.5, round3/elements.json). Exit status 0 = every check passed. */
 #include "side_bar_model.h"
+#include "icons.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,6 +11,8 @@ static int g_fail;
 static int g_checks;
 
 #define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK_STR(got, want) do { g_checks++; const char *g_ = (got), *w_ = (want); \
+    if (strcmp(g_, w_) != 0) { g_fail++; printf("FAIL %s:%d: %s = \"%s\", want \"%s\"\n", __FILE__, __LINE__, #got, g_, w_); } } while (0)
 #define CHECK_INT(got, want) do { g_checks++; long g_ = (long)(got), w_ = (long)(want); \
     if (g_ != w_) { g_fail++; printf("FAIL %s:%d: %s = %ld, want %ld\n", __FILE__, __LINE__, #got, g_, w_); } } while (0)
 
@@ -240,10 +244,146 @@ static void test_ink_left(void)
     CHECK_INT(side_bar_ink_left(41, 0), 41);
 }
 
+/* ───── STATUS: the battery (SPEC 4.2, 4.3, 4.4) ───── */
+
+static side_bar_battery_t battery(float pct)
+{
+    side_bar_battery_t b;
+    side_bar_battery_state(true, pct, &b);
+    return b;
+}
+
+static void test_battery_glyph_thresholds(void)
+{
+    /* >= 70 full, >= 35 half, >= 15 quarter, else empty; the rounded value decides */
+    CHECK_INT(battery(100).glyph, 0xF240);
+    CHECK_INT(battery(86).glyph, 0xF240);
+    CHECK_INT(battery(70).glyph, 0xF240);
+    CHECK_INT(battery(69.6f).glyph, 0xF240);        /* reads 70% */
+    CHECK_INT(battery(69.4f).glyph, 0xF242);        /* reads 69% */
+    CHECK_INT(battery(52).glyph, 0xF242);
+    CHECK_INT(battery(35).glyph, 0xF242);
+    CHECK_INT(battery(34.6f).glyph, 0xF242);        /* reads 35% */
+    CHECK_INT(battery(34.4f).glyph, 0xF243);        /* reads 34% */
+    CHECK_INT(battery(23).glyph, 0xF243);
+    CHECK_INT(battery(15).glyph, 0xF243);
+    CHECK_INT(battery(14.6f).glyph, 0xF243);        /* reads 15% */
+    CHECK_INT(battery(14.4f).glyph, 0xF244);        /* reads 14% */
+    CHECK_INT(battery(12).glyph, 0xF244);
+    CHECK_INT(battery(0).glyph, 0xF244);
+}
+
+static void test_battery_inverted_below_fifteen(void)
+{
+    CHECK(!battery(100).inverted);
+    CHECK(!battery(23).inverted);
+    CHECK(!battery(15).inverted);
+    CHECK(!battery(14.6f).inverted);                /* reads 15%: not inverted */
+    CHECK(battery(14.4f).inverted);
+    CHECK(battery(12).inverted);
+    CHECK(battery(0).inverted);
+}
+
+static void test_battery_text(void)
+{
+    CHECK_STR(battery(86).text, "86%");
+    CHECK_STR(battery(86.4f).text, "86%");
+    CHECK_STR(battery(86.5f).text, "87%");
+    CHECK_STR(battery(100).text, "100%");
+    CHECK_STR(battery(0).text, "0%");
+    CHECK_STR(battery(7).text, "7%");
+    CHECK_INT(battery(86.4f).pct, 86);
+    CHECK(battery(86).known);
+}
+
+static void test_battery_out_of_range(void)
+{
+    CHECK_STR(battery(100.4f).text, "100%");
+    CHECK_STR(battery(250).text, "100%");
+    CHECK_STR(battery(-3).text, "0%");
+    CHECK(battery(-3).inverted);
+    CHECK_INT(battery(250).glyph, 0xF240);
+}
+
+static void test_battery_no_reading(void)
+{
+    side_bar_battery_t b;
+
+    /* no reading: "--%", the empty glyph, never inverted, never a made-up number */
+    side_bar_battery_state(false, 86, &b);
+    CHECK(!b.known);
+    CHECK_STR(b.text, "--%");
+    CHECK_INT(b.pct, -1);
+    CHECK_INT(b.glyph, 0xF244);
+    CHECK(!b.inverted);
+
+    side_bar_battery_state(true, NAN, &b);
+    CHECK(!b.known);
+    CHECK_STR(b.text, "--%");
+    CHECK(!b.inverted);
+}
+
+static void test_battery_layout(void)
+{
+    int icon, text;
+
+    /* "86%" is 30 px wide: glyph at 733, text at 760 on the screen (sb_bat_icon, sb_bat_pct) */
+    side_bar_battery_layout(30, &icon, &text);
+    CHECK_INT(icon + SIDE_BAR_X, 733);
+    CHECK_INT(text + SIDE_BAR_X, 760);
+    /* "100%" is 39 px wide: 728 and 755, the group fills x 728 to 794 */
+    side_bar_battery_layout(39, &icon, &text);
+    CHECK_INT(icon + SIDE_BAR_X, 728);
+    CHECK_INT(text + SIDE_BAR_X, 755);
+    CHECK_INT(icon + SIDE_BAR_BAT_ICON_W + SIDE_BAR_BAT_GAP + 39 + SIDE_BAR_X, 794);
+    /* the group stays in the useful column (x 2 to 80, so a text up to 51 px) whatever the text */
+    for (int w = 0; w <= 51; w++)
+    {
+        side_bar_battery_layout(w, &icon, &text);
+        CHECK(icon >= SIDE_BAR_RULE_W);
+        CHECK(text + w <= SIDE_BAR_WIDTH);
+    }
+    /* the inverted cell (below 15 %, so a text of one or two digits: at most 30 px, "86%" is 30) holds the group */
+    side_bar_battery_layout(30, &icon, &text);
+    CHECK(icon >= SIDE_BAR_BAT_CELL_X);
+    CHECK(text + 30 <= SIDE_BAR_BAT_CELL_X + SIDE_BAR_BAT_CELL_W);
+}
+
+static void test_utf8(void)
+{
+    char s[5];
+
+    /* the glyphs of the battery, against the icon table of the firmware */
+    CHECK_INT(side_bar_utf8(SIDE_BAR_GLYPH_BAT_FULL, s), 3);
+    CHECK_STR(s, ICON_BATTERY_BATTERY_FULL);
+    side_bar_utf8(SIDE_BAR_GLYPH_BAT_HALF, s);
+    CHECK_STR(s, ICON_BATTERY_BATTERY_HALF);
+    side_bar_utf8(SIDE_BAR_GLYPH_BAT_QUARTER, s);
+    CHECK_STR(s, ICON_BATTERY_BATTERY_QUARTER);
+    side_bar_utf8(SIDE_BAR_GLYPH_BAT_EMPTY, s);
+    CHECK_STR(s, ICON_BATTERY_BATTERY_EMPTY);
+    /* a code point above the BMP: U+F0450 is the refresh icon */
+    CHECK_INT(side_bar_utf8(0xF0450, s), 4);
+    CHECK_STR(s, ICON_SYSTEM_REFRESH);
+    /* the ends and what is not a character */
+    CHECK_INT(side_bar_utf8('A', s), 1);
+    CHECK_STR(s, "A");
+    CHECK_INT(side_bar_utf8(0xE9, s), 2);
+    CHECK_INT(side_bar_utf8(0xD800, s), 0);
+    CHECK_INT(side_bar_utf8(0x110000, s), 0);
+}
+
 int main(void)
 {
     test_zones();
     test_ink_left();
+    test_battery_glyph_thresholds();
+    test_battery_inverted_below_fifteen();
+    test_battery_text();
+    test_battery_out_of_range();
+    test_battery_no_reading();
+    test_battery_layout();
+    test_utf8();
     test_layout_three();
     test_layout_two();
     test_layout_none();

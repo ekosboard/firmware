@@ -1,7 +1,9 @@
 /* Host render of the real side_bar.c and side_bar_model.c on the real LVGL 9.2.2, with the board's display setup
  * (800 x 480, I1, direct render mode, no antialiasing). It draws the states of the design (SPEC 4.3 and 4.4), writes the
  * 80 x 480 strip of the bar as a P4 PBM (1 = black) and lists the areas LVGL sent to the flush callback (what the
- * e-paper driver would be given). Usage: harness <scenario> <out.pbm>. compare.py compares the strip with the design. */
+ * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none]. The scenario sets the
+ * data of the design for its state (SPEC 4.4); an argument replaces one of them. compare.py compares the strip with
+ * the design. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 #include "widget.h"
 #include "widget/side_bar.h"
 #include "screen_manager.h"
+#include "provider_manager.h"
 
 #define W 800
 #define H 480
@@ -35,6 +38,44 @@ esp_err_t get_widget_by_type(const widget_type_t type, widget_t **w)
     return ESP_OK;
 }
 bool widget_is_drawn(const widget_t *w) { return w != NULL && w->lv_obj != NULL && w->child != NULL; }
+
+/* the battery provider: a reading, or none (the provider is not there) */
+static provider_data_t g_battery_data;
+static bool g_battery_present;
+
+esp_err_t provider_get(const char *name, const provider_data_t **out)
+{
+    if (strcmp(name, "battery") != 0 || !g_battery_present)
+        return ESP_ERR_NOT_FOUND;
+    *out = &g_battery_data;
+    return ESP_OK;
+}
+
+esp_err_t provider_data_get_float(const provider_data_t *data, const char *key, float *out)
+{
+    for (int i = 0; i < data->count; i++)
+    {
+        if (strcmp(data->values[i].key, key) == 0 && data->values[i].type == PROVIDER_VAL_FLOAT)
+        {
+            *out = data->values[i].val.f;
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+
+static void set_battery(const char *value)
+{
+    memset(&g_battery_data, 0, sizeof g_battery_data);
+    g_battery_present = strcmp(value, "none") != 0;
+    if (!g_battery_present)
+        return;
+    g_battery_data.status = PROVIDER_STATUS_OK;
+    g_battery_data.count = 1;
+    strcpy(g_battery_data.values[0].key, "battery_pct");
+    g_battery_data.values[0].type = PROVIDER_VAL_FLOAT;
+    g_battery_data.values[0].val.f = (float)atof(value);
+}
 
 static int g_notified;
 void notify_screen_manager(uint8_t action, uint8_t screen_id)
@@ -135,16 +176,33 @@ int main(int argc, char **argv)
         g_node[i].widget = &g_widget;
     }
 
-    if (!strcmp(scenario, "ecran1")) { screens_configured(7); show(0); }
-    else if (!strcmp(scenario, "ecran2")) { screens_configured(7); show(1); }
-    else if (!strcmp(scenario, "ecran3")) { screens_configured(7); show(2); }
-    else if (!strcmp(scenario, "deux")) { screens_configured(3); show(1); }
-    else if (!strcmp(scenario, "un")) { screens_configured(1); show(0); }
+    /* the data of the design for each state (SPEC 4.4), then the arguments */
+    const char *battery = "86";
+    int screens = 7, current = 0;
+    if (!strcmp(scenario, "ecran1")) { }
+    else if (!strcmp(scenario, "ecran2")) { current = 1; }
+    else if (!strcmp(scenario, "ecran3")) { current = 2; }
+    else if (!strcmp(scenario, "batterie")) { battery = "12"; }
+    else if (!strcmp(scenario, "deux")) { screens = 3; current = 1; battery = "100"; }
+    else if (!strcmp(scenario, "un")) { screens = 1; battery = "23"; }
     else
     {
         fprintf(stderr, "unknown scenario %s\n", scenario);
         return 2;
     }
+    for (int i = 3; i < argc; i++)
+    {
+        if (!strncmp(argv[i], "bat=", 4))
+            battery = argv[i] + 4;
+        else
+        {
+            fprintf(stderr, "unknown argument %s\n", argv[i]);
+            return 2;
+        }
+    }
+    set_battery(battery);
+    screens_configured(screens);
+    show(current);
 
     write_strip(argv[2]);
     printf("%s: %d flushes\n", scenario, g_flushes);
