@@ -1,7 +1,7 @@
 /* Host render of the real side_bar.c and side_bar_model.c on the real LVGL 9.2.2, with the board's display setup
  * (800 x 480, I1, direct render mode, no antialiasing). It draws the states of the design (SPEC 4.3 and 4.4), writes the
  * 80 x 480 strip of the bar as a P4 PBM (1 = black) and lists the areas LVGL sent to the flush callback (what the
- * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none] [time=<D>.<M>.<HH:MM>|time=none].
+ * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none] [time=<D>.<M>.<HH:MM>|time=none] [config] [syncfailed].
  * The scenario sets the
  * data of the design for its state (SPEC 4.4); an argument replaces one of them. compare.py compares the strip with
  * the design. */
@@ -17,6 +17,7 @@
 #include "screen_manager.h"
 #include "provider_manager.h"
 #include "widget_schedule.h"
+#include "side_bar_status.h"
 
 #define W 800
 #define H 480
@@ -210,6 +211,29 @@ static void partial_passes(void)
     pass("the battery goes below 15 % (69 -> 12): inverted cell", "12", NULL);
     pass("the battery comes back (12 -> 86)", "86", NULL);
     pass("the reading is lost, and the time", "none", "none");
+    set_battery("86");
+    set_time("9.11.14:33");
+    pass("back to a reading and a time", NULL, NULL);
+
+    /* the alert box: what changes the flags changes at the next refresh, or at once when the bar is asked */
+    side_bar_status_set_sync_failed(true);
+    pass("the last synchronisation failed (read at the next refresh): Wi-Fi alert", NULL, NULL);
+    side_bar_status_set_config(true);
+    pass("config mode begins while the alert is up (the alert wins): nothing to draw in the bar", NULL, NULL);
+    side_bar_status_set_sync_failed(false);
+    pass("the next synchronisation worked: the alert gives way to the gear", NULL, NULL);
+    side_bar_status_set_config(false);
+    printf("-- config mode ends, the draw of the screen follows: nothing is asked of the bar yet\n");
+    settle();
+    pass("the next pass: the gear goes", NULL, NULL);
+    printf("-- config mode begins while the widgets are on the display: the bar is asked at once (no other change)\n");
+    side_bar_status_set_config(true);
+    side_bar_status_refresh();
+    settle();
+    printf("-- config mode ends and the bar is asked at once\n");
+    side_bar_status_set_config(false);
+    side_bar_status_refresh();
+    settle();
 }
 
 int main(int argc, char **argv)
@@ -250,6 +274,9 @@ int main(int argc, char **argv)
     else if (!strcmp(scenario, "batterie")) { battery = "12"; }
     else if (!strcmp(scenario, "deux")) { screens = 3; current = 1; battery = "100"; when = "10.11.08:05"; }
     else if (!strcmp(scenario, "un")) { screens = 1; battery = "23"; when = "10.11.08:05"; }
+    else if (!strcmp(scenario, "config")) { current = 1; battery = "52"; side_bar_status_set_config(true); }
+    else if (!strcmp(scenario, "wifi")) { battery = "62"; side_bar_status_set_sync_failed(true); }
+    else if (!strcmp(scenario, "alertes")) { battery = "62"; side_bar_status_set_config(true); side_bar_status_set_sync_failed(true); }
     else if (!strcmp(scenario, "sansdonnees")) { battery = "none"; when = "none"; }
     else if (!strcmp(scenario, "partiel")) { partial = true; }
     else
@@ -263,6 +290,10 @@ int main(int argc, char **argv)
             battery = argv[i] + 4;
         else if (!strncmp(argv[i], "time=", 5))
             when = argv[i] + 5;
+        else if (!strcmp(argv[i], "config"))
+            side_bar_status_set_config(true);
+        else if (!strcmp(argv[i], "syncfailed"))
+            side_bar_status_set_sync_failed(true);
         else
         {
             fprintf(stderr, "unknown argument %s\n", argv[i]);

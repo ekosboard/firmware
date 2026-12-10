@@ -13,7 +13,7 @@ lv=${EKOS_LVGL:-$src/managed_components/lvgl__lvgl}
 design=${EKOS_DESIGN:-$HOME/ekos-recovery/design/round3}
 out=${1:-${TMPDIR:-/tmp}/sidebar_render}
 objs=${TMPDIR:-/tmp}/sidebar_lvgl
-scenarios=${SCENARIOS:-"ecran1 sb_01_ecran1.png nav,status,last;ecran2 sb_02_ecran2.png nav,status,last;ecran3 sb_03_ecran3.png nav,status,last;batterie sb_06_batterie.png nav,status,last;deux sb_07_deux.png nav,status,last;un sb_08_un.png nav,status,last;sansdonnees sb_01_ecran1.png nav"}
+scenarios=${SCENARIOS:-"ecran1 sb_01_ecran1.png nav,status,last;ecran2 sb_02_ecran2.png nav,status,last;ecran3 sb_03_ecran3.png nav,status,last;config sb_04_config.png nav,status,last;wifi sb_05_wifi.png nav,status,last;batterie sb_06_batterie.png nav,status,last;deux sb_07_deux.png nav,status,last;un sb_08_un.png nav,status,last;sansdonnees sb_01_ecran1.png nav;alertes sb_05_wifi.png nav,status,last"}
 mkdir -p "$out" "$objs"
 comp=$src/components
 cflags="-std=gnu11 -O1 -g0 -w -DLV_CONF_INCLUDE_SIMPLE $EKOS_RENDER_DEFS -I$here/shim -I$lv -I$lv/src -I$comp/UI/include -I$comp/widgets/include -I$comp/screen_manager/include -I$comp/data_providers/include"
@@ -24,7 +24,7 @@ fi
 fonts=""
 for f in roboto_reg_14 roboto_reg_16 roboto_reg_28 roboto_bold_16 roboto_bold_28; do fonts="$fonts $comp/UI/font/font_C/$f.c"; done
 for f in symbol_nerdfont_16 symbol_nerdfont_22 symbol_nerdfont_24 symbol_nerdfont_28; do fonts="$fonts $comp/UI/font/font_icons/$f.c"; done
-gcc $cflags "$here/harness.c" "$comp/widgets/widget/side_bar.c" "$comp/widgets/widget_utils/side_bar_model.c" $fonts "$objs/lvgl.a" -lm -o "$out/harness"
+gcc $cflags "$here/harness.c" "$comp/widgets/widget/side_bar.c" "$comp/widgets/widget_utils/side_bar_model.c" "$comp/widgets/widget_utils/side_bar_status.c" $fonts "$objs/lvgl.a" -lm -o "$out/harness"
 fail=0
 old_ifs=$IFS
 IFS=';'

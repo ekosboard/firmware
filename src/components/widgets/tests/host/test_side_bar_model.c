@@ -466,6 +466,42 @@ static void test_last_layout(void)
     CHECK(SIDE_BAR_LAST_DATE_Y + 17 <= SIDE_BAR_LAST_Y + SIDE_BAR_LAST_H);
 }
 
+/* ───── STATUS: the alert box (SPEC 4.2) ───── */
+
+static void test_alert_choice(void)
+{
+    /* nothing in normal operation, the gear in config mode, the Wi-Fi alert after a failed synchronisation, and the
+     * alert wins over the gear: one icon at a time */
+    CHECK_INT(side_bar_alert_choose(false, false), SIDE_BAR_ALERT_NONE);
+    CHECK_INT(side_bar_alert_choose(true, false), SIDE_BAR_ALERT_GEAR);
+    CHECK_INT(side_bar_alert_choose(false, true), SIDE_BAR_ALERT_WIFI);
+    CHECK_INT(side_bar_alert_choose(true, true), SIDE_BAR_ALERT_WIFI);
+}
+
+static void test_alert_glyphs(void)
+{
+    char s[5];
+
+    CHECK_INT(side_bar_alert_glyph(SIDE_BAR_ALERT_NONE), 0);
+    CHECK_INT(side_bar_alert_glyph(SIDE_BAR_ALERT_GEAR), 0xF013);
+    CHECK_INT(side_bar_alert_glyph(SIDE_BAR_ALERT_WIFI), 0xF16B5);
+    /* against the icon table of the firmware: gear U+F013, Wi-Fi alert U+F16B5 */
+    side_bar_utf8(side_bar_alert_glyph(SIDE_BAR_ALERT_GEAR), s);
+    CHECK_STR(s, ICON_SYSTEM_GEAR);
+    side_bar_utf8(side_bar_alert_glyph(SIDE_BAR_ALERT_WIFI), s);
+    CHECK_STR(s, ICON_WIFI_WIFI_ALERT);
+}
+
+static void test_alert_box_geometry(void)
+{
+    /* sb_alert at (747, 52), 28 x 28, centred on (761, 66): inside the STATUS zone, under the battery cell */
+    CHECK_INT(SIDE_BAR_ALERT_X + SIDE_BAR_X, 747);
+    CHECK_INT(SIDE_BAR_ALERT_X + 14, SIDE_BAR_CENTER_X);
+    CHECK_INT(SIDE_BAR_ALERT_Y + 14, 66);
+    CHECK(SIDE_BAR_ALERT_Y >= SIDE_BAR_BAT_CELL_Y + SIDE_BAR_BAT_CELL_H);
+    CHECK(SIDE_BAR_ALERT_Y + 28 <= SIDE_BAR_STATUS_Y + SIDE_BAR_STATUS_H);
+}
+
 int main(void)
 {
     test_zones();
@@ -477,6 +513,9 @@ int main(void)
     test_battery_no_reading();
     test_battery_layout();
     test_utf8();
+    test_alert_choice();
+    test_alert_glyphs();
+    test_alert_box_geometry();
     test_last_text();
     test_last_months();
     test_last_no_time();
