@@ -373,6 +373,99 @@ static void test_utf8(void)
     CHECK_INT(side_bar_utf8(0x110000, s), 0);
 }
 
+/* ───── LAST: the last refresh (SPEC 4.2, 4.3, 4.4) ───── */
+
+static side_bar_last_t last_at(int mday, int mon, int hour, int min)
+{
+    struct tm tm = { .tm_mday = mday, .tm_mon = mon, .tm_hour = hour, .tm_min = min };
+    side_bar_last_t l;
+    side_bar_last_state(true, &tm, &l);
+    return l;
+}
+
+static void test_last_text(void)
+{
+    /* the references of the design: 14:32 and 9 NOV, then 08:05 and 10 NOV */
+    side_bar_last_t l = last_at(9, 10, 14, 32);
+    CHECK(l.valid);
+    CHECK_STR(l.time, "14:32");
+    CHECK_STR(l.date, "9 NOV");
+    l = last_at(10, 10, 8, 5);
+    CHECK_STR(l.time, "08:05");
+    CHECK_STR(l.date, "10 NOV");
+    /* midnight and the end of the day: 24 h, two digits, no leading zero on the day */
+    CHECK_STR(last_at(1, 0, 0, 0).time, "00:00");
+    CHECK_STR(last_at(1, 0, 0, 0).date, "1 JAN");
+    CHECK_STR(last_at(31, 11, 23, 59).time, "23:59");
+    CHECK_STR(last_at(31, 11, 23, 59).date, "31 DEC");
+}
+
+static void test_last_months(void)
+{
+    static const char *const want[12] = { "1 JAN", "1 FEB", "1 MAR", "1 APR", "1 MAY", "1 JUN", "1 JUL", "1 AUG",
+        "1 SEP", "1 OCT", "1 NOV", "1 DEC" };
+
+    for (int m = 0; m < 12; m++)
+        CHECK_STR(last_at(1, m, 12, 0).date, want[m]);
+}
+
+static void test_last_no_time(void)
+{
+    struct tm tm = { .tm_mday = 9, .tm_mon = 10, .tm_hour = 14, .tm_min = 32 };
+    side_bar_last_t l;
+
+    /* no real time: "--:--" and "--", whatever is in the structure */
+    side_bar_last_state(false, &tm, &l);
+    CHECK(!l.valid);
+    CHECK_STR(l.time, "--:--");
+    CHECK_STR(l.date, "--");
+    side_bar_last_state(true, NULL, &l);
+    CHECK(!l.valid);
+    CHECK_STR(l.time, "--:--");
+    /* a structure that is not a date (never filled in, out of range) is no time either */
+    tm.tm_mon = 12;
+    side_bar_last_state(true, &tm, &l);
+    CHECK(!l.valid);
+    tm.tm_mon = 10;
+    tm.tm_hour = 24;
+    side_bar_last_state(true, &tm, &l);
+    CHECK(!l.valid);
+    tm.tm_hour = 14;
+    tm.tm_mday = 0;
+    side_bar_last_state(true, &tm, &l);
+    CHECK(!l.valid);
+}
+
+static void test_last_layout(void)
+{
+    int icon, time, date;
+
+    /* "14:32" is 40 px wide, "9 NOV" 41: sb_last_icon at 731, sb_last_time at 752, sb_last_date at 740 */
+    side_bar_last_layout(40, 41, &icon, &time, &date);
+    CHECK_INT(icon + SIDE_BAR_X, 731);
+    CHECK_INT(time + SIDE_BAR_X, 752);
+    CHECK_INT(date + SIDE_BAR_X, 740);
+    /* "10 NOV" is 49 px wide: 736 */
+    side_bar_last_layout(40, 49, &icon, &time, &date);
+    CHECK_INT(date + SIDE_BAR_X, 736);
+    CHECK_INT(icon + SIDE_BAR_X, 731);
+    /* the vertical positions of the design (tops of the label boxes) */
+    CHECK_INT(SIDE_BAR_LAST_ICON_Y, 427);
+    CHECK_INT(SIDE_BAR_LAST_TIME_Y, 425);
+    CHECK_INT(SIDE_BAR_LAST_DATE_Y, 450);
+    /* inside the useful column (x 2 to 80) whatever the widths: the group of icon and time holds a time up to 56 px */
+    for (int w = 0; w <= 56; w++)
+    {
+        side_bar_last_layout(w, w, &icon, &time, &date);
+        CHECK(icon >= SIDE_BAR_RULE_W);
+        CHECK(time + w <= SIDE_BAR_WIDTH);
+        CHECK(date >= SIDE_BAR_RULE_W);
+        CHECK(date + w <= SIDE_BAR_WIDTH);
+    }
+    CHECK(SIDE_BAR_LAST_ICON_Y >= SIDE_BAR_LAST_Y);
+    CHECK(SIDE_BAR_LAST_DATE_Y + 17 <= SIDE_BAR_LAST_Y + SIDE_BAR_LAST_H);
+}
+
 int main(void)
 {
     test_zones();
@@ -384,6 +477,10 @@ int main(void)
     test_battery_no_reading();
     test_battery_layout();
     test_utf8();
+    test_last_text();
+    test_last_months();
+    test_last_no_time();
+    test_last_layout();
     test_layout_three();
     test_layout_two();
     test_layout_none();

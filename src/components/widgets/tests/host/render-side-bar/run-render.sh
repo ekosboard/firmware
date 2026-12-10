@@ -13,7 +13,7 @@ lv=${EKOS_LVGL:-$src/managed_components/lvgl__lvgl}
 design=${EKOS_DESIGN:-$HOME/ekos-recovery/design/round3}
 out=${1:-${TMPDIR:-/tmp}/sidebar_render}
 objs=${TMPDIR:-/tmp}/sidebar_lvgl
-scenarios=${SCENARIOS:-"ecran1 sb_01_ecran1.png nav,status;ecran2 sb_02_ecran2.png nav,status;ecran3 sb_03_ecran3.png nav,status;batterie sb_06_batterie.png nav,status;deux sb_07_deux.png nav,status;un sb_08_un.png nav,status"}
+scenarios=${SCENARIOS:-"ecran1 sb_01_ecran1.png nav,status,last;ecran2 sb_02_ecran2.png nav,status,last;ecran3 sb_03_ecran3.png nav,status,last;batterie sb_06_batterie.png nav,status,last;deux sb_07_deux.png nav,status,last;un sb_08_un.png nav,status,last;sansdonnees sb_01_ecran1.png nav"}
 mkdir -p "$out" "$objs"
 comp=$src/components
 cflags="-std=gnu11 -O1 -g0 -w -DLV_CONF_INCLUDE_SIMPLE $EKOS_RENDER_DEFS -I$here/shim -I$lv -I$lv/src -I$comp/UI/include -I$comp/widgets/include -I$comp/screen_manager/include -I$comp/data_providers/include"

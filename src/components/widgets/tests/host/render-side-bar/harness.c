@@ -1,7 +1,8 @@
 /* Host render of the real side_bar.c and side_bar_model.c on the real LVGL 9.2.2, with the board's display setup
  * (800 x 480, I1, direct render mode, no antialiasing). It draws the states of the design (SPEC 4.3 and 4.4), writes the
  * 80 x 480 strip of the bar as a P4 PBM (1 = black) and lists the areas LVGL sent to the flush callback (what the
- * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none]. The scenario sets the
+ * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none] [time=<D>.<M>.<HH:MM>|time=none].
+ * The scenario sets the
  * data of the design for its state (SPEC 4.4); an argument replaces one of them. compare.py compares the strip with
  * the design. */
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include "widget/side_bar.h"
 #include "screen_manager.h"
 #include "provider_manager.h"
+#include "widget_schedule.h"
 
 #define W 800
 #define H 480
@@ -75,6 +77,31 @@ static void set_battery(const char *value)
     strcpy(g_battery_data.values[0].key, "battery_pct");
     g_battery_data.values[0].type = PROVIDER_VAL_FLOAT;
     g_battery_data.values[0].val.f = (float)atof(value);
+}
+
+/* the time of the refresh: a UTC time (the harness runs with TZ=UTC), or none (the clock was never synchronised) */
+static bool g_time_synced;
+static time_t g_time_shown;
+
+bool widget_schedule_time_is_synced(void) { return g_time_synced; }
+time_t widget_schedule_display_time(void) { return g_time_shown; }
+
+/* "9.11.14:32": day, month, time of an arbitrary year */
+static void set_time(const char *value)
+{
+    int day, month, hour, min;
+
+    g_time_synced = strcmp(value, "none") != 0;
+    g_time_shown = 0;
+    if (!g_time_synced)
+        return;
+    if (sscanf(value, "%d.%d.%d:%d", &day, &month, &hour, &min) != 4)
+    {
+        fprintf(stderr, "time=%s: want D.M.HH:MM or none\n", value);
+        exit(2);
+    }
+    struct tm tm = { .tm_year = 126, .tm_mon = month - 1, .tm_mday = day, .tm_hour = hour, .tm_min = min };
+    g_time_shown = timegm(&tm);
 }
 
 static int g_notified;
@@ -149,6 +176,42 @@ static void show(int screen)
     settle();
 }
 
+/* What the e-paper would be given when only one thing changes: another widget (a label at the top left of the screen)
+ * always changes, so that the pass has something to draw and the bar reads its data again; then the bar's own data
+ * change one by one. Every "flush" line below a "--" line is an area sent to the driver for that pass. */
+static void pass(const char *what, const char *battery, const char *when)
+{
+    static lv_obj_t *other;
+    static int n;
+    char text[16];
+
+    printf("-- %s\n", what);
+    if (other == NULL)
+    {
+        other = lv_label_create(g_display.screen[0].lv_screen);
+        lv_obj_set_pos(other, 10, 10);
+    }
+    snprintf(text, sizeof text, "other %d", ++n);
+    lv_label_set_text(other, text);
+    if (battery)
+        set_battery(battery);
+    if (when)
+        set_time(when);
+    settle();
+}
+
+static void partial_passes(void)
+{
+    pass("a pass with nothing changed in the bar", NULL, NULL);
+    pass("the minute changes (14:32 -> 14:33)", NULL, "9.11.14:33");
+    pass("the day changes (9 NOV -> 10 NOV)", NULL, "10.11.14:33");
+    pass("the battery loses a point (86 -> 85)", "85", NULL);
+    pass("the battery changes of glyph (85 -> 69)", "69", NULL);
+    pass("the battery goes below 15 % (69 -> 12): inverted cell", "12", NULL);
+    pass("the battery comes back (12 -> 86)", "86", NULL);
+    pass("the reading is lost, and the time", "none", "none");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3)
@@ -178,13 +241,17 @@ int main(int argc, char **argv)
 
     /* the data of the design for each state (SPEC 4.4), then the arguments */
     const char *battery = "86";
+    const char *when = "9.11.14:32";
     int screens = 7, current = 0;
+    bool partial = false;
     if (!strcmp(scenario, "ecran1")) { }
     else if (!strcmp(scenario, "ecran2")) { current = 1; }
     else if (!strcmp(scenario, "ecran3")) { current = 2; }
     else if (!strcmp(scenario, "batterie")) { battery = "12"; }
-    else if (!strcmp(scenario, "deux")) { screens = 3; current = 1; battery = "100"; }
-    else if (!strcmp(scenario, "un")) { screens = 1; battery = "23"; }
+    else if (!strcmp(scenario, "deux")) { screens = 3; current = 1; battery = "100"; when = "10.11.08:05"; }
+    else if (!strcmp(scenario, "un")) { screens = 1; battery = "23"; when = "10.11.08:05"; }
+    else if (!strcmp(scenario, "sansdonnees")) { battery = "none"; when = "none"; }
+    else if (!strcmp(scenario, "partiel")) { partial = true; }
     else
     {
         fprintf(stderr, "unknown scenario %s\n", scenario);
@@ -194,6 +261,8 @@ int main(int argc, char **argv)
     {
         if (!strncmp(argv[i], "bat=", 4))
             battery = argv[i] + 4;
+        else if (!strncmp(argv[i], "time=", 5))
+            when = argv[i] + 5;
         else
         {
             fprintf(stderr, "unknown argument %s\n", argv[i]);
@@ -201,8 +270,11 @@ int main(int argc, char **argv)
         }
     }
     set_battery(battery);
+    set_time(when);
     screens_configured(screens);
     show(current);
+    if (partial)
+        partial_passes();
 
     write_strip(argv[2]);
     printf("%s: %d flushes\n", scenario, g_flushes);
