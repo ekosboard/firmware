@@ -17,6 +17,11 @@ typedef struct side_bar_s {
     lv_obj_t    *bat_icon;                      /* battery glyph */
     lv_obj_t    *bat_pct;                       /* "86%" */
 
+    lv_obj_t    *last;                          /* LAST zone, 80 x 96 at (0, 384) */
+    lv_obj_t    *last_icon;                     /* refresh icon */
+    lv_obj_t    *last_time;                     /* "14:32" */
+    lv_obj_t    *last_date;                     /* "9 NOV" */
+
     lv_obj_t    *nav;                           /* NAV zone, 80 x 288 at (0, 96) */
     lv_obj_t    *prev;                          /* arrow up */
     lv_obj_t    *next;                          /* arrow down */

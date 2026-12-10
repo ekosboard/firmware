@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -130,6 +131,33 @@ void side_bar_battery_layout(int text_w, int *icon_x, int *text_x);
 /* UTF-8 of a code point (the icon fonts are addressed by it): writes at most 5 bytes with the final 0, returns the
  * length, 0 for a value that is not a character. */
 int side_bar_utf8(uint32_t code_point, char out[5]);
+
+/* ───────────────────────── LAST: the last refresh (SPEC 4.2, 4.3) ───────────────────────── */
+
+/* Refresh icon (16 px) and "HH:MM" (Regular 16) side by side, centred together on x = 41.5; the date "J MOIS"
+ * (Regular 14) under them, centred on x = 41. Positions are the tops of the label boxes, in the bar. */
+#define SIDE_BAR_LAST_ICON_W    16
+#define SIDE_BAR_LAST_GAP       5
+#define SIDE_BAR_LAST_ICON_Y    427
+#define SIDE_BAR_LAST_TIME_Y    425
+#define SIDE_BAR_LAST_DATE_Y    450
+#define SIDE_BAR_GLYPH_REFRESH  0xF0450u
+
+typedef struct {
+    bool        valid;          /* false: no real time (the Wi-Fi was never joined since power-up) */
+    char        time[8];        /* "14:32", "--:--" */
+    char        date[12];       /* "9 NOV", "10 NOV", "--" */
+} side_bar_last_t;
+
+/* What the LAST zone shows. `local` is the time of the refresh in the local time, NULL or `synced` false when there
+ * is no real time: "--:--" and "--", never a made-up time. 24 h, day without a leading zero, English month in capitals
+ * (a table, so that the language of the C library does not matter). */
+void side_bar_last_state(bool synced, const struct tm *local, side_bar_last_t *out);
+
+/* x (in the bar) of the icon, of the time and of the date for a time `time_w` px wide and a date `date_w` px wide:
+ * icon and time are centred together (731 and 752 for "14:32" on the screen), the date alone (740 for "9 NOV", 736
+ * for "10 NOV"). */
+void side_bar_last_layout(int time_w, int date_w, int *icon_x, int *time_x, int *date_x);
 
 #ifdef __cplusplus
 }

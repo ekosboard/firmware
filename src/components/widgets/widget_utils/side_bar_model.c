@@ -175,3 +175,35 @@ int side_bar_utf8(uint32_t cp, char out[5])
     out[n] = '\0';
     return n;
 }
+
+/* ───────────────────────── LAST: the last refresh ───────────────────────── */
+
+static const char *const MONTHS[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+
+void side_bar_last_state(bool synced, const struct tm *local, side_bar_last_t *out)
+{
+    *out = (side_bar_last_t){ 0 };
+
+    if (!synced || local == NULL || local->tm_mon < 0 || local->tm_mon > 11 || local->tm_hour < 0 ||
+            local->tm_hour > 23 || local->tm_min < 0 || local->tm_min > 59 || local->tm_mday < 1 || local->tm_mday > 31)
+    {
+        snprintf(out->time, sizeof(out->time), "--:--");
+        snprintf(out->date, sizeof(out->date), "--");
+        return;
+    }
+
+    out->valid = true;
+    snprintf(out->time, sizeof(out->time), "%02d:%02d", local->tm_hour, local->tm_min);
+    snprintf(out->date, sizeof(out->date), "%d %s", local->tm_mday, MONTHS[local->tm_mon]);
+}
+
+void side_bar_last_layout(int time_w, int date_w, int *icon_x, int *time_x, int *date_x)
+{
+    int total = SIDE_BAR_LAST_ICON_W + SIDE_BAR_LAST_GAP + time_w;
+    int left = (2 * SIDE_BAR_CENTER_X + 1 - total) / 2;     /* floor(41.5 - total / 2) */
+    int date = SIDE_BAR_CENTER_X - (date_w + 1) / 2;        /* the half of an odd width goes to the left */
+
+    *icon_x = left < 0 ? 0 : left;
+    *time_x = *icon_x + SIDE_BAR_LAST_ICON_W + SIDE_BAR_LAST_GAP;
+    *date_x = date < 0 ? 0 : date;
+}

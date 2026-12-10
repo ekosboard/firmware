@@ -6,10 +6,12 @@
 #include "screen_manager.h"
 #include "widget.h"
 #include "provider_manager.h"
+#include "widget_schedule.h"
 #include "esp_log.h"
 #include "display/lv_display_private.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 /*
  * Side bar: 80 x 480 on the right edge of the screen, locked (design/SPEC.md 4 and 8.10): the 2 px rule, then three
@@ -339,6 +341,41 @@ static void side_bar_apply_battery(side_bar_t *c, const side_bar_battery_t *b)
     side_bar_set_pos(c->bat_pct, text_x, SIDE_BAR_BAT_TEXT_Y - SIDE_BAR_STATUS_Y);
 }
 
+/* ───────────────────────── LAST: the last refresh ───────────────────────── */
+
+static void side_bar_build_last(side_bar_t *c, lv_obj_t *bar)
+{
+    c->last = side_bar_box(bar, 0, SIDE_BAR_LAST_Y, SIDE_BAR_WIDTH, SIDE_BAR_LAST_H);
+    c->last_icon = side_bar_label(c->last, &symbol_nerdfont_16, ICON_SYSTEM_REFRESH);
+    c->last_time = side_bar_label(c->last, &roboto_reg_16, "--:--");
+    c->last_date = side_bar_label(c->last, &roboto_reg_14, "--");
+}
+
+/* The time the screen will show once this refresh is over: the same one as the clock widgets draw (the end of the
+ * refresh, a few seconds after now), so that the bar and a clock on the screen agree to the minute. */
+static void side_bar_read_last(side_bar_last_t *l)
+{
+    bool synced = widget_schedule_time_is_synced();
+    time_t shown = widget_schedule_display_time();
+    struct tm local;
+
+    localtime_r(&shown, &local);
+    side_bar_last_state(synced, &local, l);
+}
+
+static void side_bar_apply_last(side_bar_t *c, const side_bar_last_t *l)
+{
+    int icon_x, time_x, date_x;
+
+    side_bar_set_text(c->last_time, l->time);
+    side_bar_set_text(c->last_date, l->date);
+    side_bar_last_layout(lv_text_get_width(l->time, strlen(l->time), &roboto_reg_16, 0),
+            lv_text_get_width(l->date, strlen(l->date), &roboto_reg_14, 0), &icon_x, &time_x, &date_x);
+    side_bar_set_pos(c->last_icon, icon_x, SIDE_BAR_LAST_ICON_Y - SIDE_BAR_LAST_Y);
+    side_bar_set_pos(c->last_time, time_x, SIDE_BAR_LAST_TIME_Y - SIDE_BAR_LAST_Y);
+    side_bar_set_pos(c->last_date, date_x, SIDE_BAR_LAST_DATE_Y - SIDE_BAR_LAST_Y);
+}
+
 /* ───────────────────────── build and refresh ───────────────────────── */
 
 static void side_bar_build(lv_obj_t *screen, widget_t *widget, side_bar_t *c)
@@ -356,6 +393,7 @@ static void side_bar_build(lv_obj_t *screen, widget_t *widget, side_bar_t *c)
 
     side_bar_build_status(c, widget->lv_obj);
     side_bar_build_nav(c, widget->lv_obj);
+    side_bar_build_last(c, widget->lv_obj);
 }
 
 /* Reads what the bar shows and brings the objects in line; an object whose value did not change is not touched.
@@ -367,10 +405,13 @@ static void side_bar_refresh(widget_t *widget, side_bar_t *c)
     int n = side_bar_screens(display, screens);
     int rank = side_bar_nav_rank(screens, n, side_bar_current_screen(display, widget));
     side_bar_battery_t battery;
+    side_bar_last_t last;
 
     side_bar_read_battery(&battery);
+    side_bar_read_last(&last);
     side_bar_apply_battery(c, &battery);
     side_bar_apply_nav(c, n, rank);
+    side_bar_apply_last(c, &last);
 }
 
 /* ───────────────────────── refresh pass ───────────────────────── */
