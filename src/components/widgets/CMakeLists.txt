@@ -60,6 +60,7 @@ idf_component_register(
     "widget_utils/clock_model.c"
     "widget_utils/climate_model.c"
     "widget_utils/side_bar_model.c"
+    "widget_utils/side_bar_status.c"
     "widget_utils/air_quality.c"
     "widget_utils/widget_json.c"
     "widget_utils/widget_list.c"

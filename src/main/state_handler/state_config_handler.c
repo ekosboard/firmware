@@ -14,6 +14,7 @@
 #include "state_manager.h"
 #include "wifi.h"
 #include "screen_manager.h"
+#include "side_bar_status.h"
 
 #ifdef CONFIG_USE_GT911
 #include "gt911.h"
@@ -79,6 +80,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
     {
         case CONFIG_BEGIN:
             ESP_LOGI("CONFIG_BEGIN", "");
+            side_bar_status_set_config(true);       /* the gear of the side bar, at the next draw of the widgets */
             xTaskCreate(http_server,
                     "http_server",
                     4096,
@@ -114,6 +116,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
         case CONFIG_BEGIN_ISR:
         {
             ESP_LOGI("CONFIG_BEGIN_ISR", "");
+            side_bar_status_set_config(true);
             /* A user who woke the board with both buttons held is in the middle of the reset gesture: its confirmation
              * screen owns the display, so wait for the answer before the Wi-Fi wait and the setup screen. A
              * cancelled gesture goes on below as any wake-up. */
@@ -169,6 +172,12 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             else if (no_setup_network)
                 show_config_screen(false);
 
+            /* No screen of the system came (the "Config mode" screen is not built in): the widgets stay on the display
+             * and the side bar says that the board is awake for the app, in a partial refresh of its STATUS zone
+             * (SPEC 4.2). Otherwise the gear is drawn with the widgets, when that screen is dismissed. */
+            if (ui_system_screen_shown() == UI_SYS_NONE)
+                side_bar_status_refresh();
+
             resume_input_manager_task();
 #ifdef CONFIG_USE_GT911
             gt911_exit_sleep(gt911_get());
@@ -183,6 +192,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
              * the window ends (POST /api/system/config/timeout/extend restarts it), which stops the
              * server and lets the board sleep as usual. */
             ESP_LOGW("CONFIG_BEGIN_POST_UPDATE", "config window of %d min after an OTA update", POST_UPDATE_WINDOW_MS / 60000);
+            side_bar_status_set_config(true);
             xTaskCreate(http_server,
                     "http_server",
                     4096,
@@ -223,6 +233,8 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
              * not joined tries its saved network, so that the cycle below goes on as at any other wake. */
             wifi_stop_ap();
 
+            /* Before the draw: the widgets come back without the gear (the draw is followed by a full refresh) */
+            side_bar_status_set_config(false);
             draw_active_screen(display);
 
             suspend_input_manager_task();

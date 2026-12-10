@@ -16,6 +16,7 @@ typedef struct side_bar_s {
     lv_obj_t    *bat_cell;                      /* black cell behind the battery, shown below 15 % */
     lv_obj_t    *bat_icon;                      /* battery glyph */
     lv_obj_t    *bat_pct;                       /* "86%" */
+    lv_obj_t    *alert;                         /* gear (config mode) or Wi-Fi alert (last synchronisation failed) */
 
     lv_obj_t    *last;                          /* LAST zone, 80 x 96 at (0, 384) */
     lv_obj_t    *last_icon;                     /* refresh icon */

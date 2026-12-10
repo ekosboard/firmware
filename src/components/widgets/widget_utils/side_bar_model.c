@@ -176,6 +176,28 @@ int side_bar_utf8(uint32_t cp, char out[5])
     return n;
 }
 
+/* ───────────────────────── STATUS: the alert box ───────────────────────── */
+
+side_bar_alert_t side_bar_alert_choose(bool config_mode, bool sync_failed)
+{
+    if (sync_failed)
+        return SIDE_BAR_ALERT_WIFI;
+    return config_mode ? SIDE_BAR_ALERT_GEAR : SIDE_BAR_ALERT_NONE;
+}
+
+uint32_t side_bar_alert_glyph(side_bar_alert_t alert)
+{
+    switch (alert)
+    {
+        case SIDE_BAR_ALERT_GEAR:
+            return SIDE_BAR_GLYPH_GEAR;
+        case SIDE_BAR_ALERT_WIFI:
+            return SIDE_BAR_GLYPH_WIFI_ALERT;
+        default:
+            return 0;
+    }
+}
+
 /* ───────────────────────── LAST: the last refresh ───────────────────────── */
 
 static const char *const MONTHS[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };

@@ -1,5 +1,6 @@
 #include "widget/side_bar.h"
 #include "side_bar_model.h"
+#include "side_bar_status.h"
 #include "UI.h"
 #include "font.h"
 #include "icons.h"
@@ -310,6 +311,10 @@ static void side_bar_build_status(side_bar_t *c, lv_obj_t *bar)
 
     c->bat_icon = side_bar_label(c->status, &symbol_nerdfont_24, ICON_BATTERY_BATTERY_EMPTY);
     c->bat_pct = side_bar_label(c->status, &roboto_bold_16, "--%");
+
+    c->alert = side_bar_label(c->status, &symbol_nerdfont_28, ICON_SYSTEM_GEAR);
+    side_bar_set_pos(c->alert, SIDE_BAR_ALERT_X, SIDE_BAR_ALERT_Y - SIDE_BAR_STATUS_Y);
+    lv_obj_add_flag(c->alert, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* What the battery provider says, or "no reading": the provider is missing, in error or has no value. */
@@ -339,6 +344,21 @@ static void side_bar_apply_battery(side_bar_t *c, const side_bar_battery_t *b)
     side_bar_battery_layout(lv_text_get_width(b->text, strlen(b->text), &roboto_bold_16, 0), &icon_x, &text_x);
     side_bar_set_pos(c->bat_icon, icon_x, SIDE_BAR_BAT_ICON_Y - SIDE_BAR_STATUS_Y);
     side_bar_set_pos(c->bat_pct, text_x, SIDE_BAR_BAT_TEXT_Y - SIDE_BAR_STATUS_Y);
+}
+
+/* The alert box: the Wi-Fi alert, else the gear, else nothing (the model decides, the flags are side_bar_status.h). */
+static void side_bar_apply_alert(side_bar_t *c)
+{
+    side_bar_alert_t alert = side_bar_alert_choose(side_bar_status_config(), side_bar_status_sync_failed());
+
+    if (alert != SIDE_BAR_ALERT_NONE)
+    {
+        char glyph[5];
+
+        side_bar_utf8(side_bar_alert_glyph(alert), glyph);
+        side_bar_set_text(c->alert, glyph);
+    }
+    side_bar_set_hidden(c->alert, alert == SIDE_BAR_ALERT_NONE);
 }
 
 /* ───────────────────────── LAST: the last refresh ───────────────────────── */
@@ -396,6 +416,16 @@ static void side_bar_build(lv_obj_t *screen, widget_t *widget, side_bar_t *c)
     side_bar_build_last(c, widget->lv_obj);
 }
 
+/* The STATUS zone alone: the battery and the alert box. Under the LVGL lock, widget drawn. */
+static void side_bar_refresh_status(side_bar_t *c)
+{
+    side_bar_battery_t battery;
+
+    side_bar_read_battery(&battery);
+    side_bar_apply_battery(c, &battery);
+    side_bar_apply_alert(c);
+}
+
 /* Reads what the bar shows and brings the objects in line; an object whose value did not change is not touched.
  * Under the LVGL lock, widget drawn. */
 static void side_bar_refresh(widget_t *widget, side_bar_t *c)
@@ -404,12 +434,10 @@ static void side_bar_refresh(widget_t *widget, side_bar_t *c)
     uint8_t screens[SIDE_BAR_MAX_SCREENS];
     int n = side_bar_screens(display, screens);
     int rank = side_bar_nav_rank(screens, n, side_bar_current_screen(display, widget));
-    side_bar_battery_t battery;
     side_bar_last_t last;
 
-    side_bar_read_battery(&battery);
     side_bar_read_last(&last);
-    side_bar_apply_battery(c, &battery);
+    side_bar_refresh_status(c);
     side_bar_apply_nav(c, n, rank);
     side_bar_apply_last(c, &last);
 }
@@ -434,6 +462,28 @@ static void side_bar_refr_start_cb(lv_event_t *e)
     side_bar_refresh(widget, (side_bar_t *)widget->child);
 }
 
+/* How long a task that asks for a refresh of the STATUS zone waits for the LVGL lock: the LVGL task keeps it for the
+ * whole flush to the e-paper, which is a few seconds. Past that the answer is not lost: the next refresh says it. */
+#define SIDE_BAR_LOCK_MS    15000
+
+/* The flags of side_bar_status.h changed and the bar was asked to say so now (the board enters config mode while the
+ * widgets are on the display): the zone is read again, here, and LVGL sends its area to the e-paper alone. Called
+ * from a task of the firmware, not from the LVGL task. */
+static void side_bar_status_listener(void)
+{
+    widget_t *widget = NULL;
+
+    if (!lvgl_lock(SIDE_BAR_LOCK_MS))
+    {
+        ESP_LOGW(TAG, "LVGL busy: the alert box will change at the next refresh");
+        return;
+    }
+    if (get_widget_by_type(WIDGET_TYPE_SIDE_BAR, &widget) == ESP_OK && widget_is_drawn(widget) &&
+            lv_screen_active() == lv_obj_get_screen(widget->lv_obj))
+        side_bar_refresh_status((side_bar_t *)widget->child);
+    lvgl_unlock();
+}
+
 static bool s_listening = false;
 
 static void side_bar_listen(bool on)
@@ -446,6 +496,7 @@ static void side_bar_listen(bool on)
         lv_display_add_event_cb(disp, side_bar_refr_start_cb, LV_EVENT_REFR_START, NULL);
     else
         lv_display_remove_event_cb_with_user_data(disp, side_bar_refr_start_cb, NULL);
+    side_bar_status_set_listener(on ? side_bar_status_listener : NULL);
     s_listening = on;
 }
 

@@ -12,10 +12,12 @@
 #include "main.h"
 #include "ota_validation.h"
 #include "portmacro.h"
+#include "side_bar_status.h"
 #include "sleep_wake.h"
 #include "soc/gpio_num.h"
 #include "state_manager.h"
 #include "wifi.h"
+#include "wifi_cycle.h"
 #include <stdint.h>
 
 
@@ -141,6 +143,12 @@ void power_manager_task(void *pvParameters)
 
             if (s_wifi_needed_to_stop == true)
             {
+                /* How the attempt of this cycle ended, kept for the side bar before the Wi-Fi goes down: the alert
+                 * says it at the next refresh (SPEC 4.2). The driver is up here, so "not connected" is a failed
+                 * attempt, as the update manager takes it (wifi_cycle_attempt). A cycle without Wi-Fi leaves the
+                 * last answer as it is. */
+                side_bar_status_set_sync_failed(wifi_cycle_attempt(true, (xEventGroupGetBits(s_wifi_event_group) &
+                        WIFI_STA_CONNECTED_BIT) != 0) == WIFI_ATTEMPT_FAILED);
                 clean_stop_wifi();
                 xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
                 //FIXME: utiliser WIFI_EVENT_STA_STOP

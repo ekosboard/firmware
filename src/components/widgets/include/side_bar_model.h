@@ -132,6 +132,28 @@ void side_bar_battery_layout(int text_w, int *icon_x, int *text_x);
  * length, 0 for a value that is not a character. */
 int side_bar_utf8(uint32_t code_point, char out[5]);
 
+/* ───────────────────────── STATUS: the alert box (SPEC 4.2) ───────────────────────── */
+
+/* A box of 28 x 28 under the battery, centred on (41, 66), symbol_nerdfont_28; empty in normal operation. One icon at
+ * a time, and the alert wins over the gear. */
+#define SIDE_BAR_ALERT_X        27
+#define SIDE_BAR_ALERT_Y        52
+#define SIDE_BAR_GLYPH_GEAR         0xF013u     /* config mode: the board is awake and reachable by the app */
+#define SIDE_BAR_GLYPH_WIFI_ALERT   0xF16B5u    /* the last synchronisation failed */
+
+typedef enum {
+    SIDE_BAR_ALERT_NONE = 0,
+    SIDE_BAR_ALERT_GEAR,
+    SIDE_BAR_ALERT_WIFI
+} side_bar_alert_t;
+
+/* Which icon the box shows: the Wi-Fi alert when the last synchronisation failed (even in config mode), else the gear
+ * in config mode, else nothing. */
+side_bar_alert_t side_bar_alert_choose(bool config_mode, bool sync_failed);
+
+/* Code point of the icon of an alert, 0 for none. */
+uint32_t side_bar_alert_glyph(side_bar_alert_t alert);
+
 /* ───────────────────────── LAST: the last refresh (SPEC 4.2, 4.3) ───────────────────────── */
 
 /* Refresh icon (16 px) and "HH:MM" (Regular 16) side by side, centred together on x = 41.5; the date "J MOIS"
