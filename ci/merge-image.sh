@@ -13,8 +13,9 @@ BUILD_DIR=${1:?usage: merge-image.sh <build-dir> <output.bin>}
 OUT=${2:?usage: merge-image.sh <build-dir> <output.bin>}
 FLASH_SIZE=16MB
 
-cd "$BUILD_DIR"
+# The output path is relative to where the script is called from: resolve it before changing directory.
 OUT=$(realpath -m "$OUT")
+cd "$BUILD_DIR"
 
 TABLE=$(python3 "${IDF_PATH:?IDF_PATH is not set (source export.sh)}/components/partition_table/gen_esp32part.py" \
         partition_table/partition-table.bin)
