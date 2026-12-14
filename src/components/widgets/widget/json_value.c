@@ -23,6 +23,7 @@
 #include "widget_frame.h"
 #include "HTTPS_request.h"
 #include "font.h"
+#include "lvgl.h"
 #include "wifi.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -36,20 +37,49 @@
 
 static const char *TAG = "WIDGET_JSON_VALUE";
 
-#define JV_PAD      8                   /* clear on every side of the box (the frame is inside it) */
-#define JV_GAP      12                  /* between the label and the value */
+#define JV_PAD      8                   /* clear on every side of the box; the frame (4 px) is inside it */
+#define JV_RULE     2                   /* the black rule between two rows */
+#define JV_PILL_PAD_Y   6               /* the pill of a boolean: above and below the capital */
+#define JV_PILL_PAD_X   12
 
 static json_value_t s_child;
 
 /* ================================================================================================================
- * VIEW: draws a json_value_t. No request, no setting, no decision about a value.
+ * VIEW: draws a json_value_t, as design/SPEC.md 8.10 says. No request, no setting, no decision about a value.
+ *
+ * One rule for every box size, "the step": the largest of seven steps (the sizes of the value and of what goes with it) that
+ * fits the height of a row and the widest number of the rows. S steps stack the label above the value, I steps put the label
+ * on the left and the value (and unit) on the right. One step for all the rows, so the sizes never differ from row to row.
  * ============================================================================================================== */
+
+typedef struct {
+    bool    stack;
+    uint8_t value;                      /* Bold */
+    uint8_t label;                      /* Regular */
+    uint8_t unit;                       /* Regular */
+    uint8_t text;                       /* Bold: a text, ON/OFF */
+    uint8_t error;                      /* Bold from 22 up, Regular under: the first size tried for an error */
+    uint8_t gap;                        /* between the value and the unit */
+} step_t;
+
+static const step_t k_steps[] = {
+    { true,  128, 32, 64, 64, 32, 12 },     /* S128 */
+    { true,   96, 28, 48, 48, 28, 10 },     /* S96  */
+    { true,   64, 24, 32, 32, 28,  8 },     /* S64  */
+    { true,   48, 18, 24, 32, 24,  6 },     /* S48  */
+    { false,  48, 22, 24, 32, 24,  6 },     /* I48  */
+    { false,  32, 18, 18, 24, 22,  6 },     /* I32  */
+    { false,  24, 16, 16, 22, 16,  4 },     /* I24  */
+};
+#define STEP_COUNT  ((int)(sizeof(k_steps) / sizeof(k_steps[0])))
+
+/* The errors go down from the size of the step through these, until they fit. */
+static const uint8_t k_error_px[] = { 32, 28, 24, 22, 18, 16 };
 
 static const lv_font_t *font_regular(uint8_t px)
 {
     switch (px)
     {
-        case 14: return &roboto_reg_14;
         case 16: return &roboto_reg_16;
         case 18: return &roboto_reg_18;
         case 24: return &roboto_reg_24;
@@ -65,17 +95,41 @@ static const lv_font_t *font_bold(uint8_t px)
 {
     switch (px)
     {
-        case 14: return &roboto_bold_14;
-        case 16: return &roboto_bold_16;
-        case 18: return &roboto_bold_18;
         case 24: return &roboto_bold_24;
         case 28: return &roboto_bold_28;
         case 32: return &roboto_bold_32;
         case 48: return &roboto_bold_48;
         case 64: return &roboto_bold_64;
+        case 96: return &roboto_bold_96;
+        case 128: return &roboto_bold_128;
         default: return &roboto_bold_22;
     }
 }
+
+/* The font of an error of this size: Bold from 22 up, Regular under. */
+static const lv_font_t *font_error(uint8_t px)
+{
+    return px >= 22 ? font_bold(px) : font_regular(px);
+}
+
+/* The font of the cross of an error: the symbol font of the same size (it has U+F0156 in each). */
+static const lv_font_t *font_cross(uint8_t px)
+{
+    switch (px)
+    {
+        case 16: return &symbol_nerdfont_16;
+        case 18: return &symbol_nerdfont_18;
+        case 24: return &symbol_nerdfont_24;
+        case 28: return &symbol_nerdfont_28;
+        case 32: return &symbol_nerdfont_32;
+        default: return &symbol_nerdfont_22;
+    }
+}
+
+#define GLYPH_CROSS "\xF3\xB0\x85\x96"      /* U+F0156 */
+#define GLYPH_INFO  "\xF3\xB0\x8B\xBD"      /* U+F02FD */
+#define GLYPH_WIFI  "\xF3\xB0\x96\xAA"      /* U+F05AA */
+#define GLYPH_DASH  "\xE2\x80\x94"          /* U+2014 */
 
 static int text_width(const lv_font_t *font, const char *txt)
 {
@@ -84,14 +138,133 @@ static int text_width(const lv_font_t *font, const char *txt)
     return size.x;
 }
 
-/* The next smaller size of the fonts of the project (the sizes jv_style() draws from), or the same when there is none. */
-static uint8_t smaller_px(uint8_t px)
+/* The code point at the start of a UTF-8 text (0 for an empty or malformed one). */
+static uint32_t utf8_cp(const char *s)
 {
-    static const uint8_t sizes[] = { 64, 48, 32, 28, 24, 22, 18, 16, 14 };
-    for (size_t i = 0; i < sizeof(sizes); i++)
-        if (sizes[i] < px)
-            return sizes[i];
-    return px;
+    const unsigned char *u = (const unsigned char *)s;
+    if (u[0] < 0x80)
+        return u[0];
+    int more = u[0] >= 0xF0 ? 3 : (u[0] >= 0xE0 ? 2 : (u[0] >= 0xC0 ? 1 : -1));
+    if (more < 0)
+        return 0;
+    uint32_t cp = u[0] & (0x3F >> more);
+    for (int i = 1; i <= more; i++)
+    {
+        if ((u[i] & 0xC0) != 0x80)
+            return 0;
+        cp = (cp << 6) | (u[i] & 0x3F);
+    }
+    return cp;
+}
+
+static uint32_t first_cp(const char *s)
+{
+    return utf8_cp(s);
+}
+
+static uint32_t last_cp(const char *s)
+{
+    size_t n = strlen(s);
+    if (n == 0)
+        return 0;
+    size_t i = n - 1;
+    while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80)
+        i--;
+    return utf8_cp(s + i);
+}
+
+/* Ink of a glyph, in pixels: the box of the bitmap and where it sits. Zero when the font has no such glyph. */
+static bool glyph_of(const lv_font_t *font, uint32_t cp, lv_font_glyph_dsc_t *d)
+{
+    return cp != 0 && lv_font_get_glyph_dsc(font, d, cp, 0);
+}
+
+/* The height of the ink of a digit and of a capital, and what the font keeps under the baseline. */
+static int digit_h(const lv_font_t *f)
+{
+    lv_font_glyph_dsc_t d;
+    return glyph_of(f, '0', &d) ? (int)d.box_h : f->line_height * 7 / 10;
+}
+
+static int cap_h(const lv_font_t *f)
+{
+    lv_font_glyph_dsc_t d;
+    return glyph_of(f, 'H', &d) ? (int)d.box_h : f->line_height * 7 / 10;
+}
+
+/* The distance from the left edge of a label to the ink of its first letter, and from the end of its text to the ink of its
+ * last one: the design places the ink at 8 px from the sides of the box, not the label. */
+static int left_bearing(const lv_font_t *f, const char *txt)
+{
+    lv_font_glyph_dsc_t d;
+    return glyph_of(f, first_cp(txt), &d) ? (int)d.ofs_x : 0;
+}
+
+static int right_bearing(const lv_font_t *f, const char *txt)
+{
+    lv_font_glyph_dsc_t d;
+    if (!glyph_of(f, last_cp(txt), &d))
+        return 0;
+    const int r = (int)d.adv_w - (int)d.ofs_x - (int)d.box_w;
+    return r > 0 ? r : 0;
+}
+
+/* The width of a text as the sum of the advances of its letters, without the kerning LVGL applies: the design measures the
+ * words of an error that way, and puts the cross that far from the end of the words. */
+static int text_width_plain(const lv_font_t *f, const char *txt)
+{
+    int sum = 0;
+    for (const unsigned char *u = (const unsigned char *)txt; *u != '\0';)
+    {
+        lv_font_glyph_dsc_t d;
+        if (glyph_of(f, utf8_cp((const char *)u), &d))
+            sum += (int)d.adv_w;
+        u += *u < 0x80 ? 1 : (*u >= 0xF0 ? 4 : (*u >= 0xE0 ? 3 : 2));
+    }
+    return sum;
+}
+
+/* The y of a label's box so that its baseline is at `baseline`. */
+static int box_y(const lv_font_t *f, int baseline)
+{
+    return baseline - (f->line_height - f->base_line);
+}
+
+/* One pass over the rows: the step of the rule of the page. `rows` rows in a w x h box. */
+static int choose_step(const json_value_t *c, int w, int h)
+{
+    const int n = c->rows > 0 ? c->rows : 1;
+    const int wc = w - 2 * JV_PAD;
+    const int hc = h - 2 * JV_PAD;
+    const int rh = (hc - (n - 1) * JV_RULE) / n;
+    for (int i = 0; i < STEP_COUNT; i++)
+    {
+        const step_t *st = &k_steps[i];
+        const lv_font_t *vf = font_bold(st->value);
+        const lv_font_t *lf = font_regular(st->label);
+        const lv_font_t *uf = font_regular(st->unit);
+        const int need_h = st->stack ? cap_h(lf) + lf->base_line + 3 + digit_h(vf) + 16 : digit_h(vf) + 12;
+        if (need_h > rh)
+            continue;
+        const int limit = st->stack ? wc : wc / 2;
+        bool fits = true;
+        for (int k = 0; k < c->rows && fits; k++)
+        {
+            const json_value_row_t *r = &c->row[k];
+            if (r->kind != JV_KIND_NUMBER)
+                continue;
+            const int need = text_width(vf, r->text) + (r->unit[0] != '\0' ? st->gap + text_width(uf, r->unit) : 0);
+            fits = need <= limit;
+        }
+        if (fits)
+            return i;
+    }
+    return STEP_COUNT - 1;
+}
+
+int widget_json_value_view_step(const json_value_t *c, uint16_t w, uint16_t h)
+{
+    return choose_step(c, w, h);
 }
 
 static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
@@ -106,109 +279,280 @@ static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
     return o;
 }
 
-static lv_obj_t *text_label(lv_obj_t *parent, const char *text, const lv_font_t *font)
+/* A label on one line, `width` px wide at most (the text is cut with dots if it does not fit), its box at x, y. */
+static lv_obj_t *label_at(lv_obj_t *parent, const char *text, const lv_font_t *font, int x, int y, int width)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_label_set_text(l, text);
     lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(l, lv_color_black(), LV_PART_MAIN);
+    if (width > 0)
+    {
+        /* LVGL only dots a text that does not fit the height of its label, so the height is the one of a line */
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(l, width);
+        lv_obj_set_height(l, lv_font_get_line_height(font));
+    }
+    lv_obj_set_pos(l, x, y);
     return l;
 }
 
-/* A label that stays on one line: at most `width` px, cut with dots. LVGL only dots a text that does not fit its height, so the
- * height is the one of a line. */
-static void one_line(lv_obj_t *label, const lv_font_t *font, int width)
+static void fill_box(lv_obj_t *parent, int x, int y, int w, int h)
 {
-    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(label, width);
-    lv_obj_set_height(label, lv_font_get_line_height(font));
+    lv_obj_t *o = plain_box(parent, w, h);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(o, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_pos(o, x, y);
 }
 
-/* value (bold) and unit (regular) in a line, the value as large as it can be (from `value_px` down) in `avail` px; if even the
- * smallest does not fit the value is cut with dots. A state is one regular text, no unit. */
-static lv_obj_t *value_group(lv_obj_t *row, const json_value_row_t *r, const jv_style_t *st, int avail)
+/* Where a block of `bw` px goes: at the left margin (stack) or its right ink edge on the right margin (in line). */
+typedef struct {
+    int w;                              /* of the box */
+    int wc;                             /* of the area: w - 16 */
+    const step_t *st;
+    int baseline;                       /* of the numbers of this row: the bottom of the digits */
+    int digit;                          /* height of a digit of the value font */
+} ctx_t;
+
+/* the widest a value may be: the whole width stacked, 70 % of it in line (a number: 50 %, it was checked by the step) */
+static int value_room(const ctx_t *c)
 {
-    lv_obj_t *grp = plain_box(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(grp, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(grp, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    return c->st->stack ? c->wc : c->wc * 70 / 100;
+}
 
-    if (r->is_state)
-    {
-        uint8_t px = st->message_px;
-        while (px > 14 && text_width(font_regular(px), r->text) > avail)
-            px = smaller_px(px);
-        lv_obj_t *l = text_label(grp, r->text, font_regular(px));
-        if (text_width(font_regular(px), r->text) > avail)
-            one_line(l, font_regular(px), avail);
-        return grp;
-    }
-
+/* returns the width taken by the block (for the label to take the rest) */
+static int draw_number(lv_obj_t *p, const ctx_t *c, const json_value_row_t *r)
+{
+    const step_t *st = c->st;
+    const lv_font_t *vf = font_bold(st->value);
+    const lv_font_t *uf = font_regular(st->unit);
     const bool unit = r->unit[0] != '\0';
-    uint8_t px = st->value_px;
+    const int vw = text_width(vf, r->text);
+    const int uw = unit ? text_width(uf, r->unit) : 0;
+    int vx, ux = 0;
+    if (st->stack)
+    {
+        vx = JV_PAD - left_bearing(vf, r->text);
+        ux = vx + vw + st->gap;
+    }
+    else if (unit)
+    {
+        ux = c->w - JV_PAD + right_bearing(uf, r->unit) - uw;
+        vx = ux - st->gap - vw;
+    }
+    else
+        vx = c->w - JV_PAD + right_bearing(vf, r->text) - vw;
+    label_at(p, r->text, vf, vx, box_y(vf, c->baseline), 0);
+    if (unit)
+        label_at(p, r->unit, uf, ux, box_y(uf, c->baseline), 0);
+    return vw + (unit ? st->gap + uw : 0);
+}
+
+static int draw_text(lv_obj_t *p, const ctx_t *c, const char *text)
+{
+    const lv_font_t *tf = font_bold(c->st->text);
+    int room = value_room(c);
+    const int tw = text_width(tf, text);
+    const int bw = tw < room ? tw : room;
+    lv_obj_t *l = label_at(p, text, tf, 0, box_y(tf, c->baseline), bw + 2);     /* +2: a text that fits is not dotted for a rounding */
+    /* the ink of the last letter (of the dots when the text is cut) ends at the margin */
+    const int rsb = right_bearing(tf, tw > room ? "." : text);
+    int x = c->st->stack ? JV_PAD - left_bearing(tf, text) : c->w - JV_PAD + rsb - (bw + 2);
+    lv_obj_set_x(l, x);
+    if (!c->st->stack)
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
+    return bw;
+}
+
+/* ON: white on black. OFF: black in a frame of 2 px. No radius. The pill is the ink of the capitals and a margin that grows
+ * with the size of the text (design: 7 and 14 px at 48, 6 and 12 at 32, 4 and 10 under). */
+static int draw_pill(lv_obj_t *p, const ctx_t *c, const char *text, bool on)
+{
+    const lv_font_t *tf = font_bold(c->st->text);
+    const int pad_y = c->st->text >= 48 ? 7 : (c->st->text >= 32 ? 6 : 4);
+    const int pad_x = c->st->text >= 48 ? 14 : (c->st->text >= 32 ? 12 : 10);
+    const int lsb = left_bearing(tf, text);
+    const int ink = text_width(tf, text) - lsb - right_bearing(tf, text);
+    const int ph = cap_h(tf) + 2 * pad_y;
+    const int pw = ink + 2 * pad_x;
+    const int px = c->st->stack ? JV_PAD : c->w - JV_PAD - pw;
+    const int centre = c->baseline - c->digit / 2;
+    const int py = centre - ph / 2;
+
+    lv_obj_t *pill = plain_box(p, pw, ph);
+    lv_obj_set_pos(pill, px, py);
+    if (on)
+    {
+        lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(pill, lv_color_black(), LV_PART_MAIN);
+    }
+    else
+    {
+        lv_obj_set_style_border_width(pill, 2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(pill, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_border_opa(pill, LV_OPA_COVER, LV_PART_MAIN);
+    }
+    /* the capitals centred in the pill: the baseline is half a capital under the centre */
+    lv_obj_t *l = label_at(p, text, tf, px + pad_x - lsb, box_y(tf, centre + cap_h(tf) / 2), 0);
+    lv_obj_set_style_text_color(l, on ? lv_color_white() : lv_color_black(), LV_PART_MAIN);
+    return pw;
+}
+
+/* A cross and the words of an error, down from the size of the step until they fit the room. */
+static int draw_error(lv_obj_t *p, const ctx_t *c, const char *text)
+{
+    const int room = value_room(c);
+    size_t i = 0;
+    while (i < sizeof(k_error_px) && k_error_px[i] > c->st->error)
+        i++;
+    if (i >= sizeof(k_error_px))
+        i = sizeof(k_error_px) - 1;
+    uint8_t px = k_error_px[i];
+    /* what the error would take at the size of the step: the label leaves it that much (the words may then shrink) */
+    int nominal = text_width(font_cross(px), GLYPH_CROSS) + px / 4 + text_width(font_error(px), text);
+    if (nominal > room)
+        nominal = room;
+    int cross_gap, total;
     for (;;)
     {
-        const int unit_px = px >= 48 ? 28 : (px >= 28 ? 22 : 18);
-        const int need = text_width(font_bold(px), r->text) + (unit ? 6 + text_width(font_regular((uint8_t)unit_px), r->unit) : 0);
-        if (need <= avail || px <= 18)
+        cross_gap = px / 4;
+        total = text_width(font_cross(px), GLYPH_CROSS) + cross_gap + text_width(font_error(px), text);
+        if (total <= room || i + 1 >= sizeof(k_error_px))
             break;
-        px = smaller_px(px);
+        px = k_error_px[++i];
     }
-    const uint8_t unit_px = px >= 48 ? 28 : (px >= 28 ? 22 : 18);
-    const int unit_w = unit ? 6 + text_width(font_regular(unit_px), r->unit) : 0;
-    lv_obj_t *v = text_label(grp, r->text, font_bold(px));
-    if (text_width(font_bold(px), r->text) + unit_w > avail)
-        one_line(v, font_bold(px), avail > unit_w ? avail - unit_w : 1);
-    if (unit)
+    const lv_font_t *ef = font_error(px);
+    const lv_font_t *xf = font_cross(px);
+    const int xw = text_width(xf, GLYPH_CROSS);
+    int tw = text_width(ef, text);
+    const int plain = text_width_plain(ef, text);
+    if (xw + cross_gap + plain > room)
+        tw = room - xw - cross_gap > 8 ? room - xw - cross_gap : 8;
+    const int rsb = right_bearing(ef, text);
+    const int block = xw + cross_gap + (plain > tw ? plain : tw);
+    const int x0 = c->st->stack ? JV_PAD : c->w - JV_PAD - block;      /* the cross: as if the words ended at the margin */
+    const int tx = c->st->stack ? x0 + block - tw : c->w - JV_PAD + rsb - tw;     /* the ink of the words ends at the margin */
+
+    /* the cross: its ink centred on the middle of the capitals of the words */
+    lv_font_glyph_dsc_t d;
+    int ink_top = 0, ink_h = xf->line_height / 2, ink_dx = 0;
+    if (glyph_of(xf, 0xF0156, &d))
     {
-        lv_obj_t *u = text_label(grp, r->unit, font_regular(unit_px));
-        lv_obj_set_style_pad_left(u, 6, LV_PART_MAIN);
-        lv_obj_set_style_pad_bottom(u, px / 8, LV_PART_MAIN);       /* sits near the baseline of the value */
+        ink_h = (int)d.box_h;
+        ink_top = xf->line_height - xf->base_line - (int)d.box_h - (int)d.ofs_y;
+        ink_dx = (int)d.ofs_x;
     }
-    return grp;
+    const int mid = c->baseline - cap_h(ef) / 2;
+    label_at(p, GLYPH_CROSS, xf, x0 - ink_dx, mid - ink_top - ink_h / 2, 0);
+    label_at(p, text, ef, tx, box_y(ef, c->baseline), tw + 2);
+    return nominal;
 }
 
-static void view_row(lv_obj_t *content, int i, int cw, bool last, const json_value_row_t *r, const jv_style_t *st)
+static void view_row(lv_obj_t *p, int y0, int rh, const ctx_t *base, const json_value_row_t *row)
 {
-    lv_obj_t *row = plain_box(content, cw, st->row_h);
-    lv_obj_set_pos(row, 0, i * st->row_h);
-    if (!last)
+    const step_t *st = base->st;
+    json_value_row_t as_text;
+    const json_value_row_t *r = row;
+    if (row->kind == JV_KIND_NUMBER)
     {
-        lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
-        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, LV_PART_MAIN);
-        lv_obj_set_style_border_color(row, lv_color_black(), LV_PART_MAIN);
-    }
-
-    const bool has_label = r->label[0] != '\0';
-    const lv_font_t *lfont = font_regular(st->label_px);
-    if (st->stacked)
-    {
-        /* the label above, the value under it, the two centred in the row */
-        const int label_h = has_label ? lv_font_get_line_height(lfont) : 0;
-        const int value_h = lv_font_get_line_height(font_bold(st->value_px));
-        const int top = (st->row_h - (label_h + 4 + value_h)) / 2;
-        if (has_label)
+        /* a number that does not fit even the smallest step is a text: cut with dots, and its unit is not shown */
+        const int need = text_width(font_bold(st->value), row->text) +
+                (row->unit[0] != '\0' ? st->gap + text_width(font_regular(st->unit), row->unit) : 0);
+        if (need > (st->stack ? base->wc : base->wc / 2))
         {
-            lv_obj_t *l = text_label(row, r->label, lfont);
-            one_line(l, lfont, cw);
-            lv_obj_set_pos(l, 0, top > 0 ? top : 0);
+            as_text = *row;
+            as_text.kind = JV_KIND_TEXT;
+            as_text.unit[0] = '\0';
+            r = &as_text;
         }
-        lv_obj_t *grp = value_group(row, r, st, cw);
-        lv_obj_set_pos(grp, 0, (top > 0 ? top : 0) + (has_label ? label_h + 4 : 0));
-        return;
+    }
+    const lv_font_t *vf = font_bold(st->value);
+    const lv_font_t *lf = font_regular(st->label);
+    const bool has_label = r->label[0] != '\0';
+    ctx_t c = *base;
+    c.digit = digit_h(vf);
+
+    if (st->stack)
+    {
+        /* the label above, the value under it, the pair centred in the row by its ink */
+        const int cap = has_label ? cap_h(lf) : 0;
+        const int block = (has_label ? cap + lf->base_line + 3 : 0) + c.digit;
+        const int top = y0 + (rh - block) / 2;
+        c.baseline = top + block;
+        if (has_label)
+            label_at(p, r->label, lf, JV_PAD - left_bearing(lf, r->label), box_y(lf, top + cap), c.wc);
+    }
+    else
+        c.baseline = y0 + (rh - c.digit) / 2 + c.digit;
+
+    int bw = 0;                         /* what the value takes: the label has the rest */
+    switch (r->kind)
+    {
+        case JV_KIND_NUMBER:  bw = draw_number(p, &c, r); break;
+        case JV_KIND_TEXT:    bw = draw_text(p, &c, r->text); break;
+        case JV_KIND_BOOL:    bw = draw_pill(p, &c, r->text, strcmp(r->text, "ON") == 0); break;
+        case JV_KIND_ERROR:   bw = draw_error(p, &c, r->text); break;
+        case JV_KIND_ABSENT:
+        case JV_KIND_PENDING:
+        default:
+        {
+            const char *mark = r->kind == JV_KIND_ABSENT ? GLYPH_DASH : "...";
+            const json_value_row_t dash = { .kind = JV_KIND_NUMBER };
+            json_value_row_t tmp = dash;
+            snprintf(tmp.text, sizeof(tmp.text), "%s", mark);
+            bw = draw_number(p, &c, &tmp);
+            break;
+        }
     }
 
-    /* the label on the left (at most 40 % of the width), the value and the unit on the right */
-    int label_w = 0;
-    if (has_label)
+    if (!st->stack && has_label)
     {
-        label_w = text_width(lfont, r->label);
-        if (label_w > cw * 40 / 100)
-            label_w = cw * 40 / 100;
-        lv_obj_t *l = text_label(row, r->label, lfont);
-        one_line(l, lfont, label_w + 2);                /* +2: a text that fits must not be dotted for a rounding */
-        lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+        /* in line: the label on the left, with what the value leaves, and cut with dots when it is longer */
+        int room = c.wc - bw - 12;
+        if (room < 8)
+            room = 8;
+        const int lw = text_width(lf, r->label);
+        const int w = lw < room ? lw + 2 : room;
+        label_at(p, r->label, lf, JV_PAD - left_bearing(lf, r->label), box_y(lf, c.baseline), w);
     }
-    lv_obj_t *grp = value_group(row, r, st, cw - label_w - (has_label ? JV_GAP : 0));
-    lv_obj_align(grp, LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+/* The message of the whole widget: an icon, a title and a hint, at the top left (as the http_button's). */
+static void view_notice(lv_obj_t *p, int w, int h, const char *title)
+{
+    jv_icon_t icon;
+    const char *hint = jv_notice_hint(title, &icon);
+    const bool small = (w < 300 || h < 160);
+    const lv_font_t *ifont = small ? &symbol_nerdfont_28 : &symbol_nerdfont_48;
+    const lv_font_t *tfont = small ? &roboto_bold_22 : &roboto_bold_28;
+    const lv_font_t *hfont = small ? &roboto_reg_18 : &roboto_reg_22;
+    const int icon_px = small ? 32 : 48;
+    const int x = small ? 15 : 16;
+    const int y = small ? 18 : h / 5;       /* the design: 60 px down in 300 */
+    const int gap = small ? 7 : 15;
+    const int avail = w > 2 * x ? w - 2 * x : w;
+    const char *glyph = icon == JV_ICON_INFO ? GLYPH_INFO : (icon == JV_ICON_WIFI_OFF ? GLYPH_WIFI : GLYPH_CROSS);
+
+    /* The design puts the ink of the first letter where the ink of the reference letter is (an "N" for the title, an "A" for
+     * the hint, the info icon for the icon), the title after the ink of its icon, and the cross one pixel higher than the other
+     * two icons: the offsets below are what makes the drawing the design's to the pixel. */
+    lv_font_glyph_dsc_t d, info;
+    int icon_dx = 0, icon_dy = 0, title_dx = 0, hint_dx = 0;
+    if (glyph_of(ifont, 0xF02FD, &info) && glyph_of(ifont, first_cp(glyph), &d))
+    {
+        icon_dx = (int)info.ofs_x - (int)d.ofs_x;
+        title_dx = (int)d.box_w - (int)info.box_w;
+        icon_dy = icon == JV_ICON_CLOSE ? -1 : 0;
+    }
+    title_dx += left_bearing(tfont, "N") - left_bearing(tfont, title);
+    hint_dx = left_bearing(hfont, "A") - left_bearing(hfont, hint);
+    label_at(p, glyph, ifont, 16 + icon_dx, y + icon_dy, 0);
+    const int title_x = x + icon_px + gap + title_dx;
+    const int tw = w - title_x - JV_PAD > 8 ? w - title_x - JV_PAD : 8;       /* up to the margin: "Response too large" fits at 256 px */
+    label_at(p, title, tfont, title_x, y + (small ? 1 : 6), tw);
+    lv_obj_t *l = label_at(p, hint, hfont, (small ? 16 : x) + hint_dx, y + icon_px + (small ? 8 : 11), 0);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, avail);
 }
 
 static void view_render(widget_t *widget, json_value_t *c)
@@ -217,26 +561,43 @@ static void view_render(widget_t *widget, json_value_t *c)
         return;
     lv_obj_clean(c->content);
 
-    const int cw = (int)widget->width - 2 * JV_PAD;
-    const int ch = (int)widget->height - 2 * JV_PAD;
-    if (cw < 1 || ch < 1)
+    const int w = (int)widget->width;
+    const int h = (int)widget->height;
+    if (w < 2 * JV_PAD + 1 || h < 2 * JV_PAD + 1)
         return;
-    lv_obj_set_size(c->content, cw, ch);
+    lv_obj_set_size(c->content, w, h);
     lv_obj_set_pos(c->content, 0, 0);
 
+    /* every row has the same error (a single row too), or there is no row: one message for the whole widget */
+    const char *title = NULL;
     if (c->rows == 0)
+        title = c->notice;
+    else
     {
-        const lv_font_t *nf = font_regular(cw >= 300 ? 28 : 22);
-        lv_obj_t *l = text_label(c->content, c->notice, nf);
-        one_line(l, nf, cw);
-        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+        bool same = true;
+        for (int i = 0; i < c->rows; i++)
+            if (c->row[i].kind != JV_KIND_ERROR || strcmp(c->row[i].text, c->row[0].text) != 0)
+                same = false;
+        if (same)
+            title = c->row[0].text;
+    }
+    if (title != NULL)
+    {
+        view_notice(c->content, w, h, title);
         return;
     }
 
-    const jv_style_t st = jv_style(c->rows, widget->width, widget->height);
-    for (int i = 0; i < c->rows; i++)
-        view_row(c->content, i, cw, i == c->rows - 1, &c->row[i], &st);
+    const int n = c->rows;
+    const int hc = h - 2 * JV_PAD;
+    const int rh = (hc - (n - 1) * JV_RULE) / n;
+    ctx_t base = { .w = w, .wc = w - 2 * JV_PAD, .st = &k_steps[choose_step(c, w, h)] };
+    for (int i = 0; i < n; i++)
+    {
+        const int y0 = JV_PAD + i * (rh + JV_RULE);
+        view_row(c->content, y0, rh, &base, &c->row[i]);
+        if (i < n - 1)
+            fill_box(c->content, JV_PAD, y0 + rh, base.wc, JV_RULE);
+    }
 }
 
 /* ================================================================================================================
@@ -267,10 +628,10 @@ static void row_set_state(json_value_row_t *r, jv_state_t st, int http)
 {
     char buf[JV_TEXT_MAX];
     snprintf(r->text, sizeof(r->text), "%s", jv_state_text(st, http, buf, sizeof(buf)));
-    r->is_state = true;
+    r->kind = st == JV_NO_DATA || st == JV_OK ? JV_KIND_PENDING : JV_KIND_ERROR;
 }
 
-/* Fills the child from the plan: the labels and units, and `--` where nothing was read. */
+/* Fills the child from the plan: the labels and units, and `...` where nothing was read (never an old value). */
 static void child_from_plan(json_value_t *c, const jv_plan_t *plan)
 {
     c->rows = 0;
@@ -308,12 +669,12 @@ esp_err_t widget_json_value_draw(lv_obj_t *screen)
     lv_obj_set_style_bg_opa(widget->lv_obj, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(widget->lv_obj, 0, LV_PART_MAIN);     /* no border of the theme: the padding is the content area */
     lv_obj_set_style_radius(widget->lv_obj, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(widget->lv_obj, JV_PAD, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(widget->lv_obj, 0, LV_PART_MAIN);          /* the rows are placed from the corner of the box */
     widget_frame_apply(widget->lv_obj, widget->width, widget->height);  /* bottom and right frame, inside the box */
 
     s_child.content = plain_box(widget->lv_obj, 1, 1);
 
-    /* What the settings already say: the labels with `--`, or "No address" at once. Never "Loading...". */
+    /* What the settings already say: the labels with `...`, or "No address" at once. Never "Loading...". */
     jv_plan_t *plan = plan_new();
     if (plan != NULL)
     {
@@ -403,7 +764,7 @@ esp_err_t widget_json_value_update_data(void)
     }
     jv_plan_build(plan, config_get, widget->config);
     if (plan->decimals_bad)
-        ESP_LOGW(TAG, "decimals is not a number from 0 to %d: the numbers are shown as the server sends them", JV_DECIMALS_MAX);
+        ESP_LOGW(TAG, "a decimals setting is not a number from 0 to %d: its numbers are shown as the server sends them", JV_DECIMALS_MAX);
     if (plan->auth_bad)
         ESP_LOGW(TAG, "the authorization setting is too long or has a control character: nothing is requested");
 
@@ -494,11 +855,18 @@ esp_err_t widget_json_value_update_data(void)
                 continue;
             }
             char text[JV_TEXT_MAX];
-            state[k] = jv_read(body, (size_t)len, &plan->line[k], plan->decimals, text, sizeof(text));
+            jv_kind_t kind = JV_KIND_ERROR;
+            state[k] = jv_read(body, (size_t)len, &plan->line[k], text, sizeof(text), &kind);
+            if (state[k] == JV_NO_VALUE)        /* null or an empty text: a dash, not a failure */
+            {
+                state[k] = JV_OK;
+                kind = JV_KIND_ABSENT;
+                text[0] = '\0';
+            }
             if (state[k] == JV_OK)
             {
                 snprintf(r->text, sizeof(r->text), "%s", text);
-                r->is_state = false;
+                r->kind = kind;
             }
         }
         free(body);                     /* before the drawing: it is the large block */

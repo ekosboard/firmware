@@ -6,11 +6,12 @@
  * state of a line and the words that say it, and the sizes of the layout. No ESP-IDF call.
  *
  * Settings of the widget (littlefs/template/json_value.json), for each line k = 1 to 4: label_k, url_k (a secret: it can
- * carry a token), path_k, unit_k; and for the widget: decimals, authorization (a secret).
+ * carry a token), path_k, unit_k, decimals_k; and for the widget: authorization (a secret). Design: design/SPEC.md 8.10.
  *   - A line exists when one of its four settings is set; line 1 always exists.
  *   - An empty url_k reuses the address of the line before it; identical addresses are requested once.
- *   - decimals: empty = as the server sends the number (up to 15 significant digits, no trailing zeros); 0 to 6 = that
- *     many decimals, for a number and for a text that is a number (Home Assistant sends its states as texts).
+ *   - decimals_k (0 to 4, the template says 1): that many decimals, for a number and for a text that is a number (Home
+ *     Assistant sends its states as texts). Empty = as the server sends the number (up to 15 significant digits, no trailing
+ *     zeros). Anything else is ignored (as sent) and logged once. A decimal point, never a separator of thousands.
  *   - authorization: sent as it is as the `Authorization` header of every request of the widget.
  * Never invented: a line that cannot say its value says why (jv_state_t), and never shows an older value. */
 
@@ -21,13 +22,13 @@
 #include "https_url.h"
 
 #define JV_LINES            4
-#define JV_LABEL_MAX        24          /* bytes of a label kept (cut on a character) */
-#define JV_UNIT_MAX         8
+#define JV_LABEL_MAX        40          /* bytes of a label kept (cut on a character); the template says 31 characters */
+#define JV_UNIT_MAX         12          /* bytes of a unit; the template says 6 characters */
 #define JV_PATH_MAX         120
 #define JV_AUTH_MAX         1024        /* a Home Assistant token is about 190 characters */
 #define JV_TEXT_MAX         48          /* bytes of what a line shows, with its NUL: a value, or the words of a state */
 #define JV_VALUE_SHOWN      40          /* bytes of a text value shown; more is cut with "..." */
-#define JV_DECIMALS_MAX     6
+#define JV_DECIMALS_MAX     4
 #define JV_BODY_MAX         (64u * 1024u)       /* an answer above this is refused: "Response too large" */
 #define JV_TLS_INTERNAL_MIN 56000u      /* internal RAM a TLS session needs (same figure as the calendar widgets) */
 
@@ -50,8 +51,21 @@ typedef enum {
     JV_NO_MEMORY,
 } jv_state_t;
 
+/* What a row shows in the place of its value (the drawing differs for each). */
+typedef enum {
+    JV_KIND_PENDING = 0,                /* nothing read yet: "..." */
+    JV_KIND_NUMBER,                     /* a number (or a text that is one), with its unit */
+    JV_KIND_TEXT,                       /* a text, cut with dots, no unit */
+    JV_KIND_BOOL,                       /* "ON" or "OFF" (the text says which), drawn as a pill */
+    JV_KIND_ABSENT,                     /* null or an empty text: a dash, no unit. Not an error */
+    JV_KIND_ERROR,                      /* the words of a state, with a cross */
+} jv_kind_t;
+
+typedef enum { JV_ICON_INFO, JV_ICON_WIFI_OFF, JV_ICON_CLOSE } jv_icon_t;
+
 typedef struct {
     bool        active;                 /* shown */
+    int         decimals;               /* -1: as the server sends it */
     jv_state_t  state;                  /* JV_OK: ready to read; else what the settings say */
     char        label[JV_LABEL_MAX + 1];
     char        unit[JV_UNIT_MAX + 1];
@@ -61,8 +75,7 @@ typedef struct {
 } jv_line_t;
 
 typedef struct {
-    int         decimals;               /* -1: as the server sends it */
-    bool        decimals_bad;           /* the setting is not 0 to 6: automatic was used (the widget logs it once) */
+    bool        decimals_bad;           /* a decimals_k is not 0 to 4: as sent was used for it (the widget logs it once) */
     uint8_t     active;                 /* lines shown */
     jv_line_t   line[JV_LINES];
     uint8_t     url_count;              /* distinct addresses: the requests to make */
@@ -79,15 +92,6 @@ typedef enum {
     JV_FETCH_BAD_ARGS,                  /* ESP_ERR_INVALID_ARG */
     JV_FETCH_FAILED,                    /* the connection or the headers failed */
 } jv_fetch_t;
-
-typedef struct {
-    uint8_t     value_px;               /* font sizes: 14 16 18 22 24 28 32 48 64 (the widget has them in regular and bold) */
-    uint8_t     label_px;
-    uint8_t     unit_px;
-    uint8_t     message_px;             /* the words of a state, shown where the value goes */
-    bool        stacked;                /* label above the value; else label on the left, value (and unit) on the right */
-    uint16_t    row_h;                  /* height of a row */
-} jv_style_t;
 
 typedef const char *(*jv_setting_fn)(void *ctx, const char *key);
 
@@ -111,14 +115,16 @@ extern "C" {
     /* The words shown for a state. `buf` is used by JV_HTTP ("HTTP 401"); the result is never NULL or empty. */
     const char *jv_state_text(jv_state_t s, int http_status, char *buf, size_t cap);
 
-    /* The text of a value: out (cap >= JV_TEXT_MAX) gets it and JV_OK is returned, or the state and out is "". */
-    jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap);
+    /* The text of a value: out (cap >= JV_TEXT_MAX) gets it and JV_OK is returned (kind says what it is), or the state and
+     * out is "". JV_NO_VALUE (null, empty text) is not a failure: the row shows a dash. `kind` may be NULL. */
+    jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap, jv_kind_t *kind);
 
     /* The value of a line in an answer: the path reader, then jv_format(). `body` NULL or empty is JV_NOT_JSON. */
-    jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, int decimals, char *out, size_t cap);
+    jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind);
 
-    /* The layout for `rows` rows in a box of w x h (the box has 8 px clear on every side, the frame is inside them). */
-    jv_style_t jv_style(uint8_t rows, uint16_t w, uint16_t h);
+    /* What the whole widget says when every row has the same state (the title is the text of the state): the icon and the
+     * hint under the title. Never NULL. */
+    const char *jv_notice_hint(const char *title, jv_icon_t *icon);
 
 #ifdef __cplusplus
 }

@@ -62,19 +62,9 @@ static const char *setting(jv_setting_fn get, void *ctx, const char *name, int k
 void jv_plan_build(jv_plan_t *plan, jv_setting_fn get, void *ctx)
 {
     memset(plan, 0, sizeof(*plan));
-    plan->decimals = -1;
 
     size_t n;
-    const char *s = trimmed(get(ctx, "decimals"), &n);
-    if (n > 0)
-    {
-        if (n == 1 && s[0] >= '0' && s[0] <= '0' + JV_DECIMALS_MAX)
-            plan->decimals = s[0] - '0';
-        else
-            plan->decimals_bad = true;
-    }
-
-    s = trimmed(get(ctx, "authorization"), &n);
+    const char *s = trimmed(get(ctx, "authorization"), &n);
     if (n > JV_AUTH_MAX || has_control(s, n))
         plan->auth_bad = true;                  /* not truncated (a cut token is a wrong token), not sent: a control character
                                                  * would end the header and start another */
@@ -90,12 +80,14 @@ void jv_plan_build(jv_plan_t *plan, jv_setting_fn get, void *ctx)
     {
         jv_line_t *line = &plan->line[k - 1];
         line->url_index = -1;
+        line->decimals = -1;
 
-        size_t nl, nu, np, nn;
+        size_t nl, nu, np, nn, nd;
         const char *label = trimmed(setting(get, ctx, "label", k), &nl);
         const char *url = trimmed(setting(get, ctx, "url", k), &nu);
         const char *path = trimmed(setting(get, ctx, "path", k), &np);
         const char *unit = trimmed(setting(get, ctx, "unit", k), &nn);
+        const char *dec = trimmed(setting(get, ctx, "decimals", k), &nd);
         line->active = (k == 1) || nl > 0 || nu > 0 || np > 0 || nn > 0;
         if (!line->active)
             continue;
@@ -103,6 +95,13 @@ void jv_plan_build(jv_plan_t *plan, jv_setting_fn get, void *ctx)
 
         copy_text(line->label, sizeof(line->label), label, nl);
         copy_text(line->unit, sizeof(line->unit), unit, nn);
+        if (nd > 0)
+        {
+            if (nd == 1 && dec[0] >= '0' && dec[0] <= '0' + JV_DECIMALS_MAX)
+                line->decimals = dec[0] - '0';
+            else
+                plan->decimals_bad = true;
+        }
 
         if (nu > 0)
         {
@@ -204,7 +203,7 @@ const char *jv_state_text(jv_state_t s, int http_status, char *buf, size_t cap)
         case JV_BAD_PATH:           return "Bad path";
         case JV_BAD_AUTH:           return "Bad authorization";
         case JV_NO_NETWORK:         return "No network";
-        case JV_NO_ANSWER:          return "No answer";
+        case JV_NO_ANSWER:          return "No network";    /* the design says one text for both: the log tells them apart */
         case JV_NOT_JSON:           return "Not JSON";
         case JV_PATH_NOT_FOUND:     return "Path not found";
         case JV_TOO_LARGE:          return "Response too large";
@@ -221,7 +220,7 @@ const char *jv_state_text(jv_state_t s, int http_status, char *buf, size_t cap)
             return "HTTP error";
         case JV_NO_DATA:
         case JV_OK:
-        default:                    return "--";
+        default:                    return "...";
     }
 }
 
@@ -280,8 +279,11 @@ static jv_state_t format_text(const char *text, bool cut, char *out, size_t cap)
     return JV_OK;
 }
 
-jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap)
+jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap, jv_kind_t *kind_out)
 {
+    jv_kind_t scratch;
+    jv_kind_t *kind = kind_out != NULL ? kind_out : &scratch;
+    *kind = JV_KIND_ERROR;
     if (cap < JV_TEXT_MAX)
         return JV_NO_MEMORY;
     out[0] = '\0';
@@ -289,7 +291,8 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap)
     switch (v->type)
     {
         case JP_BOOL:
-            snprintf(out, cap, "%s", v->boolean ? "on" : "off");
+            snprintf(out, cap, "%s", v->boolean ? "ON" : "OFF");
+            *kind = JV_KIND_BOOL;
             return JV_OK;
         case JP_NUMBER:
             if (v->number_too_long)
@@ -297,6 +300,8 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap)
             st = format_number(strtod(v->number, NULL), decimals, out, cap);
             if (st != JV_OK)
                 out[0] = '\0';
+            else
+                *kind = JV_KIND_NUMBER;
             return st;
         case JP_STRING:
         {
@@ -309,12 +314,18 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap)
                 tmp[n] = '\0';
                 st = format_number(strtod(tmp, NULL), decimals, out, cap);
                 if (st == JV_OK)
+                {
+                    *kind = JV_KIND_NUMBER;
                     return JV_OK;
+                }
                 out[0] = '\0';          /* too big for a double: shown as the text it is */
             }
-            return format_text(v->text, v->truncated, out, cap);
+            st = format_text(v->text, v->truncated, out, cap);
+            *kind = st == JV_OK ? JV_KIND_TEXT : JV_KIND_ABSENT;
+            return st;
         }
         case JP_NULL:
+            *kind = JV_KIND_ABSENT;
             return JV_NO_VALUE;
         case JP_OBJECT:
         case JP_ARRAY:
@@ -323,67 +334,60 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap)
     }
 }
 
-jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, int decimals, char *out, size_t cap)
+jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind)
 {
     if (cap > 0)
         out[0] = '\0';
+    if (kind != NULL)
+        *kind = JV_KIND_ERROR;
     if (body == NULL || len == 0)
         return JV_NOT_JSON;
     jp_value_t v;
     const jv_state_t st = jv_state_from_extract(jp_extract(body, len, &line->steps, &v));
     if (st != JV_OK)
         return st;
-    return jv_format(&v, decimals, out, cap);
+    return jv_format(&v, line->decimals, out, cap, kind);
 }
 
-/* ------------------------------------------------------------------------------------------------ layout */
+/* ------------------------------------------------------------------------------------------------ the whole widget */
 
-/* The largest size of the list (the fonts of the project) whose line is at most `room` px. A font of size px has a line
- * about 1.17 times as high. */
-static uint8_t fit_px(int room, const uint8_t *sizes, size_t count)
+/* The hints and icons of design/SPEC.md 8.10 for the states that the cahier des charges names; the others (this widget has a
+ * few more) get a hint of the same kind. */
+const char *jv_notice_hint(const char *title, jv_icon_t *icon)
 {
-    for (size_t i = 0; i < count; i++)
-        if (sizes[i] * 117 / 100 + 1 <= room)
-            return sizes[i];
-    return sizes[count - 1];
-}
-
-jv_style_t jv_style(uint8_t rows, uint16_t w, uint16_t h)
-{
-    static const uint8_t value_sizes[] = { 64, 48, 32, 28, 24, 22, 18 };
-    static const uint8_t small_sizes[] = { 22, 18, 16, 14 };
-    jv_style_t st;
-    memset(&st, 0, sizeof(st));
-    if (rows < 1)
-        rows = 1;
-    if (rows > JV_LINES)
-        rows = JV_LINES;
-
-    const int clear = 8;                        /* kept clear on every side: the frame and the margin */
-    const int inner_h = (int)h - 2 * clear;
-    st.row_h = (uint16_t)(inner_h > rows ? inner_h / rows : 1);
-
-    /* Room for a value of 48 px (about 57 px high) next to its label, or for a label and a value of 48 px one above the
-     * other: stacked when the row is at least 100 px high and wide enough for the label above the value. */
-    st.stacked = st.row_h >= 100 && w >= 240;
-    if (st.stacked)
+    jv_icon_t dummy;
+    if (icon == NULL)
+        icon = &dummy;
+    *icon = JV_ICON_CLOSE;
+    if (title == NULL)
+        return "";
+    if (strcmp(title, "No address") == 0)
     {
-        st.label_px = fit_px(st.row_h / 4, small_sizes, sizeof(small_sizes));
-        const int label_h = st.label_px * 117 / 100 + 1;
-        st.value_px = fit_px(st.row_h - label_h - 6, value_sizes, sizeof(value_sizes));
+        *icon = JV_ICON_INFO;
+        return "Add one in the app";
     }
-    else
+    if (strcmp(title, "No network") == 0)
     {
-        st.value_px = fit_px(st.row_h - 4, value_sizes, sizeof(value_sizes));
-        if (st.value_px > 48)
-            st.value_px = 48;                   /* side by side the value shares the width with the label */
-        st.label_px = fit_px(st.row_h - 4, small_sizes, sizeof(small_sizes));
-        if (st.label_px > 22)
-            st.label_px = 22;
+        *icon = JV_ICON_WIFI_OFF;
+        return "Check the Wi-Fi";
     }
-    st.unit_px = st.value_px >= 48 ? 28 : (st.value_px >= 28 ? 22 : 18);
-    st.message_px = st.value_px >= 28 ? 22 : st.value_px;
-    if (st.message_px > 22)
-        st.message_px = 22;
-    return st;
+    if (strcmp(title, "HTTP 401") == 0 || strcmp(title, "HTTP 403") == 0 || strcmp(title, "Bad authorization") == 0)
+        return "Check the authorization";
+    if (strcmp(title, "HTTP 404") == 0 || strcmp(title, "Bad address") == 0)
+        return "Check the address in the app";
+    if (strncmp(title, "HTTP ", 5) == 0)
+        return "The server answered with an error";
+    if (strcmp(title, "Not JSON") == 0)
+        return "The reply is not JSON";
+    if (strcmp(title, "Path not found") == 0 || strcmp(title, "Bad path") == 0)
+        return "Check the paths in the app";
+    if (strcmp(title, "Response too large") == 0)
+        return "The reply is over 64 KB";
+    if (strcmp(title, "Not a value") == 0)
+        return "The path leads to a list or an object";
+    if (strcmp(title, "Too deeply nested") == 0)
+        return "The reply is nested too deeply";
+    if (strcmp(title, "No memory") == 0)
+        return "Not enough memory, trying again later";
+    return "";
 }
