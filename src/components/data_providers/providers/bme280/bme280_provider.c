@@ -62,22 +62,30 @@ static void bme280_delay_us(uint32_t period, void *intf_ptr)
 //  Provider functions
 // ─────────────────────────────────────────────────────────────────────────────
 
-static esp_err_t bme280_provider_init(void)
+/* Tries one address. ESP_OK: a BME280 answers, s_i2c_dev and s_bme280_dev are ready. ESP_ERR_NOT_FOUND: nothing
+ * answers. ESP_ERR_NOT_SUPPORTED: a chip answers, which is not a BME280 (a BME690, for instance: the same image runs on
+ * both boards); its handle is released, so that the other provider can take the address. */
+static esp_err_t try_address(i2c_master_bus_handle_t bus, uint8_t address)
 {
+    if (i2c_master_probe(bus, address, 50) != ESP_OK)
+        return ESP_ERR_NOT_FOUND;
+
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = BME280_I2C_ADDR_PRIM,
+        .device_address  = address,
         .scl_speed_hz    = 100000,
     };
-    esp_err_t err = i2c_master_bus_add_device(i2c_manager_get_bus(), &dev_cfg, &s_i2c_dev);
+    i2c_master_dev_handle_t handle = NULL;
+    esp_err_t err = i2c_master_bus_add_device(bus, &dev_cfg, &handle);
     if (err != ESP_OK)
     {
-        ESP_LOGE(TAG, "i2c_master_bus_add_device failed: %s", esp_err_to_name(err));
-        return err;
+        ESP_LOGW(TAG, "0x%02x answers but i2c_master_bus_add_device failed: %s", address, esp_err_to_name(err));
+        return ESP_ERR_NOT_FOUND;
     }
 
+    memset(&s_bme280_dev, 0, sizeof(s_bme280_dev));
     s_bme280_dev.intf     = BME280_I2C_INTF;
-    s_bme280_dev.intf_ptr = (void *)s_i2c_dev;
+    s_bme280_dev.intf_ptr = (void *)handle;
     s_bme280_dev.read     = bme280_i2c_read;
     s_bme280_dev.write    = bme280_i2c_write;
     s_bme280_dev.delay_us = bme280_delay_us;
@@ -85,9 +93,39 @@ static esp_err_t bme280_provider_init(void)
     int8_t rslt = bme280_init(&s_bme280_dev);
     if (rslt != BME280_OK)
     {
-        ESP_LOGE(TAG, "bme280_init failed (rslt=%d)", rslt);
-        return ESP_FAIL;
+        ESP_LOGW(TAG, "0x%02x answers, it is not a BME280 (init %d)", address, rslt);
+        i2c_master_bus_rm_device(handle);
+        return ESP_ERR_NOT_SUPPORTED;
     }
+
+    s_i2c_dev = handle;
+    ESP_LOGI(TAG, "BME280 found at 0x%02x (chip id 0x%02x)", address, s_bme280_dev.chip_id);
+    return ESP_OK;
+}
+
+static esp_err_t bme280_provider_init(void)
+{
+    i2c_master_bus_handle_t bus = i2c_manager_get_bus();
+    if (bus == NULL)
+    {
+        ESP_LOGW(TAG, "I2C bus not initialized");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    // Both addresses are probed (SDO low or high), like the BME690 provider.
+    const uint8_t addresses[] = { BME280_I2C_ADDR_PRIM, BME280_I2C_ADDR_SEC };
+    esp_err_t found = ESP_ERR_NOT_FOUND;
+    for (size_t i = 0; i < sizeof(addresses) && found != ESP_OK; i++)
+        found = try_address(bus, addresses[i]) == ESP_OK ? ESP_OK : found;
+
+    if (found != ESP_OK)
+    {
+        ESP_LOGW(TAG, "no BME280 on the I2C bus (0x%02x, 0x%02x): the provider stays without data",
+                BME280_I2C_ADDR_PRIM, BME280_I2C_ADDR_SEC);
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    int8_t rslt;
 
     // Configuration forced mode — oversampling x1, pas de filtre
     s_bme280_settings.osr_t  = BME280_OVERSAMPLING_1X;
@@ -105,7 +143,6 @@ static esp_err_t bme280_provider_init(void)
         return ESP_FAIL;
     }
 
-    ESP_LOGI(TAG, "BME280 init OK (chip_id=0x%02x)", s_bme280_dev.chip_id);
     return ESP_OK;
 }
 

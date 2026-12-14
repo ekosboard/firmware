@@ -192,7 +192,11 @@ menu "EKOS -- Data Providers"
         bool "Enable BME280 Provider (I2C)"
         default n
         help
-            Bosch BME280 environmental sensor via I2C (GPIO14/GPIO21).
+            Bosch BME280 environmental sensor via I2C (GPIO14/GPIO21), address
+            0x76 or 0x77 (both probed). Only a BME280 is accepted (chip id 0x60): on a
+            board with a BME690 the provider stays without data and the BME690 provider
+            takes the sensor, so one image runs on both boards (the indoor_climate widget
+            uses the first provider that answers).
             Exposes: temperature (float), humidity (float),
                      pressure (float).
 
