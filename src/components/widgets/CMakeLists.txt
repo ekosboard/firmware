@@ -76,6 +76,8 @@ idf_component_register(
     "widget_utils/calendar_view.c"
     "widget_utils/calendar_feed.c"
     "widget_utils/calendar_events.c"
+    "widget_utils/json_path.c"
+    "widget_utils/json_value_logic.c"
 
     INCLUDE_DIRS
     "include"

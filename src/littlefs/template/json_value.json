@@ -1,0 +1,32 @@
+{
+    "schema": 1,
+    "widget_type": "json_value",
+    "label": "JSON value",
+    "description": "Shows up to four values read from JSON documents served over HTTP(S), such as Home Assistant, ESPHome or a home API.",
+    "iconType": "󰘦",
+    "size": { "width": 400, "height": 240, "min": { "width": 240, "height": 120 } },
+    "position": { "x": 8, "y": 8 },
+    "update_interval": "15m",
+    "update_schedule": { "start": "00:00", "end": "00:00" },
+    "requires": { "wifi": true },
+    "settings": [
+        {"key": "label_1", "type": "string", "label": "Line 1 label", "help": "Short name shown with the value, 24 characters at most", "default": ""},
+        {"key": "url_1", "type": "url", "label": "Line 1 address", "help": "http:// or https:// address of a JSON document, 255 characters at most", "secret": true, "default": ""},
+        {"key": "path_1", "type": "string", "label": "Line 1 path", "help": "Where the value is in the JSON, like state or attributes.temp or items[0].price", "default": ""},
+        {"key": "unit_1", "type": "string", "label": "Line 1 unit", "help": "Shown after the value, 8 characters at most, like °C or %", "default": ""},
+        {"key": "label_2", "type": "string", "label": "Line 2 label", "help": "Line is shown when one of its four fields is filled", "default": ""},
+        {"key": "url_2", "type": "url", "label": "Line 2 address", "help": "Empty: the address of the line above is used", "secret": true, "default": ""},
+        {"key": "path_2", "type": "string", "label": "Line 2 path", "help": "Like state or items[0].price; empty: the whole document", "default": ""},
+        {"key": "unit_2", "type": "string", "label": "Line 2 unit", "help": "8 characters at most", "default": ""},
+        {"key": "label_3", "type": "string", "label": "Line 3 label", "help": "Line is shown when one of its four fields is filled", "default": ""},
+        {"key": "url_3", "type": "url", "label": "Line 3 address", "help": "Empty: the address of the line above is used", "secret": true, "default": ""},
+        {"key": "path_3", "type": "string", "label": "Line 3 path", "help": "Like state or items[0].price; empty: the whole document", "default": ""},
+        {"key": "unit_3", "type": "string", "label": "Line 3 unit", "help": "8 characters at most", "default": ""},
+        {"key": "label_4", "type": "string", "label": "Line 4 label", "help": "Line is shown when one of its four fields is filled", "default": ""},
+        {"key": "url_4", "type": "url", "label": "Line 4 address", "help": "Empty: the address of the line above is used", "secret": true, "default": ""},
+        {"key": "path_4", "type": "string", "label": "Line 4 path", "help": "Like state or items[0].price; empty: the whole document", "default": ""},
+        {"key": "unit_4", "type": "string", "label": "Line 4 unit", "help": "8 characters at most", "default": ""},
+        {"key": "decimals", "type": "integer", "label": "Decimals", "help": "Empty: numbers as the server sends them. 0 to 6: that many decimals (also for numbers sent as text)", "default": ""},
+        {"key": "authorization", "type": "string", "label": "Authorization header", "help": "Sent as it is with every request, like Bearer <token>. Leave empty if the server needs none", "secret": true, "default": ""}
+    ]
+}
