@@ -3,6 +3,8 @@
 #include "widget/{{NAME}}.h"
 #include "widget_autogen.h"
 
+static void widget_{{NAME}}(lv_obj_t *screen, widget_t *widget);
+
 esp_err_t widget_{{NAME}}_draw(lv_obj_t *screen)
 {
     widget_t *widget = NULL;

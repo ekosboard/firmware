@@ -204,7 +204,10 @@ menu "EKOS -- Data Providers"
             0x76 or 0x77 (both probed). Own driver: the BME690 has the chip id of
             the BME680 but other formulas. Only a BME690 is accepted.
             Exposes: temperature (float), humidity (float),
-                     pressure (float). No gas measurement (heater off).
+                     pressure (float), gas_resistance (float, ohm; 0 when the
+                     reading is not valid) and gas_profile (float, id of the
+                     heater profile the resistance was read with). The gas
+                     heater is set by PROVIDER_BME690_HEATR_TEMP_C and _DUR_MS.
 
     config PROVIDER_BME690_HEATR_TEMP_C
         int "BME690 gas heater: plate temperature (deg C)"
