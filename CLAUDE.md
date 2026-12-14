@@ -112,6 +112,11 @@ python -m esptool --chip esp32s3 -p /dev/ttyUSB0 -b 460800 --before default-rese
     write-flash --flash-mode dio --flash-freq 80m --flash-size detect 0x40000 ekos.bin
 ```
 
+Caution: that writes `ota_0`. A board whose otadata selects `ota_1` (the test board did on 2026-12-10, after OTA
+updates) keeps running its OLD image from `ota_1` although the write and its hash are fine. Read
+`Loaded app from partition at offset` and `Compile time` in the boot log after the flash; write to `0x640000`
+when the board runs `ota_1`. (`idf.py flash` writes a blank otadata, which boots `ota_0`.)
+
 The LittleFS image can still be written separately:
 
 ```bash
@@ -125,6 +130,33 @@ replacing anything stored there (templates, widget instances, screen lists, `scr
 Never run `erase-flash`: NVS holds the wifi credentials and the API token. Ask before the first
 flash of a board whose current firmware is unknown. `idf.py monitor` is interactive; use the
 bounded serial reader below instead.
+
+## Release (tag `vX.Y.Z`)
+
+The release is made by `.gitlab-ci.yml` when a tag `vX.Y.Z` (or `vX.Y.Z-suffix`, published as a pre-release) is pushed;
+there is no pipeline on branches. Nothing is pushed or tagged without the maintainer asking.
+
+1. **Version.** `project(ekos VERSION x.y.z)` in `src/CMakeLists.txt` is the version the binary announces
+   (`firmware_version` of `GET /api/system/config/device-info`, `current_version` of `GET /api/system/ota/info`);
+   the app compares it with the tag of the GitHub release. The job `check:version` fails when the tag differs
+   from it. Change it in the commit that is tagged (the API version, `api_version`, is separate: it comes from
+   `api/openapi.yaml`).
+2. **Widgets.** The widgets that are built are read from `src/sdkconfig` (`components/widgets/CMakeLists.txt` reads
+   `CONFIG_WIDGET_<NAME>=y` in that file, not in the build directory), so the committed `src/sdkconfig` must hold the
+   set to ship, with `CONFIG_USE_GT911` unset (the GT911 variant adds it with `src/sdkconfig.gt911`).
+3. **Build.** Two jobs, out of tree like above: `build/std` (`sdkconfig`) and `build/gt911` (`sdkconfig;sdkconfig.gt911`).
+   Check both build locally before tagging; the image is `espressif/idf:v6.0.1`, the version `src/main/idf_component.yml`
+   asks for.
+4. **Files** (GitHub release `ekosboard/firmware`, linked from the GitLab release; names read by the app,
+   `lib/ota/release.ts`): `ekos_ota_vX.Y.Z[_gt911].bin` (update), `ekos_merge_vX.Y.Z[_gt911].bin` (whole 16 MB flash) and
+   a `.sha256` for each. `ci/merge-image.sh` builds the merged image and reads the offsets from the partition table
+   of the build: nothing is written by hand.
+   **The merged image overwrites everything from 0x0 to the end of `littlefs`, `nvs` included** (Wi-Fi, API token,
+   serial number): it is for a blank board. To update a board, flash or send the `ekos_ota` file.
+5. **Docs.** `deploy:doxygen` generates the code reference and sends it to `/var/www/ekos_doxy/` (docs.ekosboard.com/code/).
+   The docs site (`ekos_docs`) has its own pipeline.
+
+Run `ci/merge-image.sh build/std /tmp/test.bin` (ESP-IDF environment active) to check the merged image of a build.
 
 ## Partition table, OTA rollback and LittleFS
 
