@@ -58,6 +58,15 @@ check:version:
         echo "Change the version, commit, and tag again." >&2
         exit 1
       fi
+      # The notes of this version (CHANGELOG.md) are the text of the release and what the app shows as "What's new".
+      NOTES=$(sh ci/release-notes.sh "$TAG_VERSION")
+      if [ -z "$NOTES" ]; then
+        echo "CHANGELOG.md has no notes for ${TAG_VERSION} (a section '## [${TAG_VERSION}] - date' with at least one line)." >&2
+        echo "Write them, commit, and tag again." >&2
+        exit 1
+      fi
+      echo "Notes of ${TAG_VERSION}: $(printf '%s' "$NOTES" | wc -c) characters (the app shows the first 900)."
+      [ "$(printf '%s' "$NOTES" | wc -c)" -le 900 ] || echo "Warning: the notes are longer than 900 characters, the app will cut them." >&2
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  BUILD (template)
@@ -135,6 +144,12 @@ release:github:
     - SHA_OTA_GT=$(awk '{print $1}'   "${OUT_DIR}/ekos_ota_${VERSION}_gt911.bin.sha256")
     - SHA_MERGE_GT=$(awk '{print $1}' "${OUT_DIR}/ekos_merge_${VERSION}_gt911.bin.sha256")
 
+    # The notes of the release: CHANGELOG.md, section of the version (a tag with a suffix uses the section of its version).
+    - |
+      NOTES_VERSION="${VERSION#v}"; NOTES_VERSION="${NOTES_VERSION%%-*}"
+      NOTES=$(sh ci/release-notes.sh "$NOTES_VERSION")
+      [ -n "$NOTES" ] || { echo "CHANGELOG.md has no notes for ${NOTES_VERSION}." >&2; exit 1; }
+
     # The release: the tag is created on the exact commit of the GitLab tag (target_commitish).
     # If that commit is not on GitHub yet (main not pushed), GitHub answers 422 and the job fails
     # instead of creating a tag on an old commit. Push main to GitHub before tagging.
@@ -144,6 +159,7 @@ release:github:
       RELEASE_PAYLOAD=$(jq -n \
         --arg tag "$VERSION" \
         --arg commit "$CI_COMMIT_SHA" \
+        --arg notes "$NOTES" \
         --arg name "EKOS Firmware $VERSION" \
         --argjson prerelease "$PRERELEASE" \
         --arg sha_ota      "$SHA_OTA" \
@@ -157,7 +173,7 @@ release:github:
           draft: false,
           prerelease: $prerelease,
           body: (
-            "## EKOS Firmware " + $tag + "\n\n" +
+            $notes + "\n\n---\n\n" +
             "- `ekos_ota_*.bin`: the application, to update a board (the EKOS app and `POST /api/system/ota` use it).\n" +
             "- `ekos_merge_*.bin`: the whole flash, for a **blank** board only. It overwrites everything, settings included.\n" +
             "- `_gt911`: for boards with the GT911 touch panel; the other files are for boards without touch.\n\n" +
@@ -239,6 +255,8 @@ release:gitlab:
     name: "EKOS Firmware ${CI_COMMIT_TAG}"
     description: |
       ## EKOS Firmware ${CI_COMMIT_TAG}
+
+      Release notes: [CHANGELOG.md](${CI_PROJECT_URL}/-/blob/${CI_COMMIT_TAG}/CHANGELOG.md)
 
       `ekos_ota_*` updates a board, `ekos_merge_*` is the whole flash for a **blank** board (it overwrites the settings).
       `_gt911` is for boards with the GT911 touch panel.
