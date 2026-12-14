@@ -30,6 +30,10 @@ fonts=""
 for px in 14 16 18 22 24 28 32 48 64; do
     fonts="$fonts $comp/../UI/font/font_C/roboto_reg_$px.c $comp/../UI/font/font_C/roboto_bold_$px.c"
 done
+fonts="$fonts $comp/../UI/font/font_C/roboto_bold_96.c $comp/../UI/font/font_C/roboto_bold_128.c"
+for px in 16 18 22 24 28 32 48; do
+    fonts="$fonts $comp/../UI/font/font_icons/symbol_nerdfont_$px.c"
+done
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -DLV_CONF_INCLUDE_SIMPLE -I"$here/render-json-value/shim" -I"$here/lvgl_real" -I"$lv" -I"$lv/src" -I"$comp/include" \
     -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" \

@@ -32,10 +32,10 @@ static void test_plan(void)
     build(&p, (kv_t[]){ { NULL, NULL } });
     CHECK(p.active == 1 && p.line[0].active && !p.line[1].active);
     CHECK(p.line[0].state == JV_NO_ADDRESS && p.url_count == 0 && jv_plan_no_address(&p));
-    CHECK(p.decimals == -1 && !p.decimals_bad && !p.auth_bad && p.authorization[0] == '\0');
+    CHECK(p.line[0].decimals == -1 && !p.decimals_bad && !p.auth_bad && p.authorization[0] == '\0');
 
     /* the defaults of the template: every key there, all empty */
-    build(&p, (kv_t[]){ { "label_1", "" }, { "url_1", "" }, { "path_1", "" }, { "unit_1", "" }, { "label_2", "" }, { "decimals", "" },
+    build(&p, (kv_t[]){ { "label_1", "" }, { "url_1", "" }, { "path_1", "" }, { "unit_1", "" }, { "label_2", "" }, { "decimals_1", "" },
         { "authorization", "" }, { NULL, NULL } });
     CHECK(p.active == 1 && jv_plan_no_address(&p) && !p.decimals_bad);
 
@@ -103,27 +103,32 @@ static void test_plan(void)
     CHECK(p.line[0].state == JV_OK && p.line[0].steps.count == 2);
 
     /* labels and units are cut on a character, controls become blanks */
-    build(&p, (kv_t[]){ { "url_1", "http://a/1" }, { "label_1", "Température extérieure du jardin" }, { "unit_1", "€€€€€€€€€€" },
+    build(&p, (kv_t[]){ { "url_1", "http://a/1" }, { "label_1", "Température extérieure du jardin derrière la maison" }, { "unit_1", "€€€€€€€€€€" },
         { "label_2", "a\tb\nc" }, { NULL, NULL } });
     CHECK(strlen(p.line[0].label) <= JV_LABEL_MAX && (strlen(p.line[0].label) == JV_LABEL_MAX || strlen(p.line[0].label) == JV_LABEL_MAX - 1));
-    CHECK(strlen(p.line[0].unit) == 6);                       /* 8 bytes fit two euro signs (3 bytes each) at most: 6 */
+    CHECK(strlen(p.line[0].unit) == 12);                      /* 12 bytes fit four euro signs (3 bytes each) */
     CHECK(strcmp(p.line[1].label, "a b c") == 0);
 
-    /* decimals */
-    const char *dec[] = { "0", "1", "2", "6" };
+    /* decimals: one per line, 0 to 4 */
+    const char *dec[] = { "0", "1", "2", "4" };
     for (int i = 0; i < 4; i++)
     {
-        build(&p, (kv_t[]){ { "decimals", dec[i] }, { NULL, NULL } });
-        CHECK(!p.decimals_bad && p.decimals == atoi(dec[i]));
+        build(&p, (kv_t[]){ { "decimals_1", dec[i] }, { "decimals_3", dec[3 - i] }, { "path_3", "x" }, { NULL, NULL } });
+        CHECK(!p.decimals_bad && p.line[0].decimals == atoi(dec[i]) && p.line[2].decimals == atoi(dec[3 - i]));
+        CHECK(p.line[2].active && p.line[1].decimals == -1);
     }
-    build(&p, (kv_t[]){ { "decimals", " 3 " }, { NULL, NULL } });
-    CHECK(p.decimals == 3 && !p.decimals_bad);
-    const char *baddec[] = { "7", "-1", "x", "1.5", "10", "auto" };
-    for (int i = 0; i < 6; i++)
+    build(&p, (kv_t[]){ { "decimals_1", " 3 " }, { NULL, NULL } });
+    CHECK(p.line[0].decimals == 3 && !p.decimals_bad);
+    const char *baddec[] = { "5", "6", "-1", "x", "1.5", "10", "auto" };
+    for (int i = 0; i < 7; i++)
     {
-        build(&p, (kv_t[]){ { "decimals", baddec[i] }, { NULL, NULL } });
-        CHECK(p.decimals_bad && p.decimals == -1);
+        build(&p, (kv_t[]){ { "decimals_1", baddec[i] }, { NULL, NULL } });
+        CHECK(p.decimals_bad && p.line[0].decimals == -1);
     }
+    build(&p, (kv_t[]){ { "decimals_1", "" }, { NULL, NULL } });
+    CHECK(!p.decimals_bad && p.line[0].decimals == -1);                  /* empty: as the server sends it */
+    build(&p, (kv_t[]){ { "decimals_2", "2" }, { NULL, NULL } });
+    CHECK(!p.line[1].active);                                            /* decimals alone (the template gives each line 1) is not a line */
 
     /* authorization */
     build(&p, (kv_t[]){ { "authorization", "  Bearer abc.def.ghi " }, { "url_1", "http://a/1" }, { NULL, NULL } });
@@ -155,6 +160,9 @@ static void test_plan(void)
 
 /* ------------------------------------------------------------------ values */
 
+static jv_kind_t g_kind_store;
+#define g_kind (&g_kind_store)
+
 static jv_state_t fmt_doc(const char *doc, const char *path, int decimals, char *out)
 {
     jv_line_t line;
@@ -162,7 +170,8 @@ static jv_state_t fmt_doc(const char *doc, const char *path, int decimals, char 
     snprintf(line.path, sizeof line.path, "%s", path);
     if (!jp_path_parse(line.path, &line.steps))
         return JV_BAD_PATH;
-    return jv_read(doc, strlen(doc), &line, decimals, out, JV_TEXT_MAX);
+    line.decimals = decimals;
+    return jv_read(doc, strlen(doc), &line, out, JV_TEXT_MAX, g_kind);
 }
 
 static bool shows(const char *doc, const char *path, int decimals, const char *want)
@@ -253,10 +262,10 @@ static void test_values(void)
     SHOWS("{\"state\":\"1e999\"}", "state", 1, "1e999");                    /* too large for a number: shown as the text */
 
     /* booleans */
-    SHOWS("{\"v\":true}", "v", -1, "on");
-    SHOWS("{\"v\":false}", "v", -1, "off");
-    SHOWS("{\"v\":true}", "v", 2, "on");
-    SHOWS("true", "", -1, "on");
+    SHOWS("{\"v\":true}", "v", -1, "ON");
+    SHOWS("{\"v\":false}", "v", -1, "OFF");
+    SHOWS("{\"v\":true}", "v", 2, "ON");
+    SHOWS("true", "", -1, "ON");
 
     /* texts */
     SHOWS("{\"v\":\"Living room\"}", "v", -1, "Living room");
@@ -316,8 +325,9 @@ static void test_values(void)
     jv_line_t line;
     memset(&line, 0, sizeof line);
     char out[JV_TEXT_MAX];
-    CHECK(jv_read(NULL, 0, &line, -1, out, sizeof out) == JV_NOT_JSON && out[0] == '\0');
-    CHECK(jv_read("x", 0, &line, -1, out, sizeof out) == JV_NOT_JSON);
+    line.decimals = -1;
+    CHECK(jv_read(NULL, 0, &line, out, sizeof out, NULL) == JV_NOT_JSON && out[0] == '\0');
+    CHECK(jv_read("x", 0, &line, out, sizeof out, NULL) == JV_NOT_JSON);
 
     /* a document like the ones of Home Assistant and ESPHome */
     static const char *ha = "{\"entity_id\":\"sensor.living_temperature\",\"state\":\"21.53\",\"attributes\":{\"unit_of_measurement\":\"°C\","
@@ -338,7 +348,7 @@ static void test_values(void)
     memset(&v, 0, sizeof v);
     v.type = JP_BOOL;
     char tiny[8] = "xxxxxxx";
-    CHECK(jv_format(&v, -1, tiny, sizeof tiny) == JV_NO_MEMORY && strcmp(tiny, "xxxxxxx") == 0);
+    CHECK(jv_format(&v, -1, tiny, sizeof tiny, NULL) == JV_NO_MEMORY && strcmp(tiny, "xxxxxxx") == 0);
 }
 
 /* ------------------------------------------------------------------ states */
@@ -380,45 +390,55 @@ static void test_states(void)
     }
 }
 
-/* ------------------------------------------------------------------ layout */
+/* ------------------------------------------------------------------ kinds, hints */
 
-static bool known_px(uint8_t px)
+static jv_kind_t kind_of(const char *doc, const char *path, int decimals)
 {
-    static const uint8_t ok[] = { 14, 16, 18, 22, 24, 28, 32, 48, 64 };
-    for (size_t i = 0; i < sizeof ok; i++)
-        if (ok[i] == px)
-            return true;
-    return false;
+    char out[JV_TEXT_MAX];
+    jv_line_t line;
+    memset(&line, 0, sizeof line);
+    snprintf(line.path, sizeof line.path, "%s", path);
+    jp_path_parse(line.path, &line.steps);
+    line.decimals = decimals;
+    jv_kind_t k = JV_KIND_PENDING;
+    jv_read(doc, strlen(doc), &line, out, sizeof out, &k);
+    return k;
 }
 
-static void test_style(void)
+static void test_kinds(void)
 {
-    const uint16_t sizes[][2] = { { 200, 120 }, { 240, 120 }, { 320, 200 }, { 400, 240 }, { 400, 480 }, { 800, 480 }, { 704, 464 }, { 240, 480 }, { 100, 60 }, { 10, 10 } };
-    for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++)
-        for (uint8_t rows = 1; rows <= JV_LINES; rows++)
-        {
-            const jv_style_t s = jv_style(rows, sizes[i][0], sizes[i][1]);
-            CHECK(known_px(s.value_px) && known_px(s.label_px) && known_px(s.unit_px) && known_px(s.message_px));
-            CHECK(s.row_h >= 1);
-            CHECK(s.unit_px <= s.value_px || s.value_px <= 22);
-            CHECK(s.message_px <= 24);
-            if (sizes[i][1] >= 120 && sizes[i][1] > 16 + 60 * rows)
-                CHECK((int)(s.value_px * 117 / 100) <= s.row_h);          /* a value fits its row when the row has room */
-        }
-    /* more lines never make the value larger, and a taller box never makes it smaller */
-    for (uint8_t rows = 1; rows < JV_LINES; rows++)
-        CHECK(jv_style(rows + 1, 400, 240).value_px <= jv_style(rows, 400, 240).value_px);
-    for (uint16_t h = 100; h < 480; h += 10)
-        CHECK(jv_style(2, 400, (uint16_t)(h + 10)).value_px >= jv_style(2, 400, h).value_px);
-    /* a default box with four lines: rows of 56 px, side by side, a value of 32 px */
-    jv_style_t s = jv_style(4, 400, 240);
-    CHECK(s.row_h == 56 && !s.stacked && s.value_px == 32);
-    s = jv_style(1, 800, 480);
-    CHECK(s.row_h == 464 && s.stacked && s.value_px == 64);
-    s = jv_style(2, 400, 240);
-    CHECK(s.row_h == 112 && s.stacked);
-    CHECK(jv_style(0, 400, 240).row_h == jv_style(1, 400, 240).row_h);       /* 0 rows is read as 1 */
-    CHECK(jv_style(9, 400, 240).row_h == jv_style(4, 400, 240).row_h);       /* more than the lines is read as the lines */
+    CHECK(kind_of("{\"v\":21.5}", "v", 1) == JV_KIND_NUMBER);
+    CHECK(kind_of("{\"v\":\"21.5\"}", "v", 1) == JV_KIND_NUMBER);          /* a number sent as a text */
+    CHECK(kind_of("{\"v\":\"21.5\"}", "v", -1) == JV_KIND_TEXT);           /* without decimals it is left as the text it is */
+    CHECK(kind_of("{\"v\":\"Partly cloudy\"}", "v", 1) == JV_KIND_TEXT);
+    CHECK(kind_of("{\"v\":true}", "v", 1) == JV_KIND_BOOL);
+    CHECK(kind_of("{\"v\":false}", "v", 1) == JV_KIND_BOOL);
+    CHECK(kind_of("{\"v\":null}", "v", 1) == JV_KIND_ABSENT);
+    CHECK(kind_of("{\"v\":\"\"}", "v", 1) == JV_KIND_ABSENT);
+    CHECK(kind_of("{\"v\":\"  \"}", "v", 1) == JV_KIND_ABSENT);
+    CHECK(kind_of("{\"v\":[1]}", "v", 1) == JV_KIND_ERROR);
+    CHECK(kind_of("nope", "v", 1) == JV_KIND_ERROR);
+
+    /* the hints of the design (SPEC 8.10) and their icons */
+    jv_icon_t icon;
+    CHECK(strcmp(jv_notice_hint("No address", &icon), "Add one in the app") == 0 && icon == JV_ICON_INFO);
+    CHECK(strcmp(jv_notice_hint("No network", &icon), "Check the Wi-Fi") == 0 && icon == JV_ICON_WIFI_OFF);
+    CHECK(strcmp(jv_notice_hint("HTTP 401", &icon), "Check the authorization") == 0 && icon == JV_ICON_CLOSE);
+    CHECK(strcmp(jv_notice_hint("Not JSON", &icon), "The reply is not JSON") == 0 && icon == JV_ICON_CLOSE);
+    CHECK(strcmp(jv_notice_hint("Path not found", &icon), "Check the paths in the app") == 0 && icon == JV_ICON_CLOSE);
+    CHECK(strcmp(jv_notice_hint("Response too large", &icon), "The reply is over 64 KB") == 0 && icon == JV_ICON_CLOSE);
+    CHECK(strcmp(jv_notice_hint("HTTP 500", NULL), "The server answered with an error") == 0);
+    CHECK(strcmp(jv_notice_hint("HTTP 404", NULL), "Check the address in the app") == 0);
+    CHECK(jv_notice_hint(NULL, NULL)[0] == '\0' && jv_notice_hint("anything else", &icon)[0] == '\0' && icon == JV_ICON_CLOSE);
+    /* every state that can be the title of the whole widget has a hint */
+    char buf[JV_TEXT_MAX];
+    for (int st = JV_NO_ADDRESS; st <= JV_NO_MEMORY; st++)
+    {
+        if (st == JV_NO_VALUE)
+            continue;
+        const char *title = jv_state_text((jv_state_t)st, 503, buf, sizeof buf);
+        CHECK(jv_notice_hint(title, NULL)[0] != '\0');
+    }
 }
 
 int main(void)
@@ -426,7 +446,7 @@ int main(void)
     test_plan();
     test_values();
     test_states();
-    test_style();
+    test_kinds();
     printf("json_value_logic: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
