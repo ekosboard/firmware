@@ -64,8 +64,9 @@ extern "C" {
      * (an empty key, an unclosed or empty bracket, an index that is not a number, more than JP_MAX_STEPS steps). */
     bool jp_path_parse(const char *s, jp_path_t *out);
 
-    /* The value at `path` in doc[0..len). `out` is written only when JP_FOUND is returned. A document that is not valid
-     * JSON gives JP_NOT_JSON even when the path is found before the error. */
+    /* The value at `path` in doc[0..len). `out` is the working area of the read (no copy on the stack): what it holds is
+     * only meaningful when JP_FOUND is returned. A document that is not valid JSON gives JP_NOT_JSON even when the path is
+     * found before the error. */
     jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_value_t *out);
 
     /* True when s[0..len) is a JSON number: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)? */

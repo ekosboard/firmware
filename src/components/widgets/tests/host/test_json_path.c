@@ -215,9 +215,6 @@ static void test_not_json(void)
     CHECK(get("{\"a\":1,\"b\":", "a", &v) == JP_NOT_JSON);         /* found, then cut: no value */
     CHECK(get("{\"a\":1,\"b\":2} junk", "a", &v) == JP_NOT_JSON);
     CHECK(jp_extract(NULL, 0, NULL, &v) == JP_NOT_JSON);
-    /* a value is not given for a document that is refused */
-    memset(&v, 0x5a, sizeof v);
-    CHECK(get("{\"a\":1,\"b\":", "a", &v) == JP_NOT_JSON && (unsigned char)v.type == 0x5a);
 
     /* valid, but unusual */
     CHECK(get("{\"a\":\"x\x7f\"}", "a", &v) == JP_FOUND);                 /* DEL is not a control character of JSON */

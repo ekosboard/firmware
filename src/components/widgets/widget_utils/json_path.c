@@ -379,8 +379,8 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
     size_t depth = 0;
     bool found = false;
     bool onpath = true;                 /* the value to read next is on the path */
-    jp_value_t val;
-    memset(&val, 0, sizeof(val));
+    jp_value_t *val_p = out;             /* written as the value is met: the caller's, not a copy on the stack */
+    memset(val_p, 0, sizeof(*val_p));
 
     scan_t s = { (const unsigned char *)doc, (const unsigned char *)doc + len };
     if (len >= 3 && s.p[0] == 0xEF && s.p[1] == 0xBB && s.p[2] == 0xBF)
@@ -408,7 +408,7 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
                     st[depth].index = 0;
                     if (target)
                     {
-                        val.type = (c == '{') ? JP_OBJECT : JP_ARRAY;
+                        val_p->type = (c == '{') ? JP_OBJECT : JP_ARRAY;
                         found = true;
                     }
                     depth++;
@@ -433,15 +433,15 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
                 }
                 if (c == '"')
                 {
-                    sink_t k = { target ? val.text : NULL, sizeof(val.text), 0, false };
+                    sink_t k = { target ? val_p->text : NULL, sizeof(val_p->text), 0, false };
                     if (!scan_string(&s, &k))
                         return JP_NOT_JSON;
                     if (target)
                     {
-                        jp_utf8_trim_end(val.text, &k.n);
-                        val.text[k.n] = '\0';
-                        val.type = JP_STRING;
-                        val.truncated = k.cut;
+                        jp_utf8_trim_end(val_p->text, &k.n);
+                        val_p->text[k.n] = '\0';
+                        val_p->type = JP_STRING;
+                        val_p->truncated = k.cut;
                         found = true;
                     }
                 }
@@ -452,8 +452,8 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
                         return JP_NOT_JSON;
                     if (target)
                     {
-                        val.type = c == 'n' ? JP_NULL : JP_BOOL;
-                        val.boolean = (c == 't');
+                        val_p->type = c == 'n' ? JP_NULL : JP_BOOL;
+                        val_p->boolean = (c == 't');
                         found = true;
                     }
                 }
@@ -465,14 +465,14 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
                         return JP_NOT_JSON;
                     if (target)
                     {
-                        val.type = JP_NUMBER;
+                        val_p->type = JP_NUMBER;
                         if (n <= JP_NUMBER_MAX)
                         {
-                            memcpy(val.number, from, n);
-                            val.number[n] = '\0';
+                            memcpy(val_p->number, from, n);
+                            val_p->number[n] = '\0';
                         }
                         else
-                            val.number_too_long = true;
+                            val_p->number_too_long = true;
                         found = true;
                     }
                 }
@@ -542,10 +542,7 @@ jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_va
                 skip_ws(&s);
                 if (s.p != s.end)
                     return JP_NOT_JSON;
-                if (!found)
-                    return JP_NOT_FOUND;
-                *out = val;
-                return JP_FOUND;
+                return found ? JP_FOUND : JP_NOT_FOUND;
         }
     }
 }
