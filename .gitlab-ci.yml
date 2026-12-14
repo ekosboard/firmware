@@ -135,11 +135,15 @@ release:github:
     - SHA_OTA_GT=$(awk '{print $1}'   "${OUT_DIR}/ekos_ota_${VERSION}_gt911.bin.sha256")
     - SHA_MERGE_GT=$(awk '{print $1}' "${OUT_DIR}/ekos_merge_${VERSION}_gt911.bin.sha256")
 
-    # The release: a tag with a suffix (v1.0.0-rc1) is published as a pre-release.
+    # The release: the tag is created on the exact commit of the GitLab tag (target_commitish).
+    # If that commit is not on GitHub yet (main not pushed), GitHub answers 422 and the job fails
+    # instead of creating a tag on an old commit. Push main to GitHub before tagging.
+    # A tag with a suffix (v1.0.0-rc1) is published as a pre-release.
     - |
       case "$VERSION" in *-*) PRERELEASE=true ;; *) PRERELEASE=false ;; esac
       RELEASE_PAYLOAD=$(jq -n \
         --arg tag "$VERSION" \
+        --arg commit "$CI_COMMIT_SHA" \
         --arg name "EKOS Firmware $VERSION" \
         --argjson prerelease "$PRERELEASE" \
         --arg sha_ota      "$SHA_OTA" \
@@ -148,6 +152,7 @@ release:github:
         --arg sha_merge_gt "$SHA_MERGE_GT" \
         '{
           tag_name: $tag,
+          target_commitish: $commit,
           name: $name,
           draft: false,
           prerelease: $prerelease,
@@ -173,7 +178,7 @@ release:github:
         -H "Accept: application/vnd.github+json" \
         -H "Content-Type: application/json" \
         -d "$RELEASE_PAYLOAD" "${API}/releases")
-      if [ "$HTTP_CODE" = "422" ]; then
+      if [ "$HTTP_CODE" = "422" ] && jq -e '[.errors[]?.code] | index("already_exists")' release.json >/dev/null; then
         echo "The release ${VERSION} already exists on GitHub: using it."
         curl -sSf -o release.json -H "Authorization: Bearer ${GITHUB_TOKEN}" "${API}/releases/tags/${VERSION}"
       elif [ "$HTTP_CODE" != "201" ]; then
