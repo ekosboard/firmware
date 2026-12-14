@@ -30,6 +30,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -113,6 +114,15 @@ static lv_obj_t *text_label(lv_obj_t *parent, const char *text, const lv_font_t 
     return l;
 }
 
+/* A label that stays on one line: at most `width` px, cut with dots. LVGL only dots a text that does not fit its height, so the
+ * height is the one of a line. */
+static void one_line(lv_obj_t *label, const lv_font_t *font, int width)
+{
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(label, width);
+    lv_obj_set_height(label, lv_font_get_line_height(font));
+}
+
 /* value (bold) and unit (regular) in a line, the value as large as it can be (from `value_px` down) in `avail` px; if even the
  * smallest does not fit the value is cut with dots. A state is one regular text, no unit. */
 static lv_obj_t *value_group(lv_obj_t *row, const json_value_row_t *r, const jv_style_t *st, int avail)
@@ -128,10 +138,7 @@ static lv_obj_t *value_group(lv_obj_t *row, const json_value_row_t *r, const jv_
             px = smaller_px(px);
         lv_obj_t *l = text_label(grp, r->text, font_regular(px));
         if (text_width(font_regular(px), r->text) > avail)
-        {
-            lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(l, avail);
-        }
+            one_line(l, font_regular(px), avail);
         return grp;
     }
 
@@ -149,10 +156,7 @@ static lv_obj_t *value_group(lv_obj_t *row, const json_value_row_t *r, const jv_
     const int unit_w = unit ? 6 + text_width(font_regular(unit_px), r->unit) : 0;
     lv_obj_t *v = text_label(grp, r->text, font_bold(px));
     if (text_width(font_bold(px), r->text) + unit_w > avail)
-    {
-        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(v, avail > unit_w ? avail - unit_w : 1);
-    }
+        one_line(v, font_bold(px), avail > unit_w ? avail - unit_w : 1);
     if (unit)
     {
         lv_obj_t *u = text_label(grp, r->unit, font_regular(unit_px));
@@ -184,8 +188,7 @@ static void view_row(lv_obj_t *content, int i, int cw, bool last, const json_val
         if (has_label)
         {
             lv_obj_t *l = text_label(row, r->label, lfont);
-            lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(l, cw);
+            one_line(l, lfont, cw);
             lv_obj_set_pos(l, 0, top > 0 ? top : 0);
         }
         lv_obj_t *grp = value_group(row, r, st, cw);
@@ -201,8 +204,7 @@ static void view_row(lv_obj_t *content, int i, int cw, bool last, const json_val
         if (label_w > cw * 40 / 100)
             label_w = cw * 40 / 100;
         lv_obj_t *l = text_label(row, r->label, lfont);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(l, label_w);
+        one_line(l, lfont, label_w + 2);                /* +2: a text that fits must not be dotted for a rounding */
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
     }
     lv_obj_t *grp = value_group(row, r, st, cw - label_w - (has_label ? JV_GAP : 0));
@@ -224,9 +226,9 @@ static void view_render(widget_t *widget, json_value_t *c)
 
     if (c->rows == 0)
     {
-        lv_obj_t *l = text_label(c->content, c->notice, font_regular(cw >= 300 ? 28 : 22));
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(l, cw);
+        const lv_font_t *nf = font_regular(cw >= 300 ? 28 : 22);
+        lv_obj_t *l = text_label(c->content, c->notice, nf);
+        one_line(l, nf, cw);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
         lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
         return;
