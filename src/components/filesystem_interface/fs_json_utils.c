@@ -1,33 +1,18 @@
 #include "filesystem_interface.h"
 
-/* Reads a JSON file from the specified filesystem (FAT or LittleFS) and parses it into a cJSON object. 
- * 
- * @Note: 
- * - This function assumes that the filesystem (FAT or LittleFS) has already been mounted before calling.
- * - It does not handle mounting or unmounting the partition.
+/* Reads a JSON file from LittleFS and parses it into a cJSON object.
+ *
+ * @Note:
+ * - LittleFS is mounted once at boot (see filesystem_interface.h); this function does not mount it.
  *
  * @Parameters:
- *     - path: Path to the JSON file (relative to the filesystem root) to be read.
- *     - partition: Boolean indicating whether the file is stored in FAT (true) or LittleFS (false).
- * 
+ *     - path: Full path of the JSON file (starting with LFS_BASE_PATH).
+ *
  * @Return:
  *     - A pointer to a cJSON object representing the parsed JSON data, or NULL if an error occurs.*/
-cJSON *read_json_file(const char *path, bool partition)
+cJSON *read_json_file(const char *path)
 {
-    char full_path[128];
-
-    if (partition)
-    {
-        snprintf(full_path, sizeof(full_path), "/spiflash/%s", path);
-    }
-    else 
-    {
-        /* snprintf(full_path, sizeof(full_path), "//%s", path); */
-        /* snprintf(full_path, sizeof(full_path), "%s/%s", LFS_BASE_PATH, path); */
-        snprintf(full_path, sizeof(full_path), "%s", path);
-    }
-
-    FILE *file = fopen(full_path, "rb");
+    FILE *file = fopen(path, "rb");
     if (file == NULL)
     {
         return NULL;
@@ -36,6 +21,11 @@ cJSON *read_json_file(const char *path, bool partition)
     fseek(file, 0, SEEK_END);
     long len = ftell(file);
     fseek(file, 0, SEEK_SET);
+    if (len < 0)
+    {
+        fclose(file);
+        return NULL;
+    }
 
     char *data = malloc(len + 1);
     if (data == NULL)

@@ -21,6 +21,10 @@
 #include "bme680_provider.h"
 #endif
 
+#ifdef CONFIG_PROVIDER_BME690
+#include "bme690_provider.h"
+#endif
+
 static const char *TAG = "PROVIDER_MANAGER";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -77,6 +81,10 @@ void provider_manager_init(void)
 
 #ifdef CONFIG_PROVIDER_BME680
     provider_register(bme680_get_provider());
+#endif
+
+#ifdef CONFIG_PROVIDER_BME690
+    provider_register(bme690_get_provider());
 #endif
 
     // Init de chaque provider enregistré

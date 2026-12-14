@@ -1,0 +1,30 @@
+#ifndef CLOCK_H
+#define CLOCK_H
+
+#include "esp_err.h"
+#include "misc/lv_types.h"
+
+#define CLOCK_FILE_PATH "clock.json"
+
+/* LVGL objects of the clock. Not clock_t: that name belongs to <time.h>. */
+typedef struct clock_widget_s {
+    lv_obj_t    *time_label;
+    lv_obj_t    *weekday_label;
+    lv_obj_t    *date_label;
+    lv_obj_t    *rule;              /* the 2 px line under the time (classes M and L) */
+} clock_widget_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+    esp_err_t widget_clock_draw(lv_obj_t *screen);
+    esp_err_t widget_clock_erase(void);
+    esp_err_t widget_clock_update(void);
+    esp_err_t widget_clock_update_data(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

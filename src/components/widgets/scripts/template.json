@@ -1,20 +1,13 @@
 {
-    "id": 0,
+    "schema": 1,
     "widget_type": "{{NAME}}",
     "label": "{{NAME_CAPITALIZED}}",
+    "description": "One sentence for the app and the docs.",
     "iconType": "",
-    "width": 250,
-    "height": 200,
-    "position": {
-        "x": 0,
-        "y": 0
-    },
+    "size": { "width": 250, "height": 200 },
+    "position": { "x": 0, "y": 0 },
     "update_interval": "6h",
     "update_schedule": { "start": "00:00", "end": "00:00" },
-    "flag": 0,
-    "config": {},
-    "layout": {
-        "display": "flex"
-    },
-    "elements": []
+    "requires": { "wifi": false },
+    "settings": []
 }

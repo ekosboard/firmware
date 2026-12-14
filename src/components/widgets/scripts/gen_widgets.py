@@ -17,26 +17,31 @@ CODEGEN_ONLY = "--codegen-only" in sys.argv
 
 # ── Widget discovery ──────────────────────────────────────────────────────────
 
-def load_template_ids():
-    template_map = {}
+def load_template_names():
+    """widget_type of every template file. The file name is the widget_type (checked here)."""
+    names = set()
     if not os.path.exists(TEMPLATE_DIR):
         print(f"⚠️  Template dir not found: {TEMPLATE_DIR}")
-        return template_map
+        return names
     for filename in os.listdir(TEMPLATE_DIR):
         if not filename.endswith(".json"):
             continue
         try:
             with open(os.path.join(TEMPLATE_DIR, filename), "r", encoding="utf-8") as f:
                 data = json.load(f)
-            name = data.get("widget_type")
-            wid  = data.get("id")
-            if name and wid is not None:
-                template_map[name] = wid
         except Exception as e:
             print(f"Error reading template {filename}: {e}")
-    return template_map
+            continue
+        name = data.get("widget_type")
+        stem = os.path.splitext(filename)[0]
+        if name != stem:
+            raise ValueError(f"Template {filename}: widget_type is {name!r}, it must be {stem!r} (the file name)")
+        names.add(name)
+    return names
 
 def sorted_widgets():
+    # The order is the alphabetical order of widget_type. It only fixes the order of the
+    # generated enumeration, which stays internal: it is neither stored nor sent over the API.
     widgets = sorted([
         os.path.splitext(os.path.basename(f))[0]
         for f in glob.glob(os.path.join(WIDGET_DIR, "*.c"))
@@ -44,12 +49,12 @@ def sorted_widgets():
     if not widgets:
         raise RuntimeError("No widgets found in widget/")
 
-    template_ids = load_template_ids()
+    template_names = load_template_names()
     for w in widgets:
-        if w not in template_ids:
-            raise ValueError(f"No template ID found for widget '{w}'")
+        if w not in template_names:
+            raise ValueError(f"No template found for widget '{w}' (littlefs/template/{w}.json)")
 
-    return sorted(widgets, key=lambda w: template_ids[w])
+    return widgets
 
 # ── Kconfig generation ────────────────────────────────────────────────────────
 
@@ -67,6 +72,7 @@ def gen_kconfig(widgets):
 
 SOURCE_TOP = """\
 #include "widget.h"
+#include "esp_log.h"
 #include "filesystem_interface.h"
 
 widget_t widget_info_list[WIDGET_COUNT];
@@ -79,12 +85,10 @@ INIT_TOP = """\
 void init_widget_list(void)
 {
     uint8_t index = 0;
-    mount_lfs();
 """
 
 INIT_BOTTOM = """\
 
-    unmount_lfs();
     for (uint8_t i = index; i < WIDGET_COUNT; i++) {
         widget_info_list[i] = (widget_t){0};
     }
@@ -131,6 +135,21 @@ def gen_source(widgets):
     with open(SOURCE_PATH, "w") as f:
         f.write(SOURCE_TOP)
 
+        # The templates of the compiled widgets travel inside the application image: CMakeLists.txt
+        # embeds littlefs/template/<widget>.json (EMBED_TXTFILES, NUL-terminated) and
+        # widget_templates_sync() writes them to LittleFS at start.
+        f.write("\n/* Widget templates embedded in the application image */\n")
+        for w in widgets:
+            f.write(f"#ifdef CONFIG_WIDGET_{w.upper()}\n")
+            f.write(f'extern const char _binary_{w}_json_start[] asm("_binary_{w}_json_start");\n')
+            f.write(f"#endif\n")
+        f.write("\nconst widget_template_embedded_t widget_template_table[] = {\n")
+        for w in widgets:
+            f.write(f"#ifdef CONFIG_WIDGET_{w.upper()}\n")
+            f.write(f'    {{ "{w}.json", _binary_{w}_json_start }},\n')
+            f.write(f"#endif\n")
+        f.write("    { NULL, NULL }\n};\n")
+
         f.write("\nconst char *get_widget_type_to_string(widget_type_t type)\n{\n")
         f.write("    switch (type)\n    {\n")
         for w in widgets:
@@ -158,7 +177,12 @@ def gen_source(widgets):
             f.write(f"        .update_schedule_end   = WIDGET_SCHEDULE_DISABLED,\n")
             f.write(f"        .config                = NULL\n")
             f.write(f"    }};\n")
-            f.write(f"    init_widget_from_template(&widget_info_list[index++], {filepath_macro});\n")
+            # A widget whose template is missing or refused is not registered: it does not exist
+            # for the API and the screens (its slot is reused by the next widget).
+            f.write(f"    if (init_widget_from_template(&widget_info_list[index], {filepath_macro}) == ESP_OK)\n")
+            f.write(f"        index++;\n")
+            f.write(f"    else\n")
+            f.write(f"        ESP_LOGE(\"WIDGET\", \"{w}: not registered, its template was refused\");\n")
             f.write(f"#endif\n")
         f.write(INIT_BOTTOM)
     print(f"✅ Generated: {SOURCE_PATH}")

@@ -92,6 +92,14 @@ static esp_err_t bme680_provider_init(void)
         return ESP_FAIL;
     }
 
+    /* A BME690 has the chip id of a BME680 (0x61) and variant id 0x02; this driver would read it with the
+     * wrong formulas. The bme690 provider is the one for it. */
+    if (s_bme680_dev.variant_id == 0x02)
+    {
+        ESP_LOGW(TAG, "the chip at this address is a BME690 (variant id 0x02): left to the bme690 provider");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
     // Configuration T/P/H — OSR x1, pas de filtre, pas de standby
     s_bme680_conf.os_hum  = BME68X_OS_1X;
     s_bme680_conf.os_temp = BME68X_OS_1X;

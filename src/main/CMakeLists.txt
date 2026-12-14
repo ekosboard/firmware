@@ -1,11 +1,21 @@
 idf_component_register(
     SRCS 
     "main.c"
+    "board_reset.c"
+    "battery_policy.c"
+    "battery_cut.c"
+    "sleep_wake.c"
+    "wifi_cycle.c"
     "input_manager_task.c"
+    "input_chord.c"
+    "ota_screen_task.c"
+    "config_dismiss.c"
+    "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"
     "update_manager_task.c"
     "setup/setup_persistent_state.c"
+    "setup/setup_spi_bus.c"
     "setup/setup_ui_tasks.c"
     "setup/state_manager.c"
     "setup/setup_timeout.c"
@@ -29,6 +39,8 @@ idf_component_register(
     data_providers
     screen_scheduler
     i2c_manager
+    spi_manager
+    sd_card
 )
 
 #littlefs_create_partition_image(littlefs ../littlefs FLASH_IN_PROJECT)

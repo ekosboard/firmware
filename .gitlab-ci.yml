@@ -1,101 +1,122 @@
 # ─────────────────────────────────────────────────────────────────────────────
-#  EKOS Firmware — GitLab CI/CD
-#  Déclenché sur tag v* uniquement
+#  EKOS firmware: release pipeline
+#  Runs on a tag vX.Y.Z (or vX.Y.Z-suffix) only; no pipeline on branches.
 #
-#  Variables à configurer dans GitLab → Settings → CI/CD → Variables :
-#    GITHUB_TOKEN      — Personal Access Token GitHub (scope: repo)
-#    GITHUB_REPO       — ex: ekosboard/firmware
-#    VPS_HOST          — hostname ou IP du VPS
-#    VPS_USER          — user SSH
-#    VPS_SSH_KEY       — clé privée SSH (type: File)
-#    VPS_SSH_PORT      — port SSH
+#  Stages: check (tag = version in CMakeLists.txt) → build (2 variants) → GitHub release → GitLab release
+#          → doxygen on docs.ekosboard.com/code/
+#
+#  Variables to set in GitLab → Settings → CI/CD → Variables:
+#    GITHUB_TOKEN      GitHub personal access token (scope: repo)
+#    GITHUB_REPO       e.g. ekosboard/firmware
+#    VPS_HOST          host name or IP of the VPS
+#    VPS_USER          SSH user
+#    VPS_SSH_KEY       SSH private key (type: File)
+#    VPS_SSH_PORT      SSH port
+#
+#  Files published for a tag vX.Y.Z (the app reads the names, see lib/ota/release.ts in the app):
+#    ekos_ota_vX.Y.Z.bin / _gt911.bin     the application, for an update (OTA)
+#    ekos_merge_vX.Y.Z.bin / _gt911.bin   the whole flash (16 MB) for a BLANK board: it overwrites nvs too
+#    <each of the four>.sha256
+#
+#  The variants are built out of tree (build/std, build/gt911) from src/sdkconfig, as in CLAUDE.md:
+#  src/sdkconfig has CONFIG_USE_GT911 unset and src/sdkconfig.gt911 sets it. Which widgets are built is read
+#  from src/sdkconfig (components/widgets/CMakeLists.txt), so that file must hold the widget set to ship.
 # ─────────────────────────────────────────────────────────────────────────────
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+(-.*)?$/
 
 variables:
   SRC_DIR: src
+  OUT_DIR: release
 
 stages:
+  - check
   - build
   - release_github
   - release_gitlab
   - deploy_docs
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  TEMPLATE BUILD
+#  CHECK: the tag must be the version the binary announces
+#  (project(ekos VERSION x.y.z) → firmware_version of GET /api/system/config/device-info and
+#  current_version of GET /api/system/ota/info; the app compares it with the tag of the release).
 # ─────────────────────────────────────────────────────────────────────────────
 
-.build_template:
+check:version:
+  stage: check
+  image: alpine:3
+  script:
+    - |
+      TAG_VERSION="${CI_COMMIT_TAG#v}"
+      TAG_VERSION="${TAG_VERSION%%-*}"
+      CMAKE_VERSION=$(sed -n 's/^project(ekos VERSION \([0-9][0-9.]*\)).*/\1/p' "$SRC_DIR/CMakeLists.txt")
+      echo "tag: ${CI_COMMIT_TAG}  CMakeLists.txt: ${CMAKE_VERSION}"
+      if [ -z "$CMAKE_VERSION" ] || [ "$TAG_VERSION" != "$CMAKE_VERSION" ]; then
+        echo "The tag ${CI_COMMIT_TAG} does not match project(ekos VERSION ${CMAKE_VERSION}) in $SRC_DIR/CMakeLists.txt." >&2
+        echo "Change the version, commit, and tag again." >&2
+        exit 1
+      fi
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  BUILD (template)
+# ─────────────────────────────────────────────────────────────────────────────
+
+.build:
   stage: build
   image: espressif/idf:v6.0.1
-  only:
-    - /^v\d+\.\d+\.\d+(-.*)?$/
+  needs: ["check:version"]
+  # Set by the two jobs below:
+  #   VARIANT           build directory (build/$VARIANT)
+  #   DEFAULTS          SDKCONFIG_DEFAULTS of the variant
+  #   SUFFIX            "" or "_gt911", part of the file names
   before_script:
-    - pip install idf-component-manager --quiet
+    - . "$IDF_PATH/export.sh" > /dev/null
     - idf.py --version
+    - esptool version
+  script:
+    - cd "$SRC_DIR"
+    - idf.py -B "build/${VARIANT}" -DSDKCONFIG="build/${VARIANT}/sdkconfig" -DSDKCONFIG_DEFAULTS="${DEFAULTS}" build
+    # The image to flash on a blank board (offsets read from the partition table of the build).
+    - mkdir -p "../${OUT_DIR}"
+    - ../ci/merge-image.sh "build/${VARIANT}" "../${OUT_DIR}/ekos_merge_${CI_COMMIT_TAG}${SUFFIX}.bin"
+    - cp "build/${VARIANT}/ekos.bin" "../${OUT_DIR}/ekos_ota_${CI_COMMIT_TAG}${SUFFIX}.bin"
+    # SHA-256 files: bare file names in them, so that `sha256sum -c` works next to the downloads.
+    - cd "../${OUT_DIR}"
+    - |
+      for f in "ekos_ota_${CI_COMMIT_TAG}${SUFFIX}.bin" "ekos_merge_${CI_COMMIT_TAG}${SUFFIX}.bin"; do
+        sha256sum "$f" > "$f.sha256"
+      done
+    - ls -l
   artifacts:
-    expire_in: 1 hour
-
-# ─────────────────────────────────────────────────────────────────────────────
-#  BUILD — Standard (sans GT911)
-# ─────────────────────────────────────────────────────────────────────────────
+    paths:
+      - ${OUT_DIR}/
+    expire_in: 1 day
 
 build:standard:
-  extends: .build_template
-  script:
-    - cd $SRC_DIR
-    - echo "→ Building standard target..."
-    - idf.py build
-    # Renommage avec convention + version
-    - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}.bin"
-    - esptool.py --chip esp32s3 merge-bin -o "build/ekos_merge_${CI_COMMIT_TAG}.bin" --flash-mode dio --flash-freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0xd000 build/ota_data_initial.bin 0x10000 build/ekos.bin 0xA10000 build/littlefs.bin
-    # SHA256
-    - sha256sum "build/ekos_ota_${CI_COMMIT_TAG}.bin"   > "build/ekos_ota_${CI_COMMIT_TAG}.bin.sha256"
-    - sha256sum "build/ekos_merge_${CI_COMMIT_TAG}.bin" > "build/ekos_merge_${CI_COMMIT_TAG}.bin.sha256"
-    - echo "✓ Standard build complete"
-  artifacts:
-    paths:
-      - $SRC_DIR/build/ekos_ota_${CI_COMMIT_TAG}.bin
-      - $SRC_DIR/build/ekos_merge_${CI_COMMIT_TAG}.bin
-      - $SRC_DIR/build/ekos_ota_${CI_COMMIT_TAG}.bin.sha256
-      - $SRC_DIR/build/ekos_merge_${CI_COMMIT_TAG}.bin.sha256
-
-# ─────────────────────────────────────────────────────────────────────────────
-#  BUILD — GT911
-# ─────────────────────────────────────────────────────────────────────────────
+  extends: .build
+  variables:
+    VARIANT: std
+    DEFAULTS: "sdkconfig"
+    SUFFIX: ""
 
 build:gt911:
-  extends: .build_template
-  script:
-    - cd $SRC_DIR
-    - echo "→ Building GT911 target..."
-    # Override de la config pour activer le GT911
-    - echo "CONFIG_USE_GT911=y" >> sdkconfig
-    - idf.py build
-    # Renommage
-    - cp build/ekos.bin          "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin"
-    - esptool.py --chip esp32s3 merge-bin -o "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin" --flash-mode dio --flash-freq 80m 0x0 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0xd000 build/ota_data_initial.bin 0x10000 build/ekos.bin 0xA10000 build/littlefs.bin
-    # SHA256
-    - sha256sum "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin"   > "build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin.sha256"
-    - sha256sum "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin" > "build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin.sha256"
-    - echo "✓ GT911 build complete"
-  artifacts:
-    paths:
-      - $SRC_DIR/build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin
-      - $SRC_DIR/build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin
-      - $SRC_DIR/build/ekos_ota_${CI_COMMIT_TAG}_gt911.bin.sha256
-      - $SRC_DIR/build/ekos_merge_${CI_COMMIT_TAG}_gt911.bin.sha256
+  extends: .build
+  variables:
+    VARIANT: gt911
+    DEFAULTS: "sdkconfig;sdkconfig.gt911"
+    SUFFIX: "_gt911"
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  RELEASE GITHUB
-#  Crée la release + upload les 4 .bin comme assets
-#  Les URLs GitHub seront ensuite utilisées dans la release GitLab
+#  Creates the release (or reuses it when the job is run again) and uploads the 8 files.
+#  The GitLab release below links to these files.
 # ─────────────────────────────────────────────────────────────────────────────
 
 release:github:
   stage: release_github
-  image: alpine:latest
-  only:
-    - /^v\d+\.\d+\.\d+(-.*)?$/
+  image: alpine:3
   needs:
     - job: build:standard
       artifacts: true
@@ -106,62 +127,80 @@ release:github:
   script:
     - VERSION="${CI_COMMIT_TAG}"
     - REPO="${GITHUB_REPO}"
+    - API="https://api.github.com/repos/${REPO}"
 
-    # ── Récupération des SHA256 ──────────────────────────────────────────────
-    - SHA_OTA=$(cat      "$SRC_DIR/build/ekos_ota_${VERSION}.bin.sha256"         | awk '{print $1}')
-    - SHA_MERGE=$(cat    "$SRC_DIR/build/ekos_merge_${VERSION}.bin.sha256"       | awk '{print $1}')
-    - SHA_OTA_GT=$(cat   "$SRC_DIR/build/ekos_ota_${VERSION}_gt911.bin.sha256"   | awk '{print $1}')
-    - SHA_MERGE_GT=$(cat "$SRC_DIR/build/ekos_merge_${VERSION}_gt911.bin.sha256" | awk '{print $1}')
+    # SHA-256 of the four binaries
+    - SHA_OTA=$(awk '{print $1}'      "${OUT_DIR}/ekos_ota_${VERSION}.bin.sha256")
+    - SHA_MERGE=$(awk '{print $1}'    "${OUT_DIR}/ekos_merge_${VERSION}.bin.sha256")
+    - SHA_OTA_GT=$(awk '{print $1}'   "${OUT_DIR}/ekos_ota_${VERSION}_gt911.bin.sha256")
+    - SHA_MERGE_GT=$(awk '{print $1}' "${OUT_DIR}/ekos_merge_${VERSION}_gt911.bin.sha256")
 
-    # ── Création de la release GitHub ───────────────────────────────────────
+    # The release: the tag is created on the exact commit of the GitLab tag (target_commitish).
+    # If that commit is not on GitHub yet (main not pushed), GitHub answers 422 and the job fails
+    # instead of creating a tag on an old commit. Push main to GitHub before tagging.
+    # A tag with a suffix (v1.0.0-rc1) is published as a pre-release.
     - |
+      case "$VERSION" in *-*) PRERELEASE=true ;; *) PRERELEASE=false ;; esac
       RELEASE_PAYLOAD=$(jq -n \
         --arg tag "$VERSION" \
+        --arg commit "$CI_COMMIT_SHA" \
         --arg name "EKOS Firmware $VERSION" \
+        --argjson prerelease "$PRERELEASE" \
         --arg sha_ota      "$SHA_OTA" \
         --arg sha_merge    "$SHA_MERGE" \
         --arg sha_ota_gt   "$SHA_OTA_GT" \
         --arg sha_merge_gt "$SHA_MERGE_GT" \
         '{
           tag_name: $tag,
+          target_commitish: $commit,
           name: $name,
           draft: false,
-          prerelease: false,
+          prerelease: $prerelease,
           body: (
             "## EKOS Firmware " + $tag + "\n\n" +
-            "### Assets\n\n" +
+            "- `ekos_ota_*.bin`: the application, to update a board (the EKOS app and `POST /api/system/ota` use it).\n" +
+            "- `ekos_merge_*.bin`: the whole flash, for a **blank** board only. It overwrites everything, settings included.\n" +
+            "- `_gt911`: for boards with the GT911 touch panel; the other files are for boards without touch.\n\n" +
             "| File | SHA256 |\n" +
             "| ---- | ------ |\n" +
-            "| `ekos_ota_"      + $tag + ".bin` | `"      + $sha_ota      + "` |\n" +
-            "| `ekos_merge_"    + $tag + ".bin` | `"      + $sha_merge    + "` |\n" +
-            "| `ekos_ota_"      + $tag + "_gt911.bin` | `" + $sha_ota_gt  + "` |\n" +
-            "| `ekos_merge_"    + $tag + "_gt911.bin` | `" + $sha_merge_gt + "` |\n\n" +
+            "| `ekos_ota_"   + $tag + ".bin` | `"       + $sha_ota      + "` |\n" +
+            "| `ekos_merge_" + $tag + ".bin` | `"       + $sha_merge    + "` |\n" +
+            "| `ekos_ota_"   + $tag + "_gt911.bin` | `"  + $sha_ota_gt   + "` |\n" +
+            "| `ekos_merge_" + $tag + "_gt911.bin` | `"  + $sha_merge_gt + "` |\n\n" +
             "---\n\n" +
-            "📖 [Documentation](https://doc.ekosboard.com)  \n" +
+            "📖 [Documentation](https://docs.ekosboard.com)  \n" +
             "🌐 [ekosboard.com](https://ekosboard.com)"
           )
         }')
 
-      RELEASE_RESPONSE=$(curl -sf -X POST \
+      HTTP_CODE=$(curl -sS -o release.json -w '%{http_code}' -X POST \
         -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+        -H "Accept: application/vnd.github+json" \
         -H "Content-Type: application/json" \
-        -d "$RELEASE_PAYLOAD" \
-        "https://api.github.com/repos/${REPO}/releases")
+        -d "$RELEASE_PAYLOAD" "${API}/releases")
+      if [ "$HTTP_CODE" = "422" ] && jq -e '[.errors[]?.code] | index("already_exists")' release.json >/dev/null; then
+        echo "The release ${VERSION} already exists on GitHub: using it."
+        curl -sSf -o release.json -H "Authorization: Bearer ${GITHUB_TOKEN}" "${API}/releases/tags/${VERSION}"
+      elif [ "$HTTP_CODE" != "201" ]; then
+        echo "GitHub answered ${HTTP_CODE} to the creation of the release:" >&2
+        cat release.json >&2
+        exit 1
+      fi
+      UPLOAD_URL=$(jq -r '.upload_url' release.json | sed 's/{?name,label}//')
+      RELEASE_ID=$(jq -r '.id' release.json)
+      echo "GitHub release id: $RELEASE_ID"
 
-      UPLOAD_URL=$(echo "$RELEASE_RESPONSE" | jq -r '.upload_url' | sed 's/{?name,label}//')
-      RELEASE_ID=$(echo "$RELEASE_RESPONSE" | jq -r '.id')
-      echo "GitHub release created — id: $RELEASE_ID"
-
-    # ── Upload des 4 .bin ───────────────────────────────────────────────────
+    # Upload; an asset that is already there (job run again) is deleted first.
     - |
-      for FILE in \
-        "$SRC_DIR/build/ekos_ota_${VERSION}.bin" \
-        "$SRC_DIR/build/ekos_merge_${VERSION}.bin" \
-        "$SRC_DIR/build/ekos_ota_${VERSION}_gt911.bin" \
-        "$SRC_DIR/build/ekos_merge_${VERSION}_gt911.bin"; do
+      for FILE in "${OUT_DIR}"/*; do
         FILENAME=$(basename "$FILE")
+        OLD_ID=$(curl -sSf -H "Authorization: Bearer ${GITHUB_TOKEN}" "${API}/releases/${RELEASE_ID}/assets?per_page=100" \
+                 | jq -r --arg n "$FILENAME" '.[] | select(.name == $n) | .id')
+        if [ -n "$OLD_ID" ]; then
+          curl -sSf -X DELETE -H "Authorization: Bearer ${GITHUB_TOKEN}" "${API}/releases/assets/${OLD_ID}"
+        fi
         echo "→ Uploading $FILENAME..."
-        curl -sf -X POST \
+        curl -sSf -X POST \
           -H "Authorization: Bearer ${GITHUB_TOKEN}" \
           -H "Content-Type: application/octet-stream" \
           --data-binary @"$FILE" \
@@ -169,10 +208,9 @@ release:github:
         echo "✓ $FILENAME uploaded"
       done
 
-    # ── Export des URLs pour le job GitLab ──────────────────────────────────
+    # Values for the GitLab release job
     - |
-      BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
-      echo "GITHUB_RELEASE_BASE_URL=${BASE_URL}" >> github_release.env
+      echo "GITHUB_RELEASE_BASE_URL=https://github.com/${REPO}/releases/download/${VERSION}" >> github_release.env
       echo "SHA_OTA=${SHA_OTA}"                   >> github_release.env
       echo "SHA_MERGE=${SHA_MERGE}"               >> github_release.env
       echo "SHA_OTA_GT=${SHA_OTA_GT}"             >> github_release.env
@@ -185,26 +223,25 @@ release:github:
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  RELEASE GITLAB
-#  Crée la release GitLab en linkant les assets hébergés sur GitHub
+#  Creates the GitLab release and links the files hosted on GitHub
 # ─────────────────────────────────────────────────────────────────────────────
 
 release:gitlab:
   stage: release_gitlab
   image: registry.gitlab.com/gitlab-org/release-cli:latest
-  only:
-    - /^v\d+\.\d+\.\d+(-.*)?$/
   needs:
     - job: release:github
       artifacts: true
   script:
     - echo "→ Creating GitLab release ${CI_COMMIT_TAG}..."
-    - VERSION="${CI_COMMIT_TAG}"
-    - BASE="${GITHUB_RELEASE_BASE_URL}"
   release:
     tag_name: "${CI_COMMIT_TAG}"
     name: "EKOS Firmware ${CI_COMMIT_TAG}"
     description: |
       ## EKOS Firmware ${CI_COMMIT_TAG}
+
+      `ekos_ota_*` updates a board, `ekos_merge_*` is the whole flash for a **blank** board (it overwrites the settings).
+      `_gt911` is for boards with the GT911 touch panel.
 
       | File | SHA256 |
       | ---- | ------ |
@@ -215,7 +252,7 @@ release:gitlab:
 
       ---
 
-      📖 [Documentation](https://doc.ekosboard.com)
+      📖 [Documentation](https://docs.ekosboard.com)
       🌐 [ekosboard.com](https://ekosboard.com)
     assets:
       links:
@@ -233,15 +270,14 @@ release:gitlab:
           link_type: package
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  DEPLOY DOCS — Doxygen
-#  Génère et déploie la doc code sur docs.ekosboard.com/code/
+#  DEPLOY DOCS: doxygen
+#  Generates the code reference and deploys it to docs.ekosboard.com/code/
+#  (served from /var/www/ekos_doxy/ by Caddy). Independent of the builds.
 # ─────────────────────────────────────────────────────────────────────────────
 
 deploy:doxygen:
   stage: deploy_docs
   image: ubuntu:22.04
-  only:
-    - /^v\d+\.\d+\.\d+(-.*)?$/
   needs: []
   before_script:
     - apt-get update -qq && apt-get install -y -qq graphviz rsync openssh-client wget
@@ -254,7 +290,7 @@ deploy:doxygen:
     - ssh-keyscan -H -p "$VPS_SSH_PORT" "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
   script:
     - echo "→ Generating Doxygen..."
-    - doxygen Doxyfile
+    - (cat Doxyfile; echo "PROJECT_NUMBER = ${CI_COMMIT_TAG}") | doxygen -
     - echo "→ Deploying to VPS..."
     - rsync -az --delete -e "ssh -p $VPS_SSH_PORT -i ~/.ssh/id_rsa -o StrictHostKeyChecking=no" docs_doxy/html/ ${VPS_USER}@${VPS_HOST}:/var/www/ekos_doxy/
     - echo "✓ Doxygen deployed"

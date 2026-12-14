@@ -1,18 +1,11 @@
 #include "http_auth.h"
+#include "http_auth_policy.h"
 #include "nvs_auth.h"
 #include "esp_log.h"
+#include "http_parser.h"
 #include <string.h>
 
 static const char *TAG = "http_auth";
-
-static const char *open_routes[] = {
-    "/api/system/wifi/connect",
-    "/api/system/wifi/scan",
-    "/api/system/wifi/credentials",
-    "/api/system/config/ping",
-    "/api/system/config/device-info",
-    NULL
-};
 
 esp_err_t check_auth(httpd_req_t *req)
 {
@@ -59,13 +52,26 @@ esp_err_t check_auth(httpd_req_t *req)
     return ESP_OK;
 }
 
-bool is_open_route(const char *uri)
+static http_auth_method_t method_of(const httpd_req_t *req)
 {
-    for (int i = 0; open_routes[i] != NULL; i++)
+    switch (req->method)
     {
-        if (strcmp(uri, open_routes[i]) == 0)
-            return true;
+        case HTTP_GET:  return HTTP_AUTH_METHOD_GET;
+        case HTTP_POST: return HTTP_AUTH_METHOD_POST;
+        case HTTP_PUT:  return HTTP_AUTH_METHOD_PUT;
+        default:        return HTTP_AUTH_METHOD_OTHER;
     }
-    return false;
 }
 
+esp_err_t http_auth_guard(httpd_req_t *req)
+{
+    switch (http_auth_policy_for(req->uri, method_of(req)))
+    {
+        case HTTP_AUTH_OPEN:
+            return ESP_OK;
+
+        case HTTP_AUTH_TOKEN_REQUIRED:
+        default:
+            return check_auth(req);
+    }
+}

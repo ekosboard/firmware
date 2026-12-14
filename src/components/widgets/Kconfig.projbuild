@@ -1,5 +1,17 @@
 menu "EKOS -- Widgets"
 
+    config WIDGET_APPLE_CALENDAR
+        bool "Enable Apple Calendar Widget"
+        default y
+
+    config WIDGET_BATTERY_DISPLAY
+        bool "Enable Battery Display Widget"
+        default y
+
+    config WIDGET_CLOCK
+        bool "Enable Clock Widget"
+        default y
+
     config WIDGET_DAY_WEATHER
         bool "Enable Day Weather Widget"
         default y
@@ -8,16 +20,24 @@ menu "EKOS -- Widgets"
         bool "Enable Foobar Widget"
         default y
 
-    config WIDGET_SIMPLE_DATE
-        bool "Enable Simple Date Widget"
+    config WIDGET_GOOGLE_CALENDAR
+        bool "Enable Google Calendar Widget"
         default y
 
-    config WIDGET_BATTERY_DISPLAY
-        bool "Enable Battery Display Widget"
+    config WIDGET_HTTP_BUTTON
+        bool "Enable Http Button Widget"
         default y
 
-    config WIDGET_STOCK_CHART
-        bool "Enable Stock Chart Widget"
+    config WIDGET_INDOOR_CLIMATE
+        bool "Enable Indoor Climate Widget"
+        default y
+
+    config WIDGET_METEO
+        bool "Enable Meteo Widget"
+        default y
+
+    config WIDGET_OPENWEATHERMAP
+        bool "Enable Openweathermap Widget"
         default y
 
     config WIDGET_SEEDBOX_MONITORING
@@ -28,8 +48,12 @@ menu "EKOS -- Widgets"
         bool "Enable Side Bar Widget"
         default y
 
-    config WIDGET_APPLE_CALENDAR
-        bool "Enable Apple Calendar Widget"
+    config WIDGET_SIMPLE_DATE
+        bool "Enable Simple Date Widget"
+        default y
+
+    config WIDGET_STOCK_CHART
+        bool "Enable Stock Chart Widget"
         default y
 
 endmenu

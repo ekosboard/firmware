@@ -1,5 +1,6 @@
 #include "UI.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "filesystem_interface.h"
 #include "widget.h"
 #include "widget_config_list.h"
@@ -134,13 +135,39 @@ esp_err_t get_widget_by_type(const widget_type_t type, widget_t **widget_info)
     return ESP_ERR_NOT_FOUND;
 }
 
-/* Updates widget information in the widget list based on widget ID */
+/* Searches for widget information by NAME (the widget_type string, e.g. "day_weather") */
+/* @Parameters: */
+/*     - widget_type_name: The widget_type string, as in the template file name and in the API. */
+/*     - widget_info: Pointer to store the widget information if found. */
+/* @Return: */
+/*     - ESP_OK: Widget found. */
+/*     - ESP_ERR_NOT_FOUND: No widget of this name in the list (not built, or its template was refused). */
+esp_err_t get_widget_by_name(const char *widget_type_name, widget_t **widget_info)
+{
+    if (widget_type_name == NULL)
+        return ESP_ERR_INVALID_ARG;
+
+    for (uint8_t i = 0; i < size_widget_info_list; i++)
+    {
+        if (check_widget_type_by_id(widget_type_name, widget_info_list[i].type))
+        {
+            *widget_info = &widget_info_list[i];
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+
+/* Updates widget information in the widget list based on widget ID, and stores what the user chose */
 /* @Parameters: */
 /*     - update: Pointer to a widget_update_t structure containing the updated widget information. */
+/*               update->config is consumed (freed) by this function once the widget was found. */
 /* @Return: */
-/*     - ESP_OK: Widget information successfully updated. */
+/*     - ESP_OK: Widget information successfully updated (a failure to write the instance file is logged). */
+/*     - ESP_FAIL: The template of the widget cannot be read; nothing was changed. */
 /*     - ESP_ERR_INVALID_ARG: Update structure or ID is NULL. */
 /*     - ESP_ERR_NOT_FOUND: Widget ID not found in the list. */
+/* Config keys the template does not declare, or marks `internal`, are ignored (neither stored nor refused). */
 esp_err_t update_widget_info(const widget_update_t *update)
 {
     if (update == NULL)
@@ -152,6 +179,13 @@ esp_err_t update_widget_info(const widget_update_t *update)
     {
         if (widget_info_list[i].type == update->type)
         {
+            cJSON *tmpl = NULL;
+            if (widget_template_read(update->type, &tmpl) != ESP_OK)
+            {
+                widget_config_list_free(update->config);
+                return ESP_FAIL;
+            }
+
             widget_info_list[i].pos_x = update->pos_x;
             widget_info_list[i].pos_y = update->pos_y;
             widget_info_list[i].width = update->width;
@@ -161,27 +195,48 @@ esp_err_t update_widget_info(const widget_update_t *update)
             widget_info_list[i].update_schedule_start = update->update_schedule_start;
             widget_info_list[i].update_schedule_end   = update->update_schedule_end;
 
-            if (update->config)
+            bool config_changed = false;
+            for (widget_config_t *new_conf = update->config; new_conf; new_conf = new_conf->next)
             {
-                widget_config_t *new_conf = update->config;
-                while (new_conf)
+                if (!widget_template_is_user_setting(tmpl, new_conf->key))
                 {
-                    widget_config_t *current_conf = widget_config_list_find(widget_info_list[i].config, new_conf->key);
-                    if (current_conf)
+                    ESP_LOGW("widget_list", "%s: ignoring config key '%s' (not a user setting of the template)",
+                             get_widget_type_to_string(update->type), new_conf->key);
+                    continue;
+                }
+
+                widget_config_t *current_conf = widget_config_list_find(widget_info_list[i].config, new_conf->key);
+                if (current_conf)
+                {
+                    if (current_conf->value == NULL || strcmp(current_conf->value, new_conf->value) != 0)
+                        config_changed = true;
+
+                    char *copy = strdup(new_conf->value);
+                    if (copy)
                     {
                         free(current_conf->value);
-                        current_conf->value = strdup(new_conf->value);
+                        current_conf->value = copy;
                     }
-                    else
-                    {
-                        widget_info_list[i].config = widget_config_list_create_node(widget_info_list[i].config, new_conf->key, new_conf->value);
-                    }
-                    new_conf = new_conf->next;
                 }
-                widget_config_list_free(update->config);
+                else
+                {
+                    widget_config_t *head = widget_config_list_create_node(widget_info_list[i].config, new_conf->key, new_conf->value);
+                    if (head)
+                        widget_info_list[i].config = head;
+                    config_changed = true;
+                }
             }
+            widget_config_list_free(update->config);
 
-            update_widget_json_from_struct(&widget_info_list[i]);
+            /* A new setting (a calendar address, a city, an API key) makes the data the widget shows obsolete.
+             * Its data are fetched by the update manager when update_data_timestamp is 0, otherwise only once
+             * update_data_interval_ms has elapsed since the last cycle: up to a day for the calendar, so the widget
+             * kept its "Loading..." until then (and after the next reset). */
+            if (config_changed)
+                widget_info_list[i].update_data_timestamp = 0;
+
+            widget_instance_write(&widget_info_list[i], tmpl);
+            cJSON_Delete(tmpl);
             return ESP_OK;
         }
     }

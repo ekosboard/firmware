@@ -1,32 +1,28 @@
 {
-    "id": 9,
+    "schema": 1,
     "widget_type": "side_bar",
     "label": "Side bar",
-    "iconType": "\uebeb",
-    "width": 64,
-    "height": 454,
+    "description": "Battery, current screen, alert and last refresh. Fixed on the right edge of the screen.",
+    "iconType": "",
+    "size": {
+        "width": 80,
+        "height": 480,
+        "min": {
+            "width": 80,
+            "height": 480
+        },
+        "max": {
+            "width": 80,
+            "height": 480
+        }
+    },
     "position": {
-        "x": 728,
-        "y": 8
+        "x": 720,
+        "y": 0
     },
     "update_interval": "1d",
-    "flag": 0,
-    "config": {
-        "units": ""
+    "requires": {
+        "wifi": false
     },
-    "layout": {
-        "display": "flex",
-        "flex_direction": "column",
-        "main_axis_alignment": "flex-start",
-        "cross_axis_alignment": "flex-start",
-        "flex_grow": 1,
-        "padding": 5
-    },
-    "elements": [
-        {
-            "label": "status_icon",
-            "element_type": "icon",
-            "mock_data": "\uebeb"
-        }
-    ]
+    "settings": []
 }

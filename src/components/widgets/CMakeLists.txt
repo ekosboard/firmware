@@ -20,6 +20,7 @@ file(GLOB ALL_WIDGET_SOURCES "${CMAKE_CURRENT_LIST_DIR}/widget/*.c")
 file(GLOB WIDGET_HEADERS     "${CMAKE_CURRENT_LIST_DIR}/include/widget/*.h")
 
 set(WIDGET_SOURCES "")
+set(TEMPLATE_DIR ${CMAKE_CURRENT_LIST_DIR}/../../littlefs/template)
 
 if(EXISTS ${SDKCONFIG})
     file(STRINGS ${SDKCONFIG} SDKCONFIG_LINES)
@@ -38,6 +39,14 @@ else()
     set(WIDGET_SOURCES ${ALL_WIDGET_SOURCES})
 endif()
 
+# Les gabarits des widgets compilés sont embarqués dans l'image applicative (un gabarit par widget,
+# mêmes widgets que les sources) : widget_templates_sync() les écrit dans LittleFS au démarrage.
+set(WIDGET_TEMPLATES "")
+foreach(SRC ${WIDGET_SOURCES})
+    get_filename_component(WIDGET_NAME ${SRC} NAME_WE)
+    list(APPEND WIDGET_TEMPLATES ${TEMPLATE_DIR}/${WIDGET_NAME}.json)
+endforeach()
+
 message(STATUS "EKOS widgets enabled: ${WIDGET_SOURCES}")
 
 idf_component_register(
@@ -45,15 +54,34 @@ idf_component_register(
     ${WIDGET_SOURCES}
     "widget_autogen.c"
     "widget_schedule.c"
+    "widget_utils/widget_align.c"
+    "widget_utils/widget_drawn.c"
+    "widget_utils/widget_frame.c"
+    "widget_utils/clock_model.c"
+    "widget_utils/climate_model.c"
+    "widget_utils/side_bar_model.c"
+    "widget_utils/side_bar_status.c"
+    "widget_utils/air_quality.c"
     "widget_utils/widget_json.c"
     "widget_utils/widget_list.c"
     "widget_utils/widget_list_json.c"
     "widget_utils/widget_template_loader.c"
     "widget_utils/widget_config_list.c"
     "widget_utils/widget_template_interval.c"
+    "widget_utils/widget_template_sync.c"
+    "widget_utils/weather_data.c"
+    "widget_utils/weather_view.c"
+    "widget_utils/weather_widget.c"
+    "widget_utils/http_button_logic.c"
+    "widget_utils/calendar_view.c"
+    "widget_utils/calendar_feed.c"
+    "widget_utils/calendar_events.c"
 
     INCLUDE_DIRS
     "include"
+
+    EMBED_TXTFILES
+    ${WIDGET_TEMPLATES}
 
     REQUIRES
     UI
@@ -62,6 +90,9 @@ idf_component_register(
     screen_manager
     data_providers
     caldav
+    ical
+    nvs_flash
+    HTTPS_request
 )
 
 add_custom_command(

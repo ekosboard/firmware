@@ -1,0 +1,5 @@
+# Overlay for boards fitted with the GT911 capacitive touch controller.
+# Layered on top of the tracked sdkconfig, which has CONFIG_USE_GT911 unset:
+#   idf.py -B build/gt911 -DSDKCONFIG=build/gt911/sdkconfig \
+#          -DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911" build
+CONFIG_USE_GT911=y

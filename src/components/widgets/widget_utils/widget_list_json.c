@@ -11,7 +11,7 @@
 
 /* Initializes a JSON file with an empty array for widgets */
 /* @Parameters: */
-/*     - json_path: Path to the JSON file to be created. */
+/*     - json_path: Full LittleFS path of the JSON file to be created. */
 /* @Return: */
 /*     - ESP_OK: JSON file successfully created with an empty array. */
 /*     - ESP_FAIL: Failed to create JSON object or write to file. */
@@ -30,10 +30,10 @@ static esp_err_t create_widget_display_list_json(const char *json_path)
         return ESP_FAIL;
     }
 
-    write_file_fat_fs(json_path, widget_array_str);
+    esp_err_t err = write_file_lfs(json_path, widget_array_str);
     free(widget_array_str);
     cJSON_Delete(widget_array);
-    return ESP_OK;
+    return err;
 }
 
 /* Reads a JSON file containing a list of widgets and populates the widget linked list */
@@ -44,29 +44,41 @@ static esp_err_t create_widget_display_list_json(const char *json_path)
 /*     - None */
 static void populate_widget_list_from_json(widget_node_t **head, cJSON *widget_list_json)
 {
+    /* The file is written from the head of the list, so the nodes are appended in file order:
+     * pushing each one on the head would reverse the list at every restart. */
+    widget_node_t **tail = head;
+    while (*tail != NULL)
+        tail = &(*tail)->next;
+
     cJSON *json_widget = NULL;
     cJSON_ArrayForEach(json_widget, widget_list_json)
     {
         if (cJSON_IsObject(json_widget)) 
         {
-            // Récupérer l'ID et mettre à jour la structure du widget
-            cJSON *id = cJSON_GetObjectItem(json_widget, "id");
-            if (cJSON_IsNumber(id)) 
+            // The list stores the NAME of the widget (widget_type), never the number of the
+            // firmware's enumeration, which depends on what is built (fw#24).
+            cJSON *name = cJSON_GetObjectItem(json_widget, "widget_type");
+            if (cJSON_IsString(name))
             {
-                // Créer un nouveau widget et le remplir avec les données JSON
                 widget_t *new_widget = NULL;
-                if (get_widget_by_type(id->valueint, &new_widget) != ESP_OK)
+                if (get_widget_by_name(name->valuestring, &new_widget) != ESP_OK)
                 {
+                    ESP_LOGW("widget_list", "screen list: '%s' is not a widget of this firmware, skipped", name->valuestring);
                     continue;
                 }
 
-                // Créer un nouveau node 
-                widget_node_t *new_node = create_widget_display_list_node(*head, new_widget);
+                // Créer un nouveau node, ajouté en fin de liste
+                widget_node_t *new_node = create_widget_display_list_node(NULL, new_widget);
                 if (new_node == NULL)
                 {
                     return ;
                 }
-                *head = new_node;
+                *tail = new_node;
+                tail = &new_node->next;
+            }
+            else
+            {
+                ESP_LOGW("widget_list", "screen list: entry without a 'widget_type' name (old format?), skipped");
             }
         }
     }
@@ -76,17 +88,18 @@ static void populate_widget_list_from_json(widget_node_t **head, cJSON *widget_l
 /* If the file exists, it reads and populates the linked list; otherwise, creates a new JSON file */
 /* @Parameters: */
 /*     - head: Pointer to the head of the widget linked list to be populated. */
-/*     - json_path: Path to the JSON file for reading or initializing. */
+/*     - json_path: Name of the JSON file, relative to LFS_BASE_PATH (stored on LittleFS). */
 /* @Return: */
 /*     - None */
 void init_widget_display_list_from_file(widget_node_t **head, const char *json_path)
 {
-    mount_fat_fs();
+    char full_path[MAX_PATH_LEN];
+    snprintf(full_path, sizeof(full_path), "%s/%s", LFS_BASE_PATH, json_path);
 
-    if (check_file_fat_fs(json_path) == ESP_OK) 
+    if (check_file_lfs(full_path) == ESP_OK) 
     {
-        cJSON *widget_list_json = read_json_file(json_path, READ_FAT);
-        if (widget_list_json != NULL || !cJSON_IsArray(widget_list_json))
+        cJSON *widget_list_json = read_json_file(full_path);
+        if (cJSON_IsArray(widget_list_json))
         {
             populate_widget_list_from_json(head, widget_list_json);
         }
@@ -94,10 +107,8 @@ void init_widget_display_list_from_file(widget_node_t **head, const char *json_p
     } 
     else 
     {
-        create_widget_display_list_json(json_path);
+        create_widget_display_list_json(full_path);
     }
-
-    unmount_fat_fs();
 }
 
 /* Creates a JSON array from the current widget linked list and writes it to a JSON file */
@@ -118,8 +129,7 @@ esp_err_t update_widget_display_list_json(widget_node_t *head, uint8_t screen_id
     while (current != NULL)
     {
         cJSON *json_widget = cJSON_CreateObject();
-        cJSON_AddNumberToObject(json_widget, "id", current->widget->type);
-        cJSON_AddStringToObject(json_widget, "status", "TODO ?");
+        cJSON_AddStringToObject(json_widget, "widget_type", get_widget_type_to_string(current->widget->type));
         cJSON_AddItemToArray(json_array, json_widget);
         current = current->next;
     }
@@ -131,14 +141,12 @@ esp_err_t update_widget_display_list_json(widget_node_t *head, uint8_t screen_id
         return ESP_FAIL;
     }
 
-    char json_path_file[WIDGET_INDEX_PATH_LEN];
-    snprintf(json_path_file, sizeof(json_path_file), "%s%d%s", WIDGET_INDEX_PATH_BASE, screen_id, WIDGET_INDEX_PATH_EXT);
+    char json_path_file[MAX_PATH_LEN];
+    snprintf(json_path_file, sizeof(json_path_file), "%s/%s%d%s", LFS_BASE_PATH, WIDGET_INDEX_PATH_BASE, screen_id, WIDGET_INDEX_PATH_EXT);
 
-    mount_fat_fs();
-    write_file_fat_fs(json_path_file, widget_list_str);
-    unmount_fat_fs();
+    esp_err_t err = write_file_lfs(json_path_file, widget_list_str);
 
     free(widget_list_str);
     cJSON_Delete(json_array);
-    return ESP_OK;
+    return err;
 }

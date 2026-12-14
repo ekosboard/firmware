@@ -230,5 +230,13 @@
     "note_edit_outline": {
         "icon":"󱞂",
         "codepoint":"U+F1782"
+    },
+    "cellphone":{
+        "icon":"󰄜",
+        "codepoint":"U+F011C"
+    },
+    "check_circle_outline":{
+        "icon":"󰗡",
+        "codepoint":"U+F05E1"
     }
 }

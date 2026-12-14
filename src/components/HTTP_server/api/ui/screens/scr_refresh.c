@@ -52,8 +52,9 @@ esp_err_t post_refresh_screen_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    // Force refresh
-    notify_screen_manager(SCREEN_ACTION_FORCE_REFRESH, screen_id);
+    // Full refresh; the screen is loaded first when another one (the setup screen after the wizard) is on the
+    // display, otherwise there would be nothing of it to refresh (fw#70)
+    notify_screen_manager(SCREEN_ACTION_SHOW, screen_id);
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, "{\"status\":\"ok\"}");

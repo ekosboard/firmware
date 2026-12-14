@@ -1,14 +1,26 @@
+# The system screens (draw/screen/system/, one file per screen, design spec 2026-11-09 and 2026-12-03), the code
+# that builds and loads them (draw/screen/system_flow.c) and their drawing helpers.
+set(system_screens_srcs
+    "draw/draw_common.c"
+    "draw/screen/system_flow.c"
+    "draw/screen/system/splash.c"
+    "draw/screen/system/get_app.c"
+    "draw/screen/system/wifi_pairing.c"
+    "draw/screen/system/wifi_connected.c"
+    "draw/screen/system/ready.c"
+    "draw/screen/system/battery_low.c"
+    "draw/screen/system/battery_empty.c"
+    "draw/screen/system/offline.c"
+    "draw/screen/system/config.c"
+    "draw/screen/system/nodata.c"
+    "draw/screen/system/ota.c"
+    "draw/screen/system/reset_confirm.c")
+
 idf_component_register(
     SRCS 
     "UI.c"
     "init_lvgl.c"
     "lvgl_tick.c"
-    "draw/qrcode.c"
-    "draw/btn_bottom_left.c"
-    "draw/btn_bottom_right.c"
-    "draw/screen/wifi_config.c"
-    "draw/screen/wifi_success.c"
-    "draw/screen/splash_screen.c"
     "font/font_C/roboto_bold_14.c"
     "font/font_C/roboto_bold_16.c"
     "font/font_C/roboto_bold_18.c"
@@ -43,6 +55,7 @@ idf_component_register(
     "font/font_icons/symbol_nerdfont_128.c"
     "lvgl_utils/screen_manager.c"
     "img/logo_ekos.c"
+    ${system_screens_srcs}
 
     INCLUDE_DIRS 
     "include"

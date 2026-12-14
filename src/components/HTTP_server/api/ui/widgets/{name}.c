@@ -1,35 +1,34 @@
 #include "API_ui.h"
+#include "widget_name.h"
 
 static const char *TAG = "/api/ui/widgets/{name}";
+
+#define WIDGETS_URI_PREFIX "/api/ui/widgets/"
 
 esp_err_t get_widget_template_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "GET");
 
-    esp_err_t err = mount_lfs();
-    if (err != ESP_OK)
+    /* The name is a file name under template/: refuse anything else ('/', "..", a query string, nothing at
+     * all) before it is put in a path. */
+    if (strncmp(req->uri, WIDGETS_URI_PREFIX, strlen(WIDGETS_URI_PREFIX)) != 0)
     {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, NULL);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid widget name");
         return ESP_FAIL;
     }
-
-    char name[128];
-    sscanf(req->uri, "/api/ui/widgets/%127s", name);
+    const char *name = req->uri + strlen(WIDGETS_URI_PREFIX);
+    if (!widget_template_name_is_valid(name))
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid widget name");
+        return ESP_FAIL;
+    }
 
     char full_path[256];
     snprintf(full_path, sizeof(full_path),"%s/%s/%s", LFS_BASE_PATH, LFS_TEMPLATE_DIR, name);
 
-    cJSON *widget_template_json = read_json_file(full_path, READ_LFS);
+    cJSON *widget_template_json = read_json_file(full_path);
     if (widget_template_json == NULL) {
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Widget not found");
-        unmount_lfs();
-        return ESP_FAIL;
-    }
-
-    err = unmount_lfs();
-    if (err != ESP_OK)
-    {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, NULL);
         return ESP_FAIL;
     }
 

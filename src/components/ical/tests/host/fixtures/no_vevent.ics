@@ -1,0 +1,11 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic//EN
+CALSCALE:GREGORIAN
+X-WR-CALNAME:Synthetic
+X-WR-TIMEZONE:Europe/Paris
+BEGIN:VTODO
+UID:todo@synthetic.invalid
+SUMMARY:Not an event
+END:VTODO
+END:VCALENDAR

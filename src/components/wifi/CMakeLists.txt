@@ -4,7 +4,10 @@ idf_component_register(
     "mDNS.c"
     "STA_mode.c"
     "AP_mode.c"
+    "ap_identity.c"
+    "ap_password.c"
     "event.c"
+    "wifi_link.c"
     "SNTP.c"
     "scan.c"
     "wifi_switch_task.c"
@@ -15,6 +18,7 @@ idf_component_register(
 
     REQUIRES
     esp_wifi
+    esp_timer
     nvs_flash
     mdns
     filesystem_interface

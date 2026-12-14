@@ -2,6 +2,7 @@
 #include "HTTP_server.h"
 #include "esp_log.h"
 #include "esp_http_server.h"
+#include "battery_monitor.h"
 #include "ota_context.h"
 #include "cJSON.h"
 
@@ -42,7 +43,11 @@ esp_err_t ota_start_post_handler(httpd_req_t *req)
         free(content);
     }
 
-    esp_err_t err = ota_context_start(total_size, session_id[0] ? session_id : NULL);
+    /* Refused on a low battery with no USB (tier low or empty, battery_monitor.h): an update takes 30 to 80 s of
+     * Wi-Fi and flash writes on a cell that has about 10 percent left. Same answer shape as every error of the
+     * OTA routes (HTTP 200, status "error"); the message is not an esp_err name. fw#31. */
+    bool battery_ok = battery_ok_for_ota();
+    esp_err_t err = battery_ok ? ota_context_start(total_size, session_id[0] ? session_id : NULL) : ESP_FAIL;
     cJSON *root = cJSON_CreateObject();
     if (err == ESP_OK)
     {
@@ -53,7 +58,7 @@ esp_err_t ota_start_post_handler(httpd_req_t *req)
     else
     {
         cJSON_AddStringToObject(root, "status", "error");
-        cJSON_AddStringToObject(root, "error", esp_err_to_name(err));
+        cJSON_AddStringToObject(root, "error", battery_ok ? esp_err_to_name(err) : "BATTERY_LOW");
     }
 
     char *s = cJSON_PrintUnformatted(root);

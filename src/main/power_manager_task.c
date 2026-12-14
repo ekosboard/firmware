@@ -1,18 +1,42 @@
 #include "UI.h"
+#include "battery_monitor.h"
+#include "battery_policy.h"
 #include "driver/gpio.h"
 #include "esp_bit_defs.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
+#include "input_chord.h"
 #include "lvgl_tick.h"
 #include "main.h"
+#include "ota_validation.h"
 #include "portmacro.h"
+#include "side_bar_status.h"
+#include "sleep_wake.h"
 #include "soc/gpio_num.h"
 #include "state_manager.h"
 #include "wifi.h"
+#include "wifi_cycle.h"
 #include <stdint.h>
 
+
+/* The Wi-Fi is up and must be stopped before the next sleep. True at the boot (the init state started it). Set again
+ * when the power manager starts the Wi-Fi at a wake-up, and when the update manager starts it in its cycle
+ * (power_manager_start_wifi_now()): the update manager and the power manager never run at the same time (the power
+ * manager waits for the notification the update manager sends at the end of its cycle), so a plain flag is enough. */
+static volatile bool s_wifi_needed_to_stop = true;
+
+bool power_manager_wifi_is_up(void)
+{
+    return s_wifi_needed_to_stop;
+}
+
+void power_manager_start_wifi_now(void)
+{
+    clean_start_wifi();
+    s_wifi_needed_to_stop = true;
+}
 
 static void enable_gpio_wakeup()
 {
@@ -21,12 +45,21 @@ static void enable_gpio_wakeup()
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_LOW_LEVEL
+        /* No GPIO interrupt: gpio_config() with a level type also enables the interrupt of the pin, and a button still
+         * held when the light sleep ends then fires it again and again (no handler, level still low) until the
+         * interrupt watchdog resets the board. The wake-up only needs gpio_wakeup_enable() below, which sets the
+         * level type and the wake-up bit of the pin (ESP-IDF light sleep example). */
+        .intr_type = GPIO_INTR_DISABLE
     };
     gpio_config(&io_conf);
     gpio_wakeup_enable(GPIO_NUM_3, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(GPIO_NUM_4, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
+}
+
+static bool wake_button_low(void)
+{
+    return gpio_get_level(GPIO_NUM_3) == 0 || gpio_get_level(GPIO_NUM_4) == 0;
 }
 
 static void disable_gpio_wakeup()
@@ -45,6 +78,12 @@ static void disable_gpio_wakeup()
     while (gpio_get_level(GPIO_NUM_3) == 0 || \
             gpio_get_level(GPIO_NUM_4) == 0)
     {
+        /* Both buttons are held: the reset gesture (input_chord.c) counts the hold from the wake-up, and the
+         * wake-up must not wait for the release, or the e-paper would not be restored (about 8 s) and the
+         * confirmation screen could not come up while the user is still holding. The input task is not
+         * running yet, and what it sees later of this press is dropped (input_chord_swallow). */
+        if (gpio_get_level(GPIO_NUM_3) == 0 && gpio_get_level(GPIO_NUM_4) == 0)
+            break;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
@@ -80,7 +119,6 @@ void power_manager_task(void *pvParameters)
     TaskHandle_t *setup_task_handle = (TaskHandle_t*)pvParameters;
 
     uint32_t wakeup_time;
-    static bool wifi_needed_to_stop = true;
     display_t *display = get_main_display();
 
     while (42)
@@ -96,43 +134,121 @@ void power_manager_task(void *pvParameters)
                     timer_value,
                     wifi_needed_to_start);
 
+            /* No sleep in the middle of a reset gesture (its confirmation screen is up and waits for a press) */
+            input_chord_wait_idle(INPUT_CHORD_WAIT_MS);
+
+            ui_display_set_ready(false);
             if (lvgl_tick_stop() != ESP_OK)
                 ESP_LOGE("POWER MANAGER", "LVGL timer stop errorr");
 
-            if (wifi_needed_to_stop == true)
+            if (s_wifi_needed_to_stop == true)
             {
+                /* How the attempt of this cycle ended, kept for the side bar before the Wi-Fi goes down: the alert
+                 * says it at the next refresh (SPEC 4.2). The driver is up here, so "not connected" is a failed
+                 * attempt, as the update manager takes it (wifi_cycle_attempt). A cycle without Wi-Fi leaves the
+                 * last answer as it is. */
+                side_bar_status_set_sync_failed(wifi_cycle_attempt(true, (xEventGroupGetBits(s_wifi_event_group) &
+                        WIFI_STA_CONNECTED_BIT) != 0) == WIFI_ATTEMPT_FAILED);
                 clean_stop_wifi();
                 xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
                 //FIXME: utiliser WIFI_EVENT_STA_STOP
                 vTaskDelay(pdMS_TO_TICKS(2000));
-                wifi_needed_to_stop = false;
+                s_wifi_needed_to_stop = false;
             }
 
             // Programmer le sleep
             ESP_LOGW("POWER MANAGER: ", "sleep start");
-            esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
-            enable_gpio_wakeup();
+            /* Light sleep freezes the stability timer: do not leave a healthy image pending while
+             * the power can go away (see ota_validation.h). */
+            ota_validation_validate_now("before sleep", OTA_VALIDATION_MIN_STABLE_BEFORE_SLEEP_MS);
+            uint32_t wakeup_reason;
+            battery_wake_t bw;
+            bool lay_down = false;      /* the board lay down on an empty cell at least once in this round */
+            bool refused = false;       /* the last light sleep did not happen (fw#78) */
 
-            esp_light_sleep_start();
-            while (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_UNDEFINED))
+            for (;;)
             {
-                __asm__("nop");
+                if (refused)
+                {
+                    /* A refusal that repeats (a button held on the empty cell) must not become a busy loop */
+                    vTaskDelay(pdMS_TO_TICKS(SLEEP_WAKE_RETRY_PAUSE_MS));
+                }
+
+                esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
+                enable_gpio_wakeup();
+
+                esp_err_t slept = esp_light_sleep_start();
+
+                /* esp_light_sleep_start() refuses to sleep when a wake source is already due (a timer of 0 ms, a
+                 * button low): the cause then stays "undefined", and waiting for it to change never ended (fw#78,
+                 * task_wdt every 10 s, buttons dead). A refused sleep is a wake-up at once. */
+                sleep_wake_t sw = sleep_wake_resolve(slept == ESP_OK, esp_sleep_get_wakeup_causes(), wake_button_low(),
+                                                     BIT(ESP_SLEEP_WAKEUP_TIMER), BIT(ESP_SLEEP_WAKEUP_GPIO),
+                                                     BIT(ESP_SLEEP_WAKEUP_UNDEFINED));
+                wakeup_reason = sw.causes;
+                refused = sw.refused;
+                if (refused)
+                    ESP_LOGW("POWER MANAGER", "light sleep refused (%s, timer %" PRIu32 " ms): taken as a wake-up (%s)",
+                            esp_err_to_name(slept), timer_value, (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) ? "button" : "timer");
+                ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
+
+                /* The cell is read AT REST: first thing after the wake-up, before the e-paper restore (about 8 s of
+                 * current), the Wi-Fi and the draws. One reading per wake-up feeds the battery tiers. */
+                bw = battery_monitor_wake();
+                disable_gpio_wakeup();
+
+                if (bw.stay_down && bw.panel_act == BATTERY_PANEL_ACT_NONE)
+                {
+                    /* Empty, no USB, and the e-paper already says so: no e-paper, no Wi-Fi, no cycle. Lie down
+                     * again. A press of a button does nothing here (with USB plugged it is not "stay down"). */
+                    ESP_LOGW("POWER MANAGER", "battery empty, no USB: lying down again for %" PRIu32 " s",
+                            battery_empty_sleep_ms() / 1000);
+                    timer_value = battery_empty_sleep_ms();
+                    lay_down = true;
+                    /* Last step of the empty tier (the screen has been on the e-paper for N wake-ups): the cut. Returns
+                     * only when nothing was cut (USB plugged, OTA, refresh, marker not written) */
+                    if (bw.cut_due)
+                        battery_policy_cut();
+                    continue;
+                }
+
+                if (lvgl_tick_start() != ESP_OK)
+                    ESP_LOGE("POWER MANAGER", "LVGL timer start errorr");
+
+                display->display_driver->set_basemap(epd_get_basemap());
+                ui_display_set_ready(true);     /* the e-paper can be drawn on again */
+
+                if (bw.stay_down)
+                {
+                    /* The cell has just been confirmed empty: the screen once, then lie down (the e-paper keeps
+                     * the message with no current) */
+                    battery_policy_apply(&bw);
+                    display->display_driver->sleep();
+                    ui_display_set_ready(false);
+                    lvgl_tick_stop();
+                    timer_value = battery_empty_sleep_ms();
+                    lay_down = true;
+                    continue;
+                }
+
+                break;
             }
 
-            uint32_t wakeup_reason = esp_sleep_get_wakeup_causes();
-            ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
-            disable_gpio_wakeup();
+            if (lay_down)
+            {
+                /* Coming back from an empty cell (USB plugged, or it recovered): the Wi-Fi was off for hours, the
+                 * widgets are due, start it whatever the last notification said */
+                wifi_needed_to_start = true;
+            }
 
-            if (lvgl_tick_start() != ESP_OK)
-                ESP_LOGE("POWER MANAGER", "LVGL timer start errorr");
-
-            display->display_driver->set_basemap(epd_get_basemap());
+            /* "Battery low" once (with the real value), or the widgets back after a low or empty episode */
+            battery_policy_apply(&bw);
 
             if (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) // ISR
             {
                 ESP_LOGW("POWER MANAGER: ", "awake: GPIO");
                 clean_start_wifi();
-                wifi_needed_to_stop = true;
+                s_wifi_needed_to_stop = true;
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
                 esp_event_post_to(state_manager_loop, CONFIG_EVENT, CONFIG_BEGIN_ISR, NULL, 0, portMAX_DELAY);
             }
@@ -142,7 +258,7 @@ void power_manager_task(void *pvParameters)
                 if (wifi_needed_to_start == true)
                 {
                     clean_start_wifi();
-                    wifi_needed_to_stop = true;
+                    s_wifi_needed_to_stop = true;
                 }
                 xTaskNotifyGive(setup_task_handle[SCREEN_SCHEDULER_TASK]);
             }

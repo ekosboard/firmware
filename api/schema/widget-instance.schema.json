@@ -1,0 +1,41 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://ekosboard.com/schema/widget-instance-1.json",
+    "title": "EKOS widget instance, schema 1 (DRAFT 2026-11-28)",
+    "description": "What the board stores for a widget the user has placed or set up. It holds ONLY what the user chose: whatever is missing comes from the template when it is read, so a new firmware that adds a key to a template works on boards that already have an instance. There is no `id`: one instance per widget_type at most, so widget_type is its identity. No `flag`, `label`, `iconType`: they belong to the template.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schema", "widget_type"],
+    "properties": {
+        "schema": { "type": "integer", "const": 1 },
+        "widget_type": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+        "position": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y"],
+            "properties": { "x": { "type": "integer", "minimum": 0 }, "y": { "type": "integer", "minimum": 0 } }
+        },
+        "size": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["width", "height"],
+            "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }
+        },
+        "update_interval": { "type": "string", "pattern": "^([0-9]+[dhms])+$" },
+        "update_schedule": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start", "end"],
+            "properties": {
+                "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+                "end": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+            }
+        },
+        "config": {
+            "description": "Only the keys the user changed. Strings only.",
+            "type": "object",
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+            "additionalProperties": { "type": "string" }
+        }
+    }
+}

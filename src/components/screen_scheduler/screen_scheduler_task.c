@@ -21,12 +21,16 @@ void screen_scheduler_task(void *pvParameters)
 
         ESP_LOGI(TAG, "wake");
 
-        uint16_t now = widget_schedule_minutes_now();
-        if (now == 0)
+        if (!widget_schedule_time_is_synced())
         {
-            // SNTP pas encore sync — on notifie le coordinator avec UINT32_MAX
-            // pour ne pas bloquer l'autre source
-            ESP_LOGW(TAG, "Time not synced");
+            // SNTP pas encore sync (le Wi-Fi n'a jamais été joint depuis le boot) : aucun créneau
+            // d'écran ne peut être évalué, l'écran actif reste tel qu'il est dessiné.
+            // Le cycle doit pourtant aller au bout, sinon la carte ne dort jamais : l'update_manager
+            // est notifié comme dans le cas normal (c'est lui qui demande un nouvel essai Wi-Fi au
+            // prochain réveil, voir update_manager_task.c) et le coordinator reçoit UINT32_MAX
+            // pour cette source (pas de réveil lié aux écrans).
+            ESP_LOGW(TAG, "Time not synced: no screen schedule, the active screen stays");
+            xTaskNotifyGive(*update_manager_task_handle);
             wake_coordinator_set(WAKE_SOURCE_SCREEN_SCHEDULER, UINT32_MAX);
             continue;
         }

@@ -1,0 +1,12 @@
+menu "EKOS -- Weather widget"
+
+    config METEO_PROXY_URL
+        string "Base URL of the EKOS weather proxy (widget meteo)"
+        default "https://weather.ekosboard.com/v1"
+        help
+            The `meteo` widget asks <base>/onecall?lat=..&lon=..&units=..&exclude=minutely,hourly,alerts and expects the
+            JSON of OpenWeatherMap One Call 3.0 back. The proxy holds the key, so the board has none. The default
+            address does not exist yet. A development build can point to a proxy on the local network with an
+            http:// address (no TLS then).
+
+endmenu

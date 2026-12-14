@@ -11,6 +11,10 @@
 
 static display_t display;
 
+static volatile bool s_display_ready = true;
+static volatile bool s_modal = false;
+static lv_obj_t *s_modal_prev = NULL;
+
 
 /* Initializes the display structure with screens and widget containers */
 /* @Parameters: None */
@@ -94,6 +98,12 @@ esp_err_t set_active_screen(uint8_t screen_id)
    widget list, and configures the display structure with screens and containers. */
 esp_err_t init_ui(void)
 {
+    /* Once: a start on an empty cell (battery_policy.c) brings the UI up early to draw its screen, and the
+     * normal start then asks again */
+    static bool s_ui_initialised = false;
+    if (s_ui_initialised)
+        return ESP_OK;
+
     esp_err_t err = init_lvgl(&display);
     if (err != ESP_OK)
         return ESP_FAIL;
@@ -101,5 +111,76 @@ esp_err_t init_ui(void)
     init_widget_list();
     init_display_structure();
 
+    s_ui_initialised = true;
     return ESP_OK;
+}
+
+
+void ui_display_set_ready(bool ready)
+{
+    s_display_ready = ready;
+}
+
+bool ui_display_ready(void)
+{
+    return s_display_ready;
+}
+
+bool ui_modal_active(void)
+{
+    return s_modal;
+}
+
+/* Takes the display for a modal screen. Idempotent: a second call (the factory screen replacing the network
+ * one while the user keeps holding) keeps the screen that was there first. */
+void ui_modal_begin(void)
+{
+    if (s_modal)
+        return;
+
+    if (lvgl_lock(-1))
+    {
+        s_modal_prev = lv_screen_active();
+        s_modal = true;
+        lvgl_unlock();
+    }
+}
+
+/* Waits (bounded) until no modal screen is up. Not to be called with the LVGL lock held. */
+void ui_modal_wait_end(uint32_t timeout_ms)
+{
+    for (uint32_t waited = 0; s_modal && waited < timeout_ms; waited += 100)
+        vTaskDelay(pdMS_TO_TICKS(100));
+}
+
+bool ui_modal_end(void)
+{
+    if (!s_modal)
+        return false;
+
+    lv_obj_t *prev = s_modal_prev;
+    s_modal_prev = NULL;
+    s_modal = false;        /* the screen manager takes requests again */
+
+    bool reloaded = false;
+    if (lvgl_lock(-1))
+    {
+        bool widget_screen = false;
+        for (uint8_t i = 0; i < MAX_SCREEN; i++)
+        {
+            if (display.screen[i].lv_screen == prev)
+                widget_screen = true;
+        }
+
+        /* A system screen (pairing, "Wi-Fi failed") is loaded again if it is still there: a new one deletes the
+         * old one, and a deleted object must not be loaded. */
+        if (prev != NULL && !widget_screen && lv_obj_is_valid(prev))
+        {
+            xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
+            lv_screen_load(prev);
+            reloaded = true;
+        }
+        lvgl_unlock();
+    }
+    return reloaded;
 }

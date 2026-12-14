@@ -37,6 +37,8 @@ void wifi_switch_task(void *pvParameter)
             strcpy((char*)new_config.sta.password, req.pass);
 
             esp_wifi_set_config(WIFI_IF_STA, &new_config);
+            wifi_event_hold_sta(false);
+            wifi_link_attempt_begin();
             esp_wifi_connect();
 
             xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);

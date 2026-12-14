@@ -5,8 +5,188 @@ menu "EKOS -- Data Providers"
         default y
         help
             Reads battery voltage via ADC1_CH0 (GPIO1).
-            Voltage divider: 680kΩ/150kΩ, LiPo 1S (3.0V–4.2V).
-            Exposes: battery_pct (float), battery_voltage (float).
+            Voltage divider: 680kΩ/150kΩ, LiPo 1S.
+            Exposes: battery_pct (float, the table of the cell of the board),
+                     battery_voltage (float, V), battery_mv (int),
+                     battery_usb (int, PGOOD of the BQ24075).
+            Also runs the battery tiers (eco, low, empty) described below.
+
+    menu "Battery management"
+        depends on PROVIDER_BATTERY
+
+        comment "Thresholds are cell voltages in mV read AT REST (right after a wake-up)."
+        comment "Starting values from the discharge of 2026-11-30 (135 mA, Wi-Fi on)."
+
+        config BATTERY_ECO_MV
+            int "Eco threshold (mV)"
+            default 3600
+            range 3000 4300
+            help
+                Below this (N readings in a row, from N wake-ups) the tier is eco: the update
+                intervals are stretched (BATTERY_ECO_FACTOR). About 20 percent of the cell is left.
+
+        config BATTERY_LOW_MV
+            int "Low threshold (mV)"
+            default 3450
+            range 3000 4300
+            help
+                Below this the tier is low: the "battery low" screen is shown once (with the real
+                percentage) and an OTA update is refused unless USB is plugged. About 10 percent left.
+                Must be lower than the eco threshold.
+
+        config BATTERY_EMPTY_MV
+            int "Empty threshold (mV)"
+            default 3300
+            range 2800 4300
+            help
+                Below this the tier is empty: the "battery empty" screen is shown, then the board lies
+                down without Wi-Fi and wakes every BATTERY_EMPTY_SLEEP_MIN minutes to look at the cell
+                and at USB. About 5 percent left. Must be lower than the low threshold.
+                The power is cut at the end of this tier (BATTERY_CUT_ENABLE), never at its start.
+
+        config BATTERY_HYST_MV
+            int "Hysteresis (mV)"
+            default 100
+            range 0 300
+            help
+                A tier is left only when N readings in a row are above its threshold plus this. 100 mV
+                is about the rebound of a cell that rests after a load.
+
+        config BATTERY_CONFIRM_N
+            int "Readings that must agree to change a tier (N)"
+            default 3
+            range 1 9
+            help
+                Each reading is taken at a different wake-up (see BATTERY_SAMPLE_SPACING_S): a single
+                reading never changes a tier. At the start of the firmware, where there is no history,
+                N readings are taken one after the other (150 ms apart) instead.
+
+        config BATTERY_MEDIAN_SAMPLES
+            int "Readings of the median that is reported"
+            default 5
+            range 1 9
+            help
+                The voltage and the percentage of the provider are the median of the last readings at
+                rest. At least N (raised to N when lower).
+
+        config BATTERY_SAMPLE_SPACING_S
+            int "Minimum time between two counted readings (s)"
+            default 60
+            range 0 3600
+            help
+                Two wake-ups closer than this (a press right after a timer wake-up) count as one.
+
+        config BATTERY_ECO_FACTOR
+            int "Eco and low: update interval factor"
+            default 2
+            range 1 8
+            help
+                The delay to the next widget update is multiplied by this in the eco and low tiers
+                (1 = off). The delay to a screen schedule change is not stretched.
+
+        config BATTERY_ECO_MAX_EXTRA_MIN
+            int "Eco and low: longest extra delay (minutes)"
+            default 60
+            range 0 1440
+            help
+                A stretched delay is at most this much longer than the normal one, so that a widget
+                whose window opens in six hours is not pushed to twelve.
+
+        config BATTERY_EMPTY_SLEEP_MIN
+            int "Empty: sleep between two looks at the cell (minutes)"
+            default 5
+            range 1 120
+            help
+                While the board lies down on an empty cell it wakes this often, with no Wi-Fi and
+                no e-paper, to read the cell and USB. USB plugged ends the tier at the next look
+                (or at once on a press of a button).
+
+        config BATTERY_PGOOD_ENABLE
+            bool "Read USB presence from PGOOD of the BQ24075"
+            default y
+            help
+                PGOOD is open drain and active low (low = USB plugged). Turn off on a board where it is
+                not wired: USB is then assumed absent, which keeps the tiers working but also applies
+                them while the board is on USB. Also useful on a bench, to exercise the tiers on a
+                board that is on USB.
+
+        config BATTERY_PGOOD_GPIO
+            int "PGOOD GPIO"
+            depends on BATTERY_PGOOD_ENABLE
+            default 9
+            range 0 48
+
+        config BATTERY_CAL_OFFSET_MV
+            int "Calibration offset of the cell voltage (mV)"
+            default 0
+            range -500 500
+            help
+                Added to every reading. 0 until the ADC is compared with a meter on BAT+ (the 3.0 V of
+                the cell protection did not match the log of the discharge: the ADC may read low by a
+                few tens of millivolts).
+
+        comment "End of the empty tier: the power cut (GPIO42, latch of the BQ24075 SYSOFF)."
+
+        config BATTERY_CUT_ENABLE
+            bool "The board has the GPIO42 power cut"
+            default y
+            help
+                GPIO42 high sets a latch that disconnects the cell from the board; only plugging USB
+                re-arms it (and the cut cannot happen with USB present). It is the last step of the
+                empty tier: the "battery empty" screen is shown and held, then BATTERY_CUT_CONFIRM_N
+                more rest readings, from as many wake-ups, must still be below BATTERY_CUT_MV, with no
+                USB, no OTA session and no e-paper refresh; a marker ("cut for empty battery") is
+                written to NVS and read back BEFORE the pin is pulled. Turn off on a board that has no
+                such latch (study board): the end of the empty tier is then a long deep sleep that a
+                timer or PGOOD ends (BATTERY_CUT_DEEP_SLEEP_MIN), nothing is cut.
+                A cut that leaves the board powered (no latch, USB appeared) is undone and falls back
+                to that deep sleep.
+
+        config BATTERY_CUT_GPIO
+            int "GPIO of the power cut"
+            depends on BATTERY_CUT_ENABLE
+            default 42
+            range 0 48
+            help
+                Not an RTC pin (the cut needs no hold: it ends the power) and the JTAG MTMS pin, which
+                nothing uses here. Its rest level is held low by R25 on the board.
+
+        config BATTERY_CUT_MV
+            int "Cut threshold (mV)"
+            default 3300
+            range 2800 4300
+            help
+                Every counted reading must be below this. Not above the empty threshold. The cell
+                protection is said to cut at 3.0 V (not confirmed by the discharge of 2026-11-30:
+                the board answered 17 minutes at a reading of 3.0 V or less), about 0.3 V of margin
+                for a Wi-Fi or e-paper peak and the cold.
+
+        config BATTERY_CUT_CONFIRM_N
+            int "Readings that must agree before the cut"
+            default 3
+            range 1 9
+            help
+                Counted after the "battery empty" screen is on the e-paper, one per wake-up. With the
+                5 minutes of BATTERY_EMPTY_SLEEP_MIN the cut comes 15 minutes after the screen, time
+                to plug USB.
+
+        config BATTERY_CUT_SPACING_S
+            int "Minimum time between two counted readings (s)"
+            default 240
+            range 0 3600
+            help
+                A press right after a timer wake-up is not a new reading. A bit under
+                BATTERY_EMPTY_SLEEP_MIN so that a timer wake-up that comes a second early still counts.
+
+        config BATTERY_CUT_DEEP_SLEEP_MIN
+            int "No cut: deep sleep duration (minutes)"
+            default 120
+            range 5 1440
+            help
+                End of the empty tier on a board with no GPIO42 (or one whose cut failed): deep sleep
+                for this long, ended earlier by PGOOD (USB plugged) when BATTERY_PGOOD_ENABLE is set.
+                At each wake-up the start reads the cell again and goes back to the tier.
+    endmenu
 
     config PROVIDER_BME280
         bool "Enable BME280 Provider (I2C)"
@@ -15,6 +195,41 @@ menu "EKOS -- Data Providers"
             Bosch BME280 environmental sensor via I2C (GPIO14/GPIO21).
             Exposes: temperature (float), humidity (float),
                      pressure (float).
+
+    config PROVIDER_BME690
+        bool "Enable BME690 Provider (I2C)"
+        default n
+        help
+            Bosch BME690 environmental sensor via I2C (GPIO14/GPIO21), address
+            0x76 or 0x77 (both probed). Own driver: the BME690 has the chip id of
+            the BME680 but other formulas. Only a BME690 is accepted.
+            Exposes: temperature (float), humidity (float),
+                     pressure (float), gas_resistance (float, ohm; 0 when the
+                     reading is not valid) and gas_profile (float, id of the
+                     heater profile the resistance was read with). The gas
+                     heater is set by PROVIDER_BME690_HEATR_TEMP_C and _DUR_MS.
+
+    config PROVIDER_BME690_HEATR_TEMP_C
+        int "BME690 gas heater: plate temperature (deg C)"
+        depends on PROVIDER_BME690
+        default 320
+        range 200 400
+        help
+            Plate temperature of the gas measurement. 320 is the usual value of the Bosch examples.
+
+    config PROVIDER_BME690_HEATR_DUR_MS
+        int "BME690 gas heater: heating time of one reading (ms)"
+        depends on PROVIDER_BME690
+        default 2000
+        range 20 4000
+        help
+            How long the plate is heated before the resistance is read. With 150 ms (the Bosch example) the
+            sensor, read once every 5 min, sits at the floor of its converter (5685 ohm, the reading is
+            saturated and is not given): measured on the desk board on 2026-12-07. One second or more reads
+            well above it. The heater draws about 11.6 mA while on.
+            Changing this value changes the scale of the gas resistance: the air baseline kept in NVS is
+            dropped at the first reading with another profile (the air level shows "not ready" until a new
+            baseline has been observed).
 
     config PROVIDER_BME680
         bool "Enable BME680 Provider (I2C)"

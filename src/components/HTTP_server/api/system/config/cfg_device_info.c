@@ -46,6 +46,23 @@ static int8_t get_battery_pct()
     return (int8_t)pct;
 }
 
+/* Last reading of the battery at rest (mV) and the state of USB power (PGOOD), from the same provider read as
+ * the percentage. False when the provider has no measure (not compiled, ADC failed): the fields are then left out. */
+static bool get_battery_mv_usb(int32_t *mv, bool *usb)
+{
+    const provider_data_t *data = NULL;
+    if (provider_get("battery", &data) != ESP_OK || data == NULL || data->status != PROVIDER_STATUS_OK)
+        return false;
+
+    int32_t u = 0;
+    if (provider_data_get_int(data, "battery_mv", mv) != ESP_OK)
+        return false;
+    if (provider_data_get_int(data, "battery_usb", &u) != ESP_OK)
+        return false;
+    *usb = (u != 0);
+    return true;
+}
+
 esp_err_t device_info_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Method: GET");
@@ -70,8 +87,27 @@ esp_err_t device_info_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "uptime", uptime_s);
     cJSON_AddNumberToObject(root, "battery", get_battery_pct());
 
+    /* Optional, API 0.7.0: absent when there is no measure (and on older firmware) */
+    int32_t battery_mv;
+    bool battery_usb;
+    if (get_battery_mv_usb(&battery_mv, &battery_usb))
+    {
+        cJSON_AddNumberToObject(root, "battery_mv", battery_mv);
+        cJSON_AddBoolToObject(root, "battery_usb", battery_usb);
+    }
+
     cJSON_AddNumberToObject(root, "screen_count", MAX_SCREEN);
     cJSON_AddNumberToObject(root, "current_screen", get_main_display()->active_screen);
+
+    /* Optional fields, added in API 0.6.0 (a firmware without them is an older one):
+     * the contract version this firmware was built from (api/openapi.yaml info.version, see
+     * api_version.cmake) and whether this variant drives the GT911 touch controller. */
+    cJSON_AddStringToObject(root, "api_version", EKOS_API_VERSION);
+#ifdef CONFIG_USE_GT911
+    cJSON_AddBoolToObject(root, "touch", true);
+#else
+    cJSON_AddBoolToObject(root, "touch", false);
+#endif
 
     /* cJSON_AddNumberToObject(root, "screen_width", lv_disp_get_hor_res(NULL)); */
     /* cJSON_AddNumberToObject(root, "screen_height", lv_disp_get_ver_res(NULL)); */
@@ -109,11 +145,20 @@ esp_err_t device_info_patch_handler(httpd_req_t *req)
 
     esp_err_t err = ESP_OK;
 
-    // device_name
+    // device_name: 1 to 31 bytes (device_info_t holds 32 with the terminator), checked before anything
+    // is written; a longer name used to be stored and then read back as the default one.
     cJSON *device_name = cJSON_GetObjectItem(root, "device_name");
-    if (cJSON_IsString(device_name)) {
+    if (device_name != NULL)
+    {
+        size_t name_len = cJSON_IsString(device_name) ? strlen(device_name->valuestring) : 0;
+        if (name_len < 1 || name_len >= sizeof(((device_info_t *)0)->device_name))
+        {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "device_name must be 1 to 31 bytes");
+            return ESP_FAIL;
+        }
         err = device_info_set_name(device_name->valuestring);
-        if (err != ESP_OK) 
+        if (err != ESP_OK)
             goto fail;
     }
 

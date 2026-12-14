@@ -5,6 +5,7 @@
 #include "lwip/err.h"
 #include "main.h"
 #include "nvs_auth.h"
+#include "widget.h"
 
 static const char *TAG = "SETUP_PERSISTANT_STATE";
 static esp_err_t sync_firmware_version(void);
@@ -15,7 +16,7 @@ static esp_err_t sync_firmware_version(void);
 /* @Behavior: */
 /*    - Initializes the default event loop. */
 /*    - Initializes the NVS storage interface. */
-/*    - Mounts and unmounts the LFS partition, ensuring widget template indexing. */
+/*    - Mounts the LFS partition (once for the whole run, never unmounted) and syncs the widget templates and their index. */
 /*    - Reads the setup state from NVS; if not found, writes default values. */
 /* @Return: */
 /*    - ESP_OK on success. */
@@ -41,11 +42,11 @@ esp_err_t setup_persistent_state(void)
     if (err != ESP_OK)
         return err;
 
-    update_file_index_json(WIDGET_TEMPLATE_INDEX);
-
-    err = unmount_lfs();
-    if (err != ESP_OK)
-        return err;
+    /* The widget templates travel inside the application image (so an OTA update carries them):
+     * write the ones of the compiled widgets to template/ (only what changed), drop the others,
+     * rebuild the catalogue index. Must run before init_ui(), which loads the widgets. */
+    if (widget_templates_sync() != ESP_OK)
+        ESP_LOGE(TAG, "widget_templates_sync failed: the widget catalogue may be incomplete");
 
     err = nvs_setup_state_read_all(&setup_state);
     if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NVS_NOT_FOUND)

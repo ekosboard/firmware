@@ -1,0 +1,110 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://ekosboard.com/schema/widget-template-1.json",
+    "title": "EKOS widget template, schema 1 (DRAFT 2026-11-29)",
+    "description": "What the firmware ships for each widget. It is the single source of truth: the firmware build, the catalogue served by the board, the form of the app and the page of the docs all come from it. The settings of the widget are ONE list (`settings`): each entry holds the key, its type, its default, its label and its limits. The values stay strings on the wire (like the API: additionalProperties: string); the type only says how to show and check them. The firmware turns the list into the key/value pairs the C code of the widget reads.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schema", "widget_type", "label", "size", "position", "update_interval"],
+    "properties": {
+        "schema": {
+            "description": "Version of the format of this file. A file without it is a legacy template (schema 0).",
+            "type": "integer",
+            "const": 1
+        },
+        "widget_type": {
+            "description": "THE identity of the widget: file name without .json, name in the API, key of the app. Lowercase, digits and _. At most one instance of a type exists on a board, so it is also the identity of the instance.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{1,31}$"
+        },
+        "label": { "description": "Name shown to the user.", "type": "string", "minLength": 1, "maxLength": 32 },
+        "description": { "description": "One sentence for the app and the docs.", "type": "string", "minLength": 1, "maxLength": 160 },
+        "iconType": {
+            "description": "One glyph of the Nerd Font shared by the firmware and the app (a code point, not a name). Empty when the widget has no icon yet.",
+            "type": "string",
+            "maxLength": 2
+        },
+        "size": {
+            "description": "Size in pixels. `width` and `height` are the default size; `min` and `max` are the limits the Layout Editor enforces when the user resizes the widget (today one provisional minimum, 40 x 40, for all of them). Same shape as `size` in PUT /api/ui/widgets.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["width", "height"],
+            "properties": {
+                "width": { "type": "integer", "minimum": 1 },
+                "height": { "type": "integer", "minimum": 1 },
+                "min": { "$ref": "#/definitions/dimensions" },
+                "max": { "$ref": "#/definitions/dimensions" }
+            }
+        },
+        "position": {
+            "description": "Default position of the top-left corner.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y"],
+            "properties": { "x": { "type": "integer", "minimum": 0 }, "y": { "type": "integer", "minimum": 0 } }
+        },
+        "update_interval": {
+            "description": "How often the data is refreshed: days, hours, minutes and seconds in this order, like 1d, 6h, 1h30m. As today. Warning, the current parser reads a number with no unit as 0.",
+            "type": "string",
+            "pattern": "^([0-9]+[dhms])+$"
+        },
+        "update_schedule": {
+            "description": "Window of the day when the data is refreshed. 00:00 to 00:00 (or no field) means no window. As today.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start", "end"],
+            "properties": {
+                "start": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+                "end": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+            }
+        },
+        "requires": {
+            "description": "What the widget needs when the board wakes up. `wifi` replaces `flag` (the WIFI_REQUIRED bit, 1 << 31): the firmware computes the bits from here. The object is the place for what the flag was meant to carry later (sensors...). `touch` (API 0.7.0) says the widget is operated by touch (buttons): it only works on the variant of the board with the touch controller (`touch` of GET /api/system/config/device-info); the app can hide it or warn on a board without it. Optional, false when absent; a reader that does not know it ignores it.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "wifi": { "type": "boolean" },
+                "touch": { "description": "The widget needs the touch controller. Default false.", "type": "boolean", "default": false }
+            }
+        },
+        "settings": {
+            "description": "Every setting of the widget, in the order of the form of the app. Keys are unique (checked by validate.cjs). The firmware gives the widget one key/value pair per entry, starting from `default`.",
+            "type": "array",
+            "items": { "$ref": "#/definitions/setting" }
+        }
+    },
+    "definitions": {
+        "dimensions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["width", "height"],
+            "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }
+        },
+        "setting": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "type", "default"],
+            "properties": {
+                "key": { "description": "The name the widget reads and the API carries in `config`.", "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+                "type": {
+                    "description": "How the app edits the value and checks it. The value is still sent as a string.",
+                    "enum": ["string", "number", "integer", "boolean", "enum", "url"]
+                },
+                "default": { "description": "The value before the user changes anything. A string, empty when the user has to fill it in.", "type": "string" },
+                "label": { "description": "Shown in the form. Required unless the setting is internal.", "type": "string", "minLength": 1, "maxLength": 40 },
+                "help": { "description": "A short hint under the field.", "type": "string", "maxLength": 120 },
+                "required": { "description": "The widget does not work while the value is empty.", "type": "boolean" },
+                "secret": { "description": "Hidden when typed and never read back by the app or the API.", "type": "boolean" },
+                "internal": { "description": "Never shown and never changed by the user: a constant the widget reads (for example a provider name or a URL parameter).", "type": "boolean" },
+                "min": { "type": "number" },
+                "max": { "type": "number" },
+                "options": { "description": "The allowed values of an enum.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+            },
+            "allOf": [
+                { "if": { "properties": { "type": { "const": "enum" } }, "required": ["type"] }, "then": { "required": ["options"] } },
+                { "if": { "not": { "properties": { "internal": { "const": true } }, "required": ["internal"] } }, "then": { "required": ["label"] } },
+                { "if": { "properties": { "internal": { "const": true } }, "required": ["internal"] }, "then": { "properties": { "required": { "const": false }, "secret": { "const": false } } } }
+            ]
+        }
+    }
+}

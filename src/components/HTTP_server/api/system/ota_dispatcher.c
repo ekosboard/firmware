@@ -6,7 +6,7 @@ static const char *TAG = "/api/system/ota/*";
 
 esp_err_t ota_dispatcher_handler(httpd_req_t *req)
 {
-    if (!is_open_route(req->uri) && check_auth(req) != ESP_OK)
+    if (http_auth_guard(req) != ESP_OK)
         return ESP_FAIL;
 
     if (req->method == HTTP_GET)
@@ -39,6 +39,10 @@ esp_err_t ota_dispatcher_handler(httpd_req_t *req)
         else if (strcmp(req->uri, "/api/system/ota/commit") == 0)
         {
             return ota_commit_post_handler(req);
+        }
+        else if (strcmp(req->uri, "/api/system/ota/abort") == 0)
+        {
+            return ota_abort_post_handler(req);
         }
         else if (strcmp(req->uri, "/api/system/ota/reboot") == 0)
         {

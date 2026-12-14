@@ -1,0 +1,19 @@
+{
+    "schema": 1,
+    "widget_type": "openweathermap",
+    "label": "OpenWeatherMap",
+    "description": "Weather forecast for a place, with your own OpenWeatherMap key: today, tomorrow or the coming week.",
+    "iconType": "",
+    "size": {"width": 400, "height": 240, "min": {"width": 200, "height": 160}},
+    "position": {"x": 8, "y": 8},
+    "update_interval": "1h",
+    "update_schedule": {"start": "06:00", "end": "22:00"},
+    "requires": {"wifi": true},
+    "settings": [
+        {"key": "apikey", "type": "string", "label": "OpenWeatherMap API key", "help": "From openweathermap.org, plan One Call API 3.0", "secret": true, "required": true, "default": ""},
+        {"key": "lat", "type": "number", "label": "Latitude (-90 to 90)", "help": "Decimal degrees, for example 50.63", "min": -90, "max": 90, "required": true, "default": ""},
+        {"key": "lon", "type": "number", "label": "Longitude (-180 to 180)", "help": "Decimal degrees, for example 3.05", "min": -180, "max": 180, "required": true, "default": ""},
+        {"key": "units", "type": "enum", "label": "Units (metric or imperial)", "options": ["metric", "imperial"], "default": "metric"},
+        {"key": "view", "type": "string", "label": "View", "help": "today, tomorrow or week (anything else = today)", "default": "today"}
+    ]
+}

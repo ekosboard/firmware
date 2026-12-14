@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a server that indents its answer, with a comment that names <C:calendar-data> and does not hold one -->
+<?xml-stylesheet type="text/xsl" href="none.xsl"?>
+<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+    <D:response>
+        <D:href>/dav/cal/standup.ics</D:href>
+        <D:propstat>
+            <D:prop>
+                <D:getetag/>
+                <C:calendar-data content-type="text/calendar" version="2.0">
+                    <![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//EKOS test//synthetic CalDAV//EN
+BEGIN:VEVENT
+UID:standup-0001@synthetic.invalid
+DTSTART:20261209T080000Z
+DTEND:20261209T081500Z
+SUMMARY:Standup
+END:VEVENT
+END:VCALENDAR
+]]>
+                </C:calendar-data>
+            </D:prop>
+            <D:status>HTTP/1.1 200 OK</D:status>
+        </D:propstat>
+    </D:response>
+    <D:response>
+        <D:href>/dav/cal/gone.ics</D:href>
+        <D:propstat>
+            <D:prop>
+                <C:calendar-data/>
+            </D:prop>
+            <D:status>HTTP/1.1 404 Not Found</D:status>
+        </D:propstat>
+    </D:response>
+    <D:response>
+        <D:href>/dav/cal/empty.ics</D:href>
+        <D:propstat>
+            <D:prop>
+                <C:calendar-data>
+                </C:calendar-data>
+            </D:prop>
+            <D:status>HTTP/1.1 404 Not Found</D:status>
+        </D:propstat>
+    </D:response>
+</D:multistatus>

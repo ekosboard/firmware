@@ -1,0 +1,17 @@
+{
+    "schema": 1,
+    "widget_type": "google_calendar",
+    "label": "Google Calendar",
+    "description": "Shows the next events of a calendar published as an iCal (.ics) address, for example the secret iCal address of a Google calendar.",
+    "iconType": "󰊭",
+    "size": { "width": 704, "height": 464, "min": { "width": 320, "height": 200 } },
+    "position": { "x": 8, "y": 8 },
+    "update_interval": "1h",
+    "update_schedule": { "start": "00:00", "end": "00:00" },
+    "requires": { "wifi": true },
+    "settings": [
+        { "key": "ics_url", "type": "url", "label": "Calendar address (iCal)", "help": "Secret address in iCal format of your Google calendar, or any public .ics address", "secret": true, "required": false, "default": "" },
+        { "key": "days_ahead", "type": "integer", "label": "Days ahead", "min": 1, "default": "7" },
+        { "key": "max_events", "type": "integer", "label": "Most events shown", "min": 1, "max": 32, "default": "16" }
+    ]
+}

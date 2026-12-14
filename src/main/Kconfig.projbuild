@@ -1,0 +1,65 @@
+menu "EKOS -- Hardware"
+
+    menu "Internal SPI Bus (SPI2)"
+        config INT_SPI_BUS_MOSI_GPIO
+            int "MOSI GPIO"
+            default 11
+        config INT_SPI_BUS_MISO_GPIO
+            int "MISO GPIO"
+            default 13
+        config INT_SPI_BUS_SCLK_GPIO
+            int "SCLK GPIO"
+            default 12
+    endmenu
+
+    menu "Extension SPI Bus (SPI3)"
+        config EXT_SPI_BUS_MOSI_GPIO
+            int "MOSI GPIO"
+            default 39
+        config EXT_SPI_BUS_MISO_GPIO
+            int "MISO GPIO"
+            default 40
+        config EXT_SPI_BUS_SCLK_GPIO
+            int "SCLK GPIO"
+            default 38
+    endmenu
+
+endmenu
+
+menu "EKOS -- UI"
+
+    config EKOS_SYSTEM_SCREEN_CONFIG
+        bool "Show the Config mode screen while the board is awake for the app"
+        default y
+        help
+            A press on a switch wakes the board and, when it is on its Wi-Fi network, the screen shows "Config mode"
+            with the network name and the IP address the app uses (design spec 3.11), in place of the widgets, until
+            the layout changes, a press on a switch or the end of the session. The spec leaves this choice open
+            ("replace the current screen, or keep the gear alone"): switch it off to keep the widgets on the display.
+
+    config EKOS_LVGL_POOL_PSRAM
+        bool "Keep the LVGL memory pool in PSRAM instead of internal RAM"
+        depends on SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
+        default y
+        help
+            LVGL allocates its objects, styles and layout data from one static pool of LV_MEM_SIZE
+            bytes. With the pool at 64 KB it was 77 % of the internal .bss. With this option the pool is
+            placed in the .ext_ram.bss section (PSRAM), which gives the whole pool back to the internal
+            heap (64 KB at the usual size).
+            The pool is still a plain static array: nothing is allocated at run time and the size
+            stays CONFIG_LV_MEM_SIZE_KILOBYTES. It is 96 KB because of the 32-event cap of the calendar
+            widgets (it was 64 KB with a cap of 16): the 32 KB more cost PSRAM only, nothing in internal
+            RAM. On the GT911 board a calendar widget with 32 events (it builds the objects of all of
+            them) was drawn in that pool, update after update, with no LVGL assertion. Not measured:
+            the pool use itself (the firmware does not log it) and whether 64 KB would have been enough.
+            LVGL then reads and writes its objects through the
+            PSRAM cache, which is slower than internal RAM: on the GT911 board the render and layout of
+            the google_calendar screen took 61 to 64 ms in internal RAM and 94 to 96 ms in PSRAM, the
+            clock screen 87 ms in both, and the e-paper flush that follows is 3.9 s either way.
+            Switch it off to put the pool back in internal RAM.
+            LVGL is called from tasks, under lvgl_lock(), not from interrupt handlers (read in the code).
+            The managed LVGL component is not patched: src/CMakeLists.txt defines
+            LV_ATTRIBUTE_LARGE_RAM_ARRAY for it, which the stock lv_mem_core_builtin.c puts in front
+            of its pool.
+
+endmenu

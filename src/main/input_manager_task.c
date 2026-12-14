@@ -4,8 +4,11 @@
 #include "esp_flash_partitions.h"
 #include "esp_log.h"
 #include "freertos/idf_additions.h"
+#include "input_chord.h"
 #include "input_manager.h"
 #include "main.h"
+#include "ota_screen.h"
+#include "config_dismiss.h"
 #include "screen_manager.h"
 
 static QueueHandle_t input_event_queue;
@@ -112,6 +115,37 @@ void input_event_task(void *pvParameters)
         {
             ESP_LOGI("INPUT_EVENT_TASK", "GET_NOTIF!");
             uint32_t now = esp_log_timestamp();
+
+            /* A press that belongs to the two-button reset gesture (the confirm or cancel press, a button still held
+             * when the gesture ended) is not a command: no next screen, no end of the config session. */
+            if (input_chord_swallow(&event))
+            {
+                ESP_LOGI("INPUT_EVENT_TASK", "event dropped: part of a reset gesture");
+                continue;
+            }
+
+            if (event.type == INPUT_EVENT_SHORT)
+            {
+                /* An update owns the display: a press does not take the progress screen away */
+                if (ota_screen_busy())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "event dropped: an update is on the display");
+                    continue;
+                }
+                /* "Config mode" covers the widgets for the whole config window: a short press dismisses it and the
+                 * press is consumed (it does not also turn to the next screen) */
+                if (config_dismiss_press())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "config screen dismissed by a press");
+                    continue;
+                }
+                /* The setup screens are two pages: a short press turns the page */
+                if (wifi_ap_flip_setup_page())
+                {
+                    ESP_LOGI("INPUT_EVENT_TASK", "setup page turned");
+                    continue;
+                }
+            }
 
             if (event.type == INPUT_EVENT_LONG)
             {
@@ -272,6 +306,8 @@ esp_err_t init_input_manager_task(void)
 
     if (input_manager_task_handle == NULL || input_event_task_handle == NULL)
         return ESP_FAIL;
+
+    input_chord_init();
 
     ESP_LOGI("INIT_INPUT_MANAGER_TASK", "Finish init");
     return ESP_OK;
