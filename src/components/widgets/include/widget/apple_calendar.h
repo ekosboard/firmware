@@ -13,6 +13,7 @@
 #define CFG_ASP             "password_or_asp"
 #define CFG_DAYS_AHEAD      "days_ahead"
 #define CFG_MAX_EVENTS      "max_events"
+#define CFG_VIEW            "view"          /* optional: "list" (default, and any other value) or "week" */
 
 /* The child of the widget (widget->child) is a calendar_events_t (calendar_events.h), like google_calendar's: the same
  * events, the same drawing, the same states. The most events kept is CAL_FEED_MAX_EVENTS (calendar_feed.h), for both. */
