@@ -1,5 +1,7 @@
 #include "calendar_events.h"
+#include "calendar_week.h"
 #include "widget.h"
+#include "widget_config_list.h"
 #include "widget_frame.h"
 #include "widget_schedule.h"
 #include "esp_heap_caps.h"
@@ -39,14 +41,67 @@ static void get_item(const void *ctx, int index, calendar_view_item_t *out)
     out->summary = ev->summary;
 }
 
+/* The view of the widget now: the setting and the size of its box (the list when the box is under 480 x 320). */
+static cal_view_t view_now(const calendar_events_t *ce)
+{
+    const widget_t *w = ce->widget;
+    return calendar_week_pick_view(widget_config_list_get_value(w->config, CAL_CFG_VIEW), w->width, w->height);
+}
+
+static void get_week_item(const void *ctx, int index, cal_week_event_t *out)
+{
+    const calendar_events_t *ce = ctx;
+    const ical_event_t *ev = &ce->events[index];
+    out->start = ev->start;
+    out->end = ev->end;
+    out->all_day = ev->all_day;
+    out->summary = ev->summary;
+}
+
 void calendar_events_render(calendar_events_t *ce, const char *message)
 {
+    ce->message = message;
+    const cal_view_t view = view_now(ce);
+    if (view != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST)
+    {
+        /* the week, or the list again after the week: the box and its container are dressed for it (the list is restored as it was made) */
+        calendar_view_set_frame(ce->widget, ce->content, view);
+        ce->frame = view;
+    }
+
+    if (view != CAL_VIEW_LIST)
+    {
+        if (message != NULL)
+        {
+            calendar_week_draw_message(ce->content, ce->widget->width, message);
+            return;
+        }
+        cal_week_draw_stats_t st;
+        calendar_week_draw(ce->content, ce->widget->width, ce->widget->height, time(NULL), ce->count, get_week_item, ce,
+                ce->in_window, &st);
+        ESP_LOGI("CAL_WEEK", "week drawn: %d objects, %d text lines, %d events on the week%s", st.objects, st.lines, ce->count,
+                st.layout.capped_col >= 0 ? ", the reader stopped at its cap" : "");
+        return;
+    }
+
     if (message != NULL)
     {
         calendar_view_message(ce->content, message);
         return;
     }
-    ce->today_start = local_midnight(time(NULL));
+    const time_t now = time(NULL);
+    if (ce->for_week)
+    {
+        /* the list after the week, before the next update: what the week read from Monday, without what is already over (the
+         * reader of the list keeps an event that ends after now) */
+        uint8_t kept = 0;
+        for (uint8_t i = 0; i < ce->count; i++)
+            if (ce->events[i].end > now)
+                ce->events[kept++] = ce->events[i];
+        ce->count = kept;
+        ce->for_week = false;
+    }
+    ce->today_start = local_midnight(now);
     calendar_view_render(ce->content, ce->count, get_item, ce);
 }
 
@@ -59,11 +114,15 @@ esp_err_t calendar_events_draw(calendar_events_t *ce, ical_event_t *storage, wid
 {
     memset(ce, 0, sizeof(*ce));
     ce->events = storage;
+    ce->widget = widget;
     widget->child = ce;
 
     /* without anything to fetch there is nothing to wait for: say so at once */
-    return calendar_view_create(screen, widget, &ce->content,
-            initial == CAL_FEED_NO_CALENDAR ? calendar_feed_status_text(initial) : "Loading...");
+    const char *text = initial == CAL_FEED_NO_CALENDAR ? calendar_feed_status_text(initial) : "Loading...";
+    const esp_err_t ret = calendar_view_create(screen, widget, &ce->content, text);
+    if (ret == ESP_OK && view_now(ce) != CAL_VIEW_LIST)
+        calendar_events_render(ce, text);                  /* the week view says it in its own way */
+    return ret;
 }
 
 esp_err_t calendar_events_erase(widget_t *widget)
@@ -82,6 +141,12 @@ esp_err_t calendar_events_resize(widget_t *widget)
     lv_obj_set_size(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_pos(widget->lv_obj, widget->pos_x, widget->pos_y);
     widget_frame_apply(widget->lv_obj, widget->width, widget->height);   /* the size may have crossed the limit */
+
+    /* The week is laid out for a size, and the view may have changed with the settings: draw again what is in memory (no network).
+     * The list lays itself out and is left alone, as it always was. */
+    calendar_events_t *ce = widget->child;
+    if (ce != NULL && ce->widget == widget && ce->content != NULL && (view_now(ce) != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST))
+        calendar_events_render(ce, ce->message);
     return ESP_OK;
 }
 
@@ -128,11 +193,16 @@ esp_err_t calendar_events_update(calendar_events_t *ce, const calendar_source_t 
     if (!calendar_feed_settings(src->days, src->max_events, &days, &max_events))
         ESP_LOGW(tag, "days_ahead or max_events is not a usable number: using %d days, at most %d events", days, max_events);
 
+    /* The week view reads the whole week, Monday to Sunday, the days that are over included, and as many events as the cap gives
+     * (days_ahead and max_events are the list's); the list reads [now, now + days_ahead) as it always did. */
+    const bool week = view_now(ce) != CAL_VIEW_LIST;
+
     cal_feed_status_t status = src->status;
     if (status == CAL_FEED_NO_CALENDAR)
     {
         /* nothing to fetch, and what was shown before belongs to an address that is gone */
         ce->count = 0;
+        ce->in_window = 0;
         ce->have_data = false;
         calendar_events_render(ce, calendar_feed_status_text(status));
         return ESP_OK;
@@ -146,6 +216,8 @@ esp_err_t calendar_events_update(calendar_events_t *ce, const calendar_source_t 
     ical_event_t *found = NULL;
     size_t count = 0;
     int64_t now = 0;
+    ical_stats_t stats;
+    memset(&stats, 0, sizeof(stats));
     int64_t t_start = esp_timer_get_time(), t_got = t_start, t_parsed = t_start;
 
     if (status == CAL_FEED_OK)
@@ -163,7 +235,15 @@ esp_err_t calendar_events_update(calendar_events_t *ce, const calendar_source_t 
             return ESP_FAIL;
         }
         now = (int64_t)time(NULL);
-        const esp_err_t err = src->fetch(src->user, now, days, &body, &http, &len);
+        int64_t from = now, to = now + (int64_t)days * 86400;
+        if (week)
+        {
+            time_t day[CAL_WEEK_DAYS + 1];
+            calendar_week_days((time_t)now, day);            /* the midnights come from mktime(): a week is 167, 168 or 169 h */
+            from = (int64_t)day[0];
+            to = (int64_t)day[CAL_WEEK_DAYS];
+        }
+        const esp_err_t err = src->fetch(src->user, from, to, &body, &http, &len);
         t_got = esp_timer_get_time();
 
         status = status_from_fetch(err, http);
@@ -189,15 +269,18 @@ esp_err_t calendar_events_update(calendar_events_t *ce, const calendar_source_t 
             ESP_LOGI(tag, "no event in the answer");        /* a valid answer: nothing on in the window */
         else if (status == CAL_FEED_OK)
         {
-            found = alloc_events((size_t)max_events);
+            const size_t room = week ? (size_t)CAL_FEED_MAX_EVENTS : (size_t)max_events;
+            found = alloc_events(room);
             if (found == NULL)
                 status = CAL_FEED_MEMORY;
             else
             {
-                ical_stats_t stats;
-                status = calendar_feed_read(body, (size_t)len, now, days, getenv("TZ"), ical_log, (void *)tag,
-                        found, (size_t)max_events, &count, &stats);
-                if (status == CAL_FEED_OK)
+                status = calendar_feed_read_window(body, (size_t)len, from, to, getenv("TZ"), ical_log, (void *)tag,
+                        found, room, &count, &stats);
+                if (status == CAL_FEED_OK && week)
+                    ESP_LOGI(tag, "%d bytes: %u event(s) read, %u on in the week, %u kept", len, (unsigned)stats.vevents,
+                            (unsigned)stats.in_window, (unsigned)count);
+                else if (status == CAL_FEED_OK)
                     ESP_LOGI(tag, "%d bytes: %u event(s) read, %u on in the next %d days, %u shown",
                             len, (unsigned)stats.vevents, (unsigned)stats.in_window, days, (unsigned)count);
                 else
@@ -213,14 +296,32 @@ esp_err_t calendar_events_update(calendar_events_t *ce, const calendar_source_t 
         if (count > 0)
             memcpy(ce->events, found, count * sizeof(*found));
         ce->count = (uint8_t)count;
+        ce->in_window = (uint16_t)(stats.in_window > 0xffffu ? 0xffffu : stats.in_window);
         ce->have_data = true;
+        ce->for_week = week;
         calendar_events_render(ce, NULL);
     }
     else
     {
-        size_t left = ce->count;
-        const char *message = calendar_feed_failure_message(ce->events, &left, ce->have_data, (int64_t)time(NULL), status);
-        ce->count = (uint8_t)left;
+        const char *message;
+        if (week)
+        {
+            /* The last grid stays while a week of it is still on: nothing is dropped as finished (the days that are over are on
+             * the grid); with nothing of this week left, or nothing ever read, the state is shown. */
+            time_t day[CAL_WEEK_DAYS + 1];
+            calendar_week_days(time(NULL), day);
+            bool any = false;
+            for (int i = 0; ce->have_data && i < ce->count && !any; i++)
+                any = ce->events[i].start < (int64_t)day[CAL_WEEK_DAYS] &&
+                    (ce->events[i].end > ce->events[i].start ? ce->events[i].end > (int64_t)day[0] : ce->events[i].start >= (int64_t)day[0]);
+            message = any ? NULL : calendar_feed_status_text(status);
+        }
+        else
+        {
+            size_t left = ce->count;
+            message = calendar_feed_failure_message(ce->events, &left, ce->have_data, (int64_t)time(NULL), status);
+            ce->count = (uint8_t)left;
+        }
         calendar_events_render(ce, message);
     }
     free(found);

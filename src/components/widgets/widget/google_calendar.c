@@ -51,10 +51,10 @@ esp_err_t widget_google_calendar_update(void)
     return calendar_events_resize(widget);
 }
 
-static esp_err_t fetch(void *user, int64_t now, int days, char **body, int *http, int *len)
+static esp_err_t fetch(void *user, int64_t from, int64_t to, char **body, int *http, int *len)
 {
-    (void)now;
-    (void)days;                         /* the whole feed is read: the window is cut by the reader */
+    (void)from;
+    (void)to;                           /* the whole feed is read: the window is cut by the reader */
     return https_get_limited((const char *)user, CAL_FEED_BODY_MAX, body, http, len);
 }
 

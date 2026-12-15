@@ -11,6 +11,7 @@ struct lv_obj_s { int id; };
 #define LV_STATE_DEFAULT 0u
 #define LV_PCT(x) (1000 + (x))
 #define LV_SIZE_CONTENT 2001
+#define LV_LAYOUT_NONE 0
 #define LV_LAYOUT_FLEX 1
 #define LV_FLEX_FLOW_COLUMN 1
 #define LV_FLEX_FLOW_ROW 2

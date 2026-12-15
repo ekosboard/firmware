@@ -74,6 +74,8 @@ idf_component_register(
     "widget_utils/weather_widget.c"
     "widget_utils/http_button_logic.c"
     "widget_utils/calendar_view.c"
+    "widget_utils/calendar_week_layout.c"
+    "widget_utils/calendar_week.c"
     "widget_utils/calendar_feed.c"
     "widget_utils/calendar_events.c"
     "widget_utils/json_path.c"

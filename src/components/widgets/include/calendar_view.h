@@ -12,6 +12,7 @@
 #include <time.h>
 #include "esp_err.h"
 #include "misc/lv_types.h"
+#include "calendar_week_layout.h"
 
 typedef struct widget_s widget_t;
 
@@ -37,6 +38,12 @@ extern "C" {
     /* Replaces what `content` shows by the `count` items, in the order given (the caller sorts them). With no item:
      * "No upcoming events". */
     void calendar_view_render(lv_obj_t *content, int count, calendar_view_item_fn get, const void *ctx);
+
+    /* Dresses the box and its container for a view: CAL_VIEW_LIST as calendar_view_create() made them (padding, flex column,
+     * the container takes the room that is left), the week views with no padding and no layout, the container the size of
+     * the box, so that the week is drawn at the coordinates of the design. Called again when the widget changes view or
+     * size; the list is restored exactly as it was made. */
+    void calendar_view_set_frame(widget_t *widget, lv_obj_t *content, cal_view_t view);
 
     /* Replaces what `content` shows by one line of text (a state: "Loading...", "Calendar unavailable"). */
     void calendar_view_message(lv_obj_t *content, const char *text);

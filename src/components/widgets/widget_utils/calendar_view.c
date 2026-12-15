@@ -211,3 +211,29 @@ esp_err_t calendar_view_create(lv_obj_t *screen, widget_t *widget, lv_obj_t **co
 
     return ESP_OK;
 }
+
+void calendar_view_set_frame(widget_t *widget, lv_obj_t *content, cal_view_t view)
+{
+    if (widget->lv_obj == NULL)
+        return;
+    if (view == CAL_VIEW_LIST)
+    {
+        lv_obj_set_style_pad_all(widget->lv_obj, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_right(widget->lv_obj, 8 + WIDGET_FRAME_WIDTH, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_pad_bottom(widget->lv_obj, 8 + WIDGET_FRAME_WIDTH, LV_PART_MAIN | LV_STATE_DEFAULT);
+        widget_frame_apply(widget->lv_obj, widget->width, widget->height);
+        lv_obj_set_width(content, LV_PCT(100));
+        lv_obj_set_flex_grow(content, 1);
+        lv_obj_set_style_layout(content, LV_LAYOUT_FLEX, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_flex_flow(content, LV_FLEX_FLOW_COLUMN, LV_PART_MAIN | LV_STATE_DEFAULT);
+        return;
+    }
+    /* A week needs at least 480 x 320, which is a big box: it has no frame. widget_frame_apply() keeps the content area of
+     * the box, so the padding is set to zero first and the frame (none here) is applied on that. */
+    lv_obj_set_style_pad_all(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(widget->lv_obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
+    widget_frame_apply(widget->lv_obj, widget->width, widget->height);
+    lv_obj_set_flex_grow(content, 0);
+    lv_obj_set_style_layout(content, LV_LAYOUT_NONE, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_size(content, widget->width, widget->height);
+}

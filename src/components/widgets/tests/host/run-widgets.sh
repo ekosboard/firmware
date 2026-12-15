@@ -13,7 +13,7 @@ out=${TMPDIR:-/tmp}/test_calendar_widgets.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -I"$here/lvgl_stub" -I"$here" -I"$comp/include" -I"$ical/include" -I"$caldav/include" -I"$caldav/tests/host" \
-    "$here/test_calendar_widgets.c" "$here/stub_lvgl.c" \
+    "$here/test_calendar_widgets.c" "$here/stub_lvgl.c" "$here/stub_calendar_week.c" "$comp/widget_utils/calendar_week_layout.c" \
     "$comp/widget/google_calendar.c" "$comp/widget/apple_calendar.c" \
     "$comp/widget_utils/calendar_events.c" "$comp/widget_utils/calendar_feed.c" "$comp/widget_utils/calendar_view.c" \
     "$ical/ical.c" "$ical/ical_rrule.c" "$ical/ical_zone.c" "$caldav/caldav_multistatus.c" "$caldav/caldav_request.c" -o "$out"
