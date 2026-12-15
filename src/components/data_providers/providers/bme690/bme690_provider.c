@@ -112,6 +112,16 @@ static esp_err_t try_address(i2c_master_bus_handle_t bus, uint8_t address)
     s_dev.delay_us = bme690_delay_us;
     s_dev.amb_temp = 25;
 
+    /* bme69x_init() begins with a soft reset. Read the chip id first: a BME280 (0x60) on the same address must not be
+     * reset, it would lose its oversampling (pressure and humidity then read as if the measure was skipped). */
+    uint8_t chip_id = 0;
+    if (s_dev.read(BME69X_REG_CHIP_ID, &chip_id, 1, s_dev.intf_ptr) != BME69X_INTF_RET_SUCCESS || chip_id != BME69X_CHIP_ID)
+    {
+        ESP_LOGW(TAG, "0x%02x answers, it is not a BME690 (chip id 0x%02x), left untouched", address, chip_id);
+        i2c_master_bus_rm_device(handle);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
     int8_t rslt = bme69x_init(&s_dev);
     if (rslt != BME69X_OK || s_dev.variant_id != BME690_VARIANT_GAS_HIGH)
     {

@@ -103,6 +103,28 @@ static esp_err_t try_address(i2c_master_bus_handle_t bus, uint8_t address)
     return ESP_OK;
 }
 
+/* Oversampling and filter. Called at init and before every measure: a soft reset sent by someone else (a BME690 driver
+ * probing the same address does it) sets the registers back to "measure skipped", which gives fixed, wrong values. */
+static esp_err_t apply_settings(void)
+{
+    // Configuration forced mode — oversampling x1, pas de filtre
+    s_bme280_settings.osr_t  = BME280_OVERSAMPLING_1X;
+    s_bme280_settings.osr_p  = BME280_OVERSAMPLING_1X;
+    s_bme280_settings.osr_h  = BME280_OVERSAMPLING_1X;
+    s_bme280_settings.filter = BME280_FILTER_COEFF_OFF;
+
+    uint8_t settings_sel = BME280_SEL_OSR_PRESS | BME280_SEL_OSR_TEMP |
+        BME280_SEL_OSR_HUM   | BME280_SEL_FILTER;
+
+    int8_t rslt = bme280_set_sensor_settings(settings_sel, &s_bme280_settings, &s_bme280_dev);
+    if (rslt != BME280_OK)
+    {
+        ESP_LOGE(TAG, "bme280_set_sensor_settings failed (rslt=%d)", rslt);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t bme280_provider_init(void)
 {
     i2c_master_bus_handle_t bus = i2c_manager_get_bus();
@@ -125,25 +147,7 @@ static esp_err_t bme280_provider_init(void)
         return ESP_ERR_NOT_FOUND;
     }
 
-    int8_t rslt;
-
-    // Configuration forced mode — oversampling x1, pas de filtre
-    s_bme280_settings.osr_t  = BME280_OVERSAMPLING_1X;
-    s_bme280_settings.osr_p  = BME280_OVERSAMPLING_1X;
-    s_bme280_settings.osr_h  = BME280_OVERSAMPLING_1X;
-    s_bme280_settings.filter = BME280_FILTER_COEFF_OFF;
-
-    uint8_t settings_sel = BME280_SEL_OSR_PRESS | BME280_SEL_OSR_TEMP |
-        BME280_SEL_OSR_HUM   | BME280_SEL_FILTER;
-
-    rslt = bme280_set_sensor_settings(settings_sel, &s_bme280_settings, &s_bme280_dev);
-    if (rslt != BME280_OK)
-    {
-        ESP_LOGE(TAG, "bme280_set_sensor_settings failed (rslt=%d)", rslt);
-        return ESP_FAIL;
-    }
-
-    return ESP_OK;
+    return apply_settings();
 }
 
 static esp_err_t bme280_provider_read(provider_data_t *out)
@@ -151,6 +155,13 @@ static esp_err_t bme280_provider_read(provider_data_t *out)
     if (s_i2c_dev == NULL)
     {
         out->status = PROVIDER_STATUS_ERROR_INIT;
+        out->count  = 0;
+        return ESP_FAIL;
+    }
+
+    if (apply_settings() != ESP_OK)
+    {
+        out->status = PROVIDER_STATUS_ERROR_READ;
         out->count  = 0;
         return ESP_FAIL;
     }
