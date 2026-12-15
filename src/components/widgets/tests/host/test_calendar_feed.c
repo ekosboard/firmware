@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -120,6 +121,34 @@ int main(void)
         CHECK(calendar_feed_read(html, strlen(html), now, 7, NULL, NULL, NULL, out, 4, &n, NULL) == CAL_FEED_NOT_A_CALENDAR && n == 0);
         char cut[] = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a@x\r\nDTSTART:20261210T100000Z\r\n";
         CHECK(calendar_feed_read(cut, strlen(cut), now, 7, NULL, NULL, NULL, out, 4, &n, NULL) == CAL_FEED_UNAVAILABLE);
+    }
+
+    /* the week window: the days of the week that are already past are read, an event that is over before the window is not */
+    {
+        const char week_feed[] =
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+            "BEGIN:VEVENT\r\nUID:a@x\r\nSUMMARY:Monday\r\nDTSTART:20261130T090000Z\r\nDTEND:20261130T100000Z\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:b@x\r\nSUMMARY:Sunday late\r\nDTSTART:20261206T220000Z\r\nDTEND:20261206T230000Z\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:c@x\r\nSUMMARY:Before\r\nDTSTART:20261129T090000Z\r\nDTEND:20261129T100000Z\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nUID:d@x\r\nSUMMARY:Next week\r\nDTSTART:20261207T090000Z\r\nDTEND:20261207T100000Z\r\nEND:VEVENT\r\n"
+            "END:VCALENDAR\r\n";
+        ical_event_t out[8];
+        size_t n = 0;
+        ical_stats_t st;
+        char *buf = strdup(week_feed);
+        /* Monday 30 November 2026 00:00 UTC and the next Monday: UTC board, no zone */
+        struct tm t = { .tm_year = 2026 - 1900, .tm_mon = 10, .tm_mday = 30 };
+        const int64_t from_utc = (int64_t)timegm(&t);
+        CHECK(calendar_feed_read_window(buf, strlen(buf), from_utc, from_utc + 7 * 86400, NULL, NULL, NULL, out, 8, &n, &st) == CAL_FEED_OK);
+        CHECK(n == 2 && strcmp(out[0].summary, "Monday") == 0 && strcmp(out[1].summary, "Sunday late") == 0 && st.in_window == 2);
+        free(buf);
+        buf = strdup(week_feed);
+        CHECK(calendar_feed_read_window(buf, strlen(buf), from_utc, from_utc + 7 * 86400, NULL, NULL, NULL, out, 1, &n, &st) == CAL_FEED_OK);
+        CHECK(n == 1 && st.in_window == 2);                   /* the cap: what was cut is counted */
+        free(buf);
+        buf = strdup(week_feed);                              /* the old call is the same call: [now, now + days) */
+        CHECK(calendar_feed_read(buf, strlen(buf), from_utc, 7, NULL, NULL, NULL, out, 8, &n, NULL) == CAL_FEED_OK && n == 2);
+        free(buf);
     }
 
     /* what an update that failed leaves on the screen */
