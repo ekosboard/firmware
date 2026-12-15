@@ -54,6 +54,7 @@ typedef enum {
     JP_NOT_FOUND,                       /* the document is JSON but nothing is at that path */
     JP_NOT_JSON,                        /* empty, cut short, or not JSON: no value is given */
     JP_TOO_DEEP,                        /* nested deeper than JP_MAX_DEPTH */
+    JP_NO_MEMORY,                       /* not enough memory for the tree of the document (json_path_tree.h) */
 } jp_result_t;
 
 #ifdef __cplusplus
