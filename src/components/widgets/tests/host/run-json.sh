@@ -15,3 +15,8 @@ if [ -f "$here/test_json_value_logic.c" ]; then
         "$https/https_url.c" -lm -o "$tmp/test_json_value_logic"
     "$tmp/test_json_value_logic"
 fi
+
+# the path reader on a cJSON tree (json_path_tree.c) and its differential test against the one-pass reader
+cj=$comp/../../managed_components/espressif__cjson/cJSON
+${CC:-gcc} $cflags -I"$cj" "$here/test_json_tree.c" "$comp/widget_utils/json_path_tree.c" "$comp/widget_utils/json_path.c" "$cj/cJSON.c" -lm -o "$tmp/test_json_tree"
+"$tmp/test_json_tree"
