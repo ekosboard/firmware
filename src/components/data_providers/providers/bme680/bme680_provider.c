@@ -64,42 +64,20 @@ static void bme680_delay_us(uint32_t period, void *intf_ptr)
 //  Provider functions
 // ─────────────────────────────────────────────────────────────────────────────
 
-static esp_err_t bme680_provider_init(void)
+/* Releases the handle taken at init: the provider then answers "init error" at every read. */
+static void release_device(void)
 {
-    i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = BME68X_I2C_ADDR_LOW, //HIGH for test module
-        .scl_speed_hz    = 100000,
-    };
-    esp_err_t err = i2c_master_bus_add_device(i2c_manager_get_bus(), &dev_cfg, &s_i2c_dev);
-    if (err != ESP_OK)
+    if (s_i2c_dev != NULL)
     {
-        ESP_LOGE(TAG, "i2c_master_bus_add_device failed: %s", esp_err_to_name(err));
-        return err;
+        i2c_master_bus_rm_device(s_i2c_dev);
+        s_i2c_dev = NULL;
     }
+}
 
-    s_bme680_dev.intf     = BME68X_I2C_INTF;
-    s_bme680_dev.intf_ptr = (void *)s_i2c_dev;
-    s_bme680_dev.read     = bme680_i2c_read;
-    s_bme680_dev.write    = bme680_i2c_write;
-    s_bme680_dev.delay_us = bme680_delay_us;
-    s_bme680_dev.amb_temp = 25;  // température ambiante de référence pour le calcul heater
-
-    int8_t rslt = bme68x_init(&s_bme680_dev);
-    if (rslt != BME68X_OK)
-    {
-        ESP_LOGE(TAG, "bme68x_init failed (rslt=%d)", rslt);
-        return ESP_FAIL;
-    }
-
-    /* A BME690 has the chip id of a BME680 (0x61) and variant id 0x02; this driver would read it with the
-     * wrong formulas. The bme690 provider is the one for it. */
-    if (s_bme680_dev.variant_id == 0x02)
-    {
-        ESP_LOGW(TAG, "the chip at this address is a BME690 (variant id 0x02): left to the bme690 provider");
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-
+/* Measure and heater settings. Called at init and before every measure: a soft reset sent by someone else puts the
+ * registers back to their defaults, and the Bosch driver does not notice. */
+static esp_err_t apply_conf(void)
+{
     // Configuration T/P/H — OSR x1, pas de filtre, pas de standby
     s_bme680_conf.os_hum  = BME68X_OS_1X;
     s_bme680_conf.os_temp = BME68X_OS_1X;
@@ -107,7 +85,7 @@ static esp_err_t bme680_provider_init(void)
     s_bme680_conf.filter  = BME68X_FILTER_OFF;
     s_bme680_conf.odr     = BME68X_ODR_NONE;
 
-    rslt = bme68x_set_conf(&s_bme680_conf, &s_bme680_dev);
+    int8_t rslt = bme68x_set_conf(&s_bme680_conf, &s_bme680_dev);
     if (rslt != BME68X_OK)
     {
         ESP_LOGE(TAG, "bme68x_set_conf failed (rslt=%d)", rslt);
@@ -125,6 +103,73 @@ static esp_err_t bme680_provider_init(void)
         ESP_LOGE(TAG, "bme68x_set_heatr_conf failed (rslt=%d)", rslt);
         return ESP_FAIL;
     }
+    return ESP_OK;
+}
+
+static esp_err_t bme680_provider_init(void)
+{
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address  = BME68X_I2C_ADDR_LOW, //HIGH for test module
+        .scl_speed_hz    = 100000,
+    };
+    esp_err_t err = i2c_master_bus_add_device(i2c_manager_get_bus(), &dev_cfg, &s_i2c_dev);
+    if (err != ESP_OK)
+    {
+        ESP_LOGE(TAG, "i2c_master_bus_add_device failed: %s", esp_err_to_name(err));
+        s_i2c_dev = NULL;
+        return err;
+    }
+
+    s_bme680_dev.intf     = BME68X_I2C_INTF;
+    s_bme680_dev.intf_ptr = (void *)s_i2c_dev;
+    s_bme680_dev.read     = bme680_i2c_read;
+    s_bme680_dev.write    = bme680_i2c_write;
+    s_bme680_dev.delay_us = bme680_delay_us;
+    s_bme680_dev.amb_temp = 25;  // température ambiante de référence pour le calcul heater
+
+    /* bme68x_init() starts with a soft reset. Read the chip first: whatever is not a BME68x (a BME280 answers 0x60) or is
+     * a BME690 (variant id 0x02, read here without any reset) must not be reset, it may already be configured by
+     * another provider. */
+    uint8_t chip_id = 0;
+    uint8_t variant_id = 0;
+    if (s_bme680_dev.read(BME68X_REG_CHIP_ID, &chip_id, 1, s_bme680_dev.intf_ptr) != BME68X_INTF_RET_SUCCESS ||
+        chip_id != BME68X_CHIP_ID)
+    {
+        ESP_LOGW(TAG, "the chip at this address is not a BME680 (chip id 0x%02x), left untouched", chip_id);
+        release_device();
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (s_bme680_dev.read(BME68X_REG_VARIANT_ID, &variant_id, 1, s_bme680_dev.intf_ptr) == BME68X_INTF_RET_SUCCESS &&
+        variant_id == 0x02)
+    {
+        ESP_LOGW(TAG, "the chip at this address is a BME690 (variant id 0x02): left to the bme690 provider, untouched");
+        release_device();
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    int8_t rslt = bme68x_init(&s_bme680_dev);
+    if (rslt != BME68X_OK)
+    {
+        ESP_LOGE(TAG, "bme68x_init failed (rslt=%d)", rslt);
+        release_device();
+        return ESP_FAIL;
+    }
+
+    /* A BME690 has the chip id of a BME680 (0x61) and variant id 0x02; this driver would read it with the
+     * wrong formulas. The bme690 provider is the one for it. */
+    if (s_bme680_dev.variant_id == 0x02)
+    {
+        ESP_LOGW(TAG, "the chip at this address is a BME690 (variant id 0x02): left to the bme690 provider");
+        release_device();
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    if (apply_conf() != ESP_OK)
+    {
+        release_device();
+        return ESP_FAIL;
+    }
 
     ESP_LOGI(TAG, "BME680 init OK (chip_id=0x%02x, heater=%d°C/%dms)",
             s_bme680_dev.chip_id,
@@ -138,6 +183,13 @@ static esp_err_t bme680_provider_read(provider_data_t *out)
     if (s_i2c_dev == NULL)
     {
         out->status = PROVIDER_STATUS_ERROR_INIT;
+        out->count  = 0;
+        return ESP_FAIL;
+    }
+
+    if (apply_conf() != ESP_OK)
+    {
+        out->status = PROVIDER_STATUS_ERROR_READ;
         out->count  = 0;
         return ESP_FAIL;
     }
