@@ -119,8 +119,8 @@ extern "C" {
      * out is "". JV_NO_VALUE (null, empty text) is not a failure: the row shows a dash. `kind` may be NULL. */
     jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap, jv_kind_t *kind);
 
-    /* The value of a line in an answer: the path reader, then jv_format(). `body` NULL or empty is JV_NOT_JSON. */
-    jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind);
+    /* The value of a line in an answer already parsed (jp_parse): the path reader, then jv_format(). A NULL `doc` is JV_NOT_JSON. */
+    jv_state_t jv_read(const jp_doc_t *doc, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind);
 
     /* What the whole widget says when every row has the same state (the title is the text of the state): the icon and the
      * hint under the title. Never NULL. */

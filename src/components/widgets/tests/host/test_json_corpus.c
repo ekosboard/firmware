@@ -1,13 +1,19 @@
-/* Differential test of the two readers of the json_value widget: the one-pass reader of json_path.c (jp_extract) against the one on
- * a cJSON tree (json_path_tree.c: jt_parse + jt_extract). Same document, same path: the same value, or the same error state.
+/* The reader of json_value on a cJSON tree (json_path.c) against a few hundred documents and their mutations (343 000 reads).
  *
- * The documents: those of the tests of the widget (fixtures/json_corpus_tests.inc), the fixtures, large documents, documents
- * written to be twisted (below), and mutations of the first ones: every cut, every byte removed, every byte replaced by a
- * structural character. The paths: every leaf and every node of the original document, plus a few that are not there.
+ * The documents: those of the tests of the widget (fixtures/json_corpus_tests.inc), the fixtures, large documents, 134 twisted ones
+ * written below (truncated, badly escaped, very deep, numbers at the limits, byte order marks, equal keys...), and every cut, every
+ * byte removed and every byte replaced by a structural character in them. The paths: every leaf and node of the original document,
+ * plus some that are not there.
  *
- * Differences are not hidden: they are counted by kind with the first example, and each kind is either one that is explained
- * (EXPLAINED below: the new reader is stricter or more lenient on a point that does not change a value shown) or a failure.
- * Run: sh run-json-diff.sh */
+ * The oracle is a strict RFC 8259 checker written here (vvalue and below). A read must obey it:
+ *  - a document that is valid and nested at most JP_MAX_DEPTH deep is never "Not JSON" (a lone surrogate escape, \u0000, a number of
+ *    more than 63 characters are valid and are read);
+ *  - a document that is not valid is "Not JSON" or "Too deep", except on the numbers that cJSON reads with strtod (01, 1., -.5),
+ *    which are accepted with the value that was meant, and on bytes that are not UTF-8, which are dropped from a text;
+ *  - a document nested deeper than JP_MAX_DEPTH is "Too deep" (when it is otherwise valid);
+ *  - nothing crashes, nothing is read past the end (ASan), nothing leaks.
+ * The same documents were read by the one-pass reader that this reader replaced (commit 61985f3: test_json_diff.c) and the readers
+ * gave the same value or the same error state, but for the differences listed in REPORT.md. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +21,6 @@
 #include <stdbool.h>
 #include "cJSON.h"
 #include "json_path.h"
-#include "json_path_tree.h"
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -238,96 +243,27 @@ static vcause_t strict(const char *doc, size_t len)
     return V_OK;
 }
 
-/* The kinds of difference that are known and accepted: the new reader (cJSON) against the old one (own parser), with why. */
-static bool explained(const char *kind)
-{
-    static const char *const known[] = {
-        /* cJSON has no limit of 63 characters for a number */
-        "number of more than 63 characters",
-        /* cJSON reads a number with strtod: these are accepted with the value that was meant (01 is 1, 1. is 1, -.5 is -0.5) */
-        "[number with a leading zero] result NOT_JSON ->",
-        "[number with a bare '.'] result NOT_JSON ->",
-        "[number: sign or digits missing] result NOT_JSON -> F",           /* FOUND, NOT_FOUND */
-        "[number: sign or digits missing] result NOT_JSON -> N",
-        /* the new reader gives only well-formed UTF-8 (the old one let an overlong form or a surrogate pass) */
-        "[invalid UTF-8 in a string] string:",
-        /* two equal keys: cJSON_GetObjectItemCaseSensitive gives the first object, the old reader went on to the second one */
-        "[valid JSON] result FOUND -> NOT_FOUND",
-        /* a malformed document with more than JP_MAX_DEPTH brackets: the nesting is counted before the parse */
-        "result NOT_JSON -> TOO_DEEP",
-    };
-    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
-        if (strstr(kind, known[i]) != NULL)
-            return true;
-    return false;
-}
+/* ------------------------------------------------------------------------------------------------ one read */
 
-/* ------------------------------------------------------------------------------------------------ one comparison */
-
-typedef struct { char kind[200]; long count; char example[3][200]; size_t exlen[3]; } diff_kind_t;
-static diff_kind_t g_kind[400];
-static int g_nkind;
-static long g_compared, g_same, g_diff;
-static long g_by_result[6][6];
-
-static void show(char *dst, size_t cap, const char *doc, size_t len, const char *path)
-{
-    size_t k = 0;
-    k += (size_t)snprintf(dst + k, cap - k, "doc '");
-    for (size_t i = 0; i < len && i < 56 && k + 8 < cap; i++)
-    {
-        unsigned char c = (unsigned char)doc[i];
-        if (c >= 32 && c < 127 && c != '\\')
-            dst[k++] = (char)c;
-        else
-            k += (size_t)snprintf(dst + k, cap - k, "\\x%02x", c);
-    }
-    if (len > 56)
-        k += (size_t)snprintf(dst + k, cap - k, "...(%zu)", len);
-    snprintf(dst + k, cap - k, "' path '%s'", path);
-}
-
-static void note_diff(const char *kind0, const char *doc, size_t len, const char *path)
-{
-    char kind[200];
-    const vcause_t c = strict(doc, len);
-    snprintf(kind, sizeof kind, "[%s] %s", c == V_OK ? "valid JSON" : vcause_name[c], kind0);
-    g_diff++;
-    int k = -1;
-    for (int i = 0; i < g_nkind && k < 0; i++)
-        if (strcmp(g_kind[i].kind, kind) == 0)
-            k = i;
-    if (k < 0 && g_nkind < 400)
-    {
-        k = g_nkind++;
-        snprintf(g_kind[k].kind, sizeof g_kind[0].kind, "%s", kind);
-        for (int e = 0; e < 3; e++)
-            g_kind[k].exlen[e] = (size_t)-1;
-    }
-    if (k < 0)
-        return;
-    g_kind[k].count++;
-    /* the three shortest documents */
-    int worst = 0;
-    for (int e = 1; e < 3; e++)
-        if (g_kind[k].exlen[e] > g_kind[k].exlen[worst])
-            worst = e;
-    if (len < g_kind[k].exlen[worst])
-    {
-        g_kind[k].exlen[worst] = len;
-        show(g_kind[k].example[worst], sizeof g_kind[0].example[0], doc, len, path);
-    }
-}
-
+static long g_compared, g_by_result[5][7];
 static const char *rname(jp_result_t r)
 {
     switch (r) { case JP_FOUND: return "FOUND"; case JP_NOT_FOUND: return "NOT_FOUND"; case JP_NOT_JSON: return "NOT_JSON";
                  case JP_TOO_DEEP: return "TOO_DEEP"; case JP_NO_MEMORY: return "NO_MEMORY"; default: return "?"; }
 }
-static const char *tname(jp_type_t t)
+
+static size_t depth_of(const char *doc, size_t len)       /* the deepest nesting of the brackets outside of strings */
 {
-    static const char *n[] = { "null", "bool", "number", "string", "object", "array" };
-    return n[t];
+    size_t d = 0, max = 0;
+    bool in = false;
+    for (size_t i = 0; i < len; i++)
+    {
+        if (in) { if (doc[i] == '\\') i++; else if (doc[i] == '"') in = false; }
+        else if (doc[i] == '"') in = true;
+        else if (doc[i] == '[' || doc[i] == '{') { if (++d > max) max = d; }
+        else if ((doc[i] == ']' || doc[i] == '}') && d > 0) d--;
+    }
+    return max;
 }
 
 static void compare(const char *doc, size_t len, const char *pathstr)
@@ -335,66 +271,45 @@ static void compare(const char *doc, size_t len, const char *pathstr)
     jp_path_t path;
     if (!jp_path_parse(pathstr, &path))
         return;
-    /* the documents are copied to the exact size: ASan sees a read past the end */
-    char *copy = malloc(len + 1);
+    char *copy = malloc(len > 0 ? len : 1);                  /* exact size: ASan sees a read past the end */
     memcpy(copy, doc, len);
-    jp_value_t ov;
-    const jp_result_t orr = jp_extract(copy, len, &path, &ov);
+    jp_doc_t *tree;
+    jp_value_t v;
+    jp_result_t r = jp_parse(copy, len, NULL, &tree);
+    if (r == JP_FOUND)
+    {
+        r = jp_extract(tree, &path, &v);
+        jp_free(tree);
+    }
     free(copy);
-    char *copy2 = malloc(len > 0 ? len : 1);
-    memcpy(copy2, doc, len);
-    jt_doc_t *tree;
-    jt_value_t nv;
-    jp_result_t nr = jt_parse(copy2, len, NULL, &tree);
-    if (nr == JP_FOUND)
-    {
-        nr = jt_extract(tree, &path, &nv);
-        jt_free(tree);
-    }
-    free(copy2);
     g_compared++;
-    g_by_result[orr][nr]++;
+    g_by_result[r][0]++;
 
-    char kind[160];
-    if (orr != nr)
+    const vcause_t c = strict(doc, len);
+    const bool lenient_number = c == V_LEADZERO || c == V_DOT || c == V_NUM;
+    if (c == V_OK && depth_of(doc, len) <= JP_MAX_DEPTH)
     {
-        snprintf(kind, sizeof kind, "result %s -> %s", rname(orr), rname(nr));
-        if (orr == JP_FOUND && nr == JP_FOUND)
-            return;
-        note_diff(kind, doc, len, pathstr);
-        return;
-    }
-    if (orr != JP_FOUND)
-    {
-        g_same++;
-        return;
-    }
-    if (ov.type != nv.type)
-    {
-        snprintf(kind, sizeof kind, "both found, type %s -> %s", tname(ov.type), tname(nv.type));
-        note_diff(kind, doc, len, pathstr);
-        return;
-    }
-    switch (ov.type)
-    {
-        case JP_BOOL:
-            if (ov.boolean != nv.boolean) { note_diff("bool differs", doc, len, pathstr); return; }
-            break;
-        case JP_NUMBER:
+        if (r == JP_NOT_JSON || r == JP_TOO_DEEP)
         {
-            const double od = ov.number_too_long ? NAN : strtod(ov.number, NULL);
-            if (ov.number_too_long) { note_diff("number of more than 63 characters: old says too long, new has its value", doc, len, pathstr); return; }
-            if (!(od == nv.number || (isnan(od) && isnan(nv.number)))) { note_diff("number differs", doc, len, pathstr); return; }
-            break;
+            g_fail++;
+            printf("FAIL valid document refused (%s), path '%s': %.*s\n", rname(r), pathstr, (int)(len > 100 ? 100 : len), doc);
         }
-        case JP_STRING:
-            if (ov.truncated != nv.truncated) { note_diff("string: truncated flag differs", doc, len, pathstr); return; }
-            if (strcmp(ov.text, nv.text) != 0) { note_diff("string: text differs", doc, len, pathstr); return; }
-            break;
-        default:
-            break;
     }
-    g_same++;
+    else if (c == V_OK)
+    {
+        if (r != JP_TOO_DEEP)
+        {
+            g_fail++;
+            printf("FAIL deep document read as %s, path '%s'\n", rname(r), pathstr);
+        }
+    }
+    else if (!lenient_number && c != V_UTF8 && (r == JP_FOUND || r == JP_NOT_FOUND))
+    {
+        g_fail++;
+        printf("FAIL invalid document (%s) read as %s, path '%s': %.*s\n", vcause_name[c], rname(r), pathstr, (int)(len > 100 ? 100 : len), doc);
+    }
+    if (g_fail > 20)
+        exit(1);
 }
 
 /* ------------------------------------------------------------------------------------------------ the paths of a document */
@@ -615,27 +530,10 @@ int main(int argc, char **argv)
     }
     printf("large documents: compared so far %ld\n", g_compared);
 
-    /* ---- the report */
-    printf("\n%ld comparisons: %ld the same, %ld different\n", g_compared, g_same, g_diff);
-    printf("old result (rows) -> new result (columns):\n          ");
-    const jp_result_t order[] = { JP_FOUND, JP_NOT_FOUND, JP_NOT_JSON, JP_TOO_DEEP, JP_NO_MEMORY };
-    for (int c = 0; c < 5; c++) printf("%10s", rname(order[c]));
-    printf("\n");
+    printf("\n%ld reads, results:", g_compared);
     for (int r = 0; r < 5; r++)
-    {
-        printf("%-10s", rname(order[r]));
-        for (int c = 0; c < 5; c++) printf("%10ld", g_by_result[order[r]][order[c]]);
-        printf("\n");
-    }
-    printf("\ndifferences by kind:\n");
-    for (int i = 0; i < g_nkind; i++)
-    {
-        printf("  %7ld  %s%s\n", g_kind[i].count, explained(g_kind[i].kind) ? "" : "UNEXPLAINED ", g_kind[i].kind);
-        CHECK(explained(g_kind[i].kind));
-        for (int e = 0; e < 3; e++)
-            if (g_kind[i].exlen[e] != (size_t)-1)
-                printf("            e.g. %s\n", g_kind[i].example[e]);
-    }
-    printf("\n%s: %d unexplained difference kind(s)\n", g_fail == 0 ? "OK" : "FAILED", g_fail);
+        printf(" %s %ld", rname((jp_result_t)r), g_by_result[r][0]);
+    printf("\n");
+    printf("json_path (corpus): %s, %d failure(s)\n", g_fail == 0 ? "OK" : "FAILED", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

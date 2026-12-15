@@ -163,6 +163,30 @@ static void test_plan(void)
 static jv_kind_t g_kind_store;
 #define g_kind (&g_kind_store)
 
+/* the document is parsed from a copy of exact size (ASan sees a read past its end), read for the line, and freed */
+static jv_state_t read_text(const char *doc, size_t len, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind)
+{
+    char *copy = malloc(len > 0 ? len : 1);
+    if (len > 0)
+        memcpy(copy, doc, len);
+    jp_doc_t *tree = NULL;
+    const jp_result_t r = len > 0 ? jp_parse(copy, len, NULL, &tree) : JP_NOT_JSON;
+    jv_state_t st;
+    if (r == JP_FOUND)
+        st = jv_read(tree, line, out, cap, kind);
+    else
+    {
+        st = jv_state_from_extract(r);
+        if (cap > 0)
+            out[0] = '\0';
+        if (kind != NULL)
+            *kind = JV_KIND_ERROR;
+    }
+    jp_free(tree);
+    free(copy);
+    return st;
+}
+
 static jv_state_t fmt_doc(const char *doc, const char *path, int decimals, char *out)
 {
     jv_line_t line;
@@ -171,7 +195,7 @@ static jv_state_t fmt_doc(const char *doc, const char *path, int decimals, char 
     if (!jp_path_parse(line.path, &line.steps))
         return JV_BAD_PATH;
     line.decimals = decimals;
-    return jv_read(doc, strlen(doc), &line, out, JV_TEXT_MAX, g_kind);
+    return read_text(doc, strlen(doc), &line, out, JV_TEXT_MAX, g_kind);
 }
 
 static bool shows(const char *doc, const char *path, int decimals, const char *want)
@@ -239,7 +263,12 @@ static void test_values(void)
     SHOWS("{\"v\":999999999999999}", "v", 0, "999999999999999");
     SAYS("{\"v\":1e999}", "v", -1, JV_NOT_A_VALUE);
     SAYS("{\"v\":1e999}", "v", 2, JV_NOT_A_VALUE);
-    SAYS("{\"v\":12345678901234567890123456789012345678901234567890123456789012345678901234567890}", "v", -1, JV_NOT_A_VALUE);
+    /* more than 63 characters: a number for cJSON (the one-pass reader said "Not a value"); it is shown with 15 digits like every
+     * number over 1e15, and an integer over 2^53 is rounded to the nearest double */
+    SHOWS("{\"v\":12345678901234567890123456789012345678901234567890123456789012345678901234567890}", "v", -1, "1.23456789012346e+79");
+    SHOWS("{\"v\":9007199254740993}", "v", -1, "9.00719925474099e+15");
+    SHOWS("{\"v\":999999999999999}", "v", 0, "999999999999999");   /* 15 digits: still whole */
+    SAYS("{\"v\":1e999}", "v", -1, JV_NOT_A_VALUE);
 
     /* a text that is a number: unchanged without decimals, rounded with them (Home Assistant states are texts) */
     SHOWS("{\"state\":\"21.53\"}", "state", -1, "21.53");
@@ -321,13 +350,14 @@ static void test_values(void)
     SAYS("{\"v\":1", "v", -1, JV_NOT_JSON);
     SAYS("{\"v\":1} trailing", "v", -1, JV_NOT_JSON);
 
-    /* jv_read with no body */
+    /* jv_read with no document, and with no body */
     jv_line_t line;
     memset(&line, 0, sizeof line);
     char out[JV_TEXT_MAX];
     line.decimals = -1;
-    CHECK(jv_read(NULL, 0, &line, out, sizeof out, NULL) == JV_NOT_JSON && out[0] == '\0');
-    CHECK(jv_read("x", 0, &line, out, sizeof out, NULL) == JV_NOT_JSON);
+    CHECK(jv_read(NULL, &line, out, sizeof out, NULL) == JV_NOT_JSON && out[0] == '\0');
+    CHECK(read_text("x", 0, &line, out, sizeof out, NULL) == JV_NOT_JSON);
+    CHECK(jv_state_from_extract(JP_NO_MEMORY) == JV_NO_MEMORY && jv_state_from_extract(JP_TOO_DEEP) == JV_TOO_DEEP);
 
     /* a document like the ones of Home Assistant and ESPHome */
     static const char *ha = "{\"entity_id\":\"sensor.living_temperature\",\"state\":\"21.53\",\"attributes\":{\"unit_of_measurement\":\"°C\","
@@ -401,7 +431,7 @@ static jv_kind_t kind_of(const char *doc, const char *path, int decimals)
     jp_path_parse(line.path, &line.steps);
     line.decimals = decimals;
     jv_kind_t k = JV_KIND_PENDING;
-    jv_read(doc, strlen(doc), &line, out, sizeof out, &k);
+    read_text(doc, strlen(doc), &line, out, sizeof out, &k);
     return k;
 }
 

@@ -1,8 +1,8 @@
 #include "json_path.h"
-#include <stdint.h>
+#include "cJSON.h"
 #include <string.h>
 
-/* See json_path.h. One pass, an explicit stack (no recursion: the stack of the task that runs an update is short). */
+/* See json_path.h. */
 
 /* ------------------------------------------------------------------------------------------------ the path */
 
@@ -151,398 +151,229 @@ void jp_utf8_trim_end(const char *s, size_t *len)
         *len = i - 1;                   /* the last character is cut short: drop it */
 }
 
-typedef struct {
-    const unsigned char *p;
-    const unsigned char *end;
-} scan_t;
+/* ------------------------------------------------------------------------------------------------ the document */
 
-typedef struct {
-    bool        is_obj;
-    bool        onpath;                 /* this container is on the path and its children are compared with step[depth] */
-    uint32_t    index;                  /* arrays: the index of the element being read */
-} frame_t;
-
-static void skip_ws(scan_t *s)
+size_t jp_memory_bound(size_t len)
 {
-    while (s->p < s->end && (*s->p == ' ' || *s->p == '\t' || *s->p == '\n' || *s->p == '\r'))
-        s->p++;
+    return len * JP_BYTES_PER_DOC_BYTE + JP_SLACK;
 }
 
-static int hex4(const unsigned char *p)
+static bool hex4(const char *p, unsigned *v)
 {
-    int v = 0;
+    unsigned r = 0;
     for (int i = 0; i < 4; i++)
     {
-        const unsigned char c = p[i];
-        int d;
+        const char c = p[i];
+        r <<= 4;
         if (c >= '0' && c <= '9')
-            d = c - '0';
+            r |= (unsigned)(c - '0');
         else if (c >= 'a' && c <= 'f')
-            d = c - 'a' + 10;
+            r |= (unsigned)(c - 'a' + 10);
         else if (c >= 'A' && c <= 'F')
-            d = c - 'A' + 10;
+            r |= (unsigned)(c - 'A' + 10);
         else
-            return -1;
-        v = v * 16 + d;
-    }
-    return v;
-}
-
-typedef struct {
-    char   *buf;                        /* NULL: only check */
-    size_t  cap;                        /* bytes, with the NUL */
-    size_t  n;
-    bool    cut;
-} sink_t;
-
-static void sink_put(sink_t *k, const char *bytes, size_t n)
-{
-    if (k->buf == NULL)
-        return;
-    if (k->n + n + 1 > k->cap)
-    {
-        k->cut = true;
-        return;
-    }
-    memcpy(k->buf + k->n, bytes, n);
-    k->n += n;
-}
-
-static void sink_put_cp(sink_t *k, uint32_t cp)
-{
-    char b[4];
-    size_t n;
-    if (cp < 0x80)
-    {
-        b[0] = (char)cp;
-        n = 1;
-    }
-    else if (cp < 0x800)
-    {
-        b[0] = (char)(0xC0 | (cp >> 6));
-        b[1] = (char)(0x80 | (cp & 0x3F));
-        n = 2;
-    }
-    else if (cp < 0x10000)
-    {
-        b[0] = (char)(0xE0 | (cp >> 12));
-        b[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        b[2] = (char)(0x80 | (cp & 0x3F));
-        n = 3;
-    }
-    else
-    {
-        b[0] = (char)(0xF0 | (cp >> 18));
-        b[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-        b[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        b[3] = (char)(0x80 | (cp & 0x3F));
-        n = 4;
-    }
-    sink_put(k, b, n);
-}
-
-/* s->p is on the opening quote. Reads to the closing one, decoding into the sink. False: not a JSON string. */
-static bool scan_string(scan_t *s, sink_t *k)
-{
-    s->p++;
-    for (;;)
-    {
-        if (s->p >= s->end)
             return false;
-        const unsigned char c = *s->p;
-        if (c == '"')
+    }
+    *v = r;
+    return true;
+}
+
+/* One pass over the document, before cJSON, without a tree. It
+ *  - counts the nesting: a '[' or '{' outside of a string opens a level (more than JP_MAX_DEPTH: JP_TOO_DEEP);
+ *  - refuses what cJSON lets through and RFC 8259 does not, in strings and between the tokens: a control character, a \u that
+ *    is not followed by four hex digits (cJSON reads it as \u0000);
+ *  - rewrites in place, with the same length, the two escapes that cJSON would turn into a failure or a cut text: a lone
+ *    surrogate \uD800..\uDFFF becomes \uFFFD (what a reader of text shows for it), \u0000 becomes \u0020 (cJSON ends a string
+ *    at a NUL);
+ * whether the document is JSON is for cJSON to say. */
+static jp_result_t lexical_pass(char *doc, size_t len)
+{
+    size_t depth = 0;
+    bool in_string = false;
+    for (size_t i = 0; i < len; i++)
+    {
+        const unsigned char c = (unsigned char)doc[i];
+        if (!in_string)
         {
-            s->p++;
-            return true;
+            if (c == '"')
+                in_string = true;
+            else if (c == '[' || c == '{')
+            {
+                if (++depth > JP_MAX_DEPTH)
+                    return JP_TOO_DEEP;
+            }
+            else if (c == ']' || c == '}')
+            {
+                if (depth > 0)
+                    depth--;
+            }
+            else if (c < 0x20 && c != '\t' && c != '\n' && c != '\r')
+                return JP_NOT_JSON;
         }
-        if (c < 0x20)
-            return false;               /* a raw control character is not allowed in a string */
-        if (c != '\\')
+        else if (c == '"')
+            in_string = false;
+        else if (c < 0x20)
+            return JP_NOT_JSON;
+        else if (c == '\\')
         {
-            sink_put(k, (const char *)s->p, 1);
-            s->p++;
+            if (++i >= len)
+                return JP_NOT_JSON;
+            if (doc[i] != 'u')
+                continue;               /* the other escapes: cJSON checks them */
+            unsigned u;
+            if (i + 4 >= len || !hex4(doc + i + 1, &u))
+                return JP_NOT_JSON;
+            if (u == 0)
+                memcpy(doc + i + 1, "0020", 4);
+            else if (u >= 0xD800 && u <= 0xDBFF)
+            {
+                unsigned low;
+                if (i + 10 < len && doc[i + 5] == '\\' && doc[i + 6] == 'u' && hex4(doc + i + 7, &low) && low >= 0xDC00 && low <= 0xDFFF)
+                {
+                    i += 6;             /* a pair: the second escape is read here, its digits are skipped below */
+                    i += 4;
+                    continue;
+                }
+                memcpy(doc + i + 1, "FFFD", 4);
+            }
+            else if (u >= 0xDC00 && u <= 0xDFFF)
+                memcpy(doc + i + 1, "FFFD", 4);
+            i += 4;
+        }
+    }
+    return JP_FOUND;
+}
+
+jp_result_t jp_parse(char *doc, size_t len, jp_free_fn free_memory, jp_doc_t **out)
+{
+    if (out == NULL)
+        return JP_NOT_JSON;
+    *out = NULL;
+    if (doc == NULL || len == 0)
+        return JP_NOT_JSON;
+    const jp_result_t lex = lexical_pass(doc, len);
+    if (lex != JP_FOUND)
+        return lex;
+    const size_t need = jp_memory_bound(len);
+    if (free_memory != NULL && free_memory() < need)
+        return JP_NO_MEMORY;
+
+    const char *end = NULL;
+    cJSON *tree = cJSON_ParseWithLengthOpts(doc, len, &end, false);
+    if (tree == NULL)
+        return (free_memory != NULL && free_memory() < need) ? JP_NO_MEMORY : JP_NOT_JSON;
+    /* nothing may follow the value but blanks */
+    const char *stop = doc + len;
+    while (end != NULL && end < stop && (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r'))
+        end++;
+    if (end == NULL || end != stop)
+    {
+        cJSON_Delete(tree);
+        return JP_NOT_JSON;
+    }
+    *out = (jp_doc_t *)tree;
+    return JP_FOUND;
+}
+
+void jp_free(jp_doc_t *doc)
+{
+    cJSON_Delete((cJSON *)doc);
+}
+
+/* ------------------------------------------------------------------------------------------------ the walk */
+
+static const cJSON *step_into(const cJSON *node, const jp_step_t *step)
+{
+    if (step->is_index)
+    {
+        if (!cJSON_IsArray(node) || step->index > 0x7FFFFFFFul)
+            return NULL;
+        return cJSON_GetArrayItem(node, (int)step->index);
+    }
+    char key[JP_KEY_MAX + 1];
+    if (!cJSON_IsObject(node) || step->key_len > JP_KEY_MAX)
+        return NULL;                    /* a longer key is never compared: as with every reader of this widget */
+    memcpy(key, step->key, step->key_len);
+    key[step->key_len] = '\0';
+    return cJSON_GetObjectItemCaseSensitive(node, key);
+}
+
+/* Length of the well-formed UTF-8 character at s (RFC 3629: no overlong form, no surrogate, nothing over U+10FFFF), 0 if there is none. */
+static size_t utf8_char(const unsigned char *s)
+{
+    if (s[0] < 0x80)
+        return 1;
+    if (s[0] >= 0xC2 && s[0] <= 0xDF && (s[1] & 0xC0) == 0x80)
+        return 2;
+    if (s[0] >= 0xE0 && s[0] <= 0xEF && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80)
+    {
+        const unsigned cp = ((unsigned)(s[0] & 0x0F) << 12) | ((unsigned)(s[1] & 0x3F) << 6) | (unsigned)(s[2] & 0x3F);
+        return (cp >= 0x800 && (cp < 0xD800 || cp > 0xDFFF)) ? 3 : 0;
+    }
+    if (s[0] >= 0xF0 && s[0] <= 0xF4 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80)
+    {
+        const unsigned cp = ((unsigned)(s[0] & 0x07) << 18) | ((unsigned)(s[1] & 0x3F) << 12) | ((unsigned)(s[2] & 0x3F) << 6) | (unsigned)(s[3] & 0x3F);
+        return (cp >= 0x10000 && cp <= 0x10FFFF) ? 4 : 0;
+    }
+    return 0;
+}
+
+/* The text of a string value: bytes that are not well-formed UTF-8 are dropped (the screen never gets them), what is longer than
+ * `text` is cut after a whole character and says so. */
+static void copy_string(const char *s, jp_value_t *out)
+{
+    size_t n = 0;
+    while (*s != '\0')
+    {
+        const size_t k = utf8_char((const unsigned char *)s);   /* a NUL stops the string: the bytes after it are not read */
+        if (k == 0)
+        {
+            s++;
             continue;
         }
-        s->p++;
-        if (s->p >= s->end)
-            return false;
-        const unsigned char e = *s->p++;
-        switch (e)
+        if (n + k >= sizeof(out->text))
         {
-            case '"':  sink_put(k, "\"", 1); break;
-            case '\\': sink_put(k, "\\", 1); break;
-            case '/':  sink_put(k, "/", 1); break;
-            case 'b':  sink_put(k, "\b", 1); break;
-            case 'f':  sink_put(k, "\f", 1); break;
-            case 'n':  sink_put(k, "\n", 1); break;
-            case 'r':  sink_put(k, "\r", 1); break;
-            case 't':  sink_put(k, "\t", 1); break;
-            case 'u':
-            {
-                if (s->end - s->p < 4)
-                    return false;
-                int cp = hex4(s->p);
-                if (cp < 0)
-                    return false;
-                s->p += 4;
-                if (cp >= 0xD800 && cp <= 0xDBFF)
-                {
-                    int lo = -1;
-                    if (s->end - s->p >= 6 && s->p[0] == '\\' && s->p[1] == 'u')
-                        lo = hex4(s->p + 2);
-                    if (lo >= 0xDC00 && lo <= 0xDFFF)
-                    {
-                        s->p += 6;
-                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                    }
-                    else
-                        cp = 0xFFFD;    /* a lone high surrogate */
-                }
-                else if (cp >= 0xDC00 && cp <= 0xDFFF)
-                    cp = 0xFFFD;        /* a lone low surrogate */
-                else if (cp == 0)
-                    cp = ' ';           /* a NUL would end the text */
-                sink_put_cp(k, (uint32_t)cp);
-                break;
-            }
-            default:
-                return false;
+            out->truncated = true;
+            break;
         }
+        memcpy(out->text + n, s, k);
+        n += k;
+        s += k;
     }
+    out->text[n] = '\0';
 }
 
-/* s->p is on the first character of a number: reads it as the grammar says. */
-static bool scan_number(scan_t *s, const unsigned char **from, size_t *len)
+jp_result_t jp_extract(const jp_doc_t *doc, const jp_path_t *path, jp_value_t *out)
 {
-    const unsigned char *a = s->p;
-    const unsigned char *p = a;
-    const unsigned char *end = s->end;
-    if (p < end && *p == '-')
-        p++;
-    if (p >= end)
-        return false;
-    if (*p == '0')
-        p++;
-    else if (*p >= '1' && *p <= '9')
-        while (p < end && *p >= '0' && *p <= '9')
-            p++;
+    memset(out, 0, sizeof(*out));
+    const cJSON *node = (const cJSON *)doc;
+    for (size_t i = 0; i < path->count && node != NULL; i++)
+        node = step_into(node, &path->step[i]);
+    if (node == NULL)
+        return JP_NOT_FOUND;
+
+    if (cJSON_IsNull(node))
+        out->type = JP_NULL;
+    else if (cJSON_IsBool(node))
+    {
+        out->type = JP_BOOL;
+        out->boolean = cJSON_IsTrue(node);
+    }
+    else if (cJSON_IsNumber(node))
+    {
+        out->type = JP_NUMBER;
+        out->number = node->valuedouble;
+    }
+    else if (cJSON_IsString(node) && node->valuestring != NULL)
+    {
+        out->type = JP_STRING;
+        copy_string(node->valuestring, out);
+    }
+    else if (cJSON_IsObject(node))
+        out->type = JP_OBJECT;
+    else if (cJSON_IsArray(node))
+        out->type = JP_ARRAY;
     else
-        return false;
-    if (p < end && *p == '.')
-    {
-        p++;
-        const unsigned char *d = p;
-        while (p < end && *p >= '0' && *p <= '9')
-            p++;
-        if (p == d)
-            return false;
-    }
-    if (p < end && (*p == 'e' || *p == 'E'))
-    {
-        p++;
-        if (p < end && (*p == '+' || *p == '-'))
-            p++;
-        const unsigned char *d = p;
-        while (p < end && *p >= '0' && *p <= '9')
-            p++;
-        if (p == d)
-            return false;
-    }
-    *from = a;
-    *len = (size_t)(p - a);
-    s->p = p;
-    return true;
-}
-
-static bool scan_literal(scan_t *s, const char *word)
-{
-    const size_t n = strlen(word);
-    if ((size_t)(s->end - s->p) < n || memcmp(s->p, word, n) != 0)
-        return false;
-    s->p += n;
-    return true;
-}
-
-static bool index_matches(const frame_t *f, const jp_path_t *path, size_t depth, bool found)
-{
-    return f->onpath && !found && path->step[depth].is_index && path->step[depth].index == f->index;
-}
-
-typedef enum { ST_VALUE, ST_KEY, ST_AFTER, ST_END } state_t;
-
-jp_result_t jp_extract(const char *doc, size_t len, const jp_path_t *path, jp_value_t *out)
-{
-    if (doc == NULL || path == NULL)
-        return JP_NOT_JSON;
-
-    frame_t st[JP_MAX_DEPTH];
-    size_t depth = 0;
-    bool found = false;
-    bool onpath = true;                 /* the value to read next is on the path */
-    jp_value_t *val_p = out;             /* written as the value is met: the caller's, not a copy on the stack */
-    memset(val_p, 0, sizeof(*val_p));
-
-    scan_t s = { (const unsigned char *)doc, (const unsigned char *)doc + len };
-    if (len >= 3 && s.p[0] == 0xEF && s.p[1] == 0xBB && s.p[2] == 0xBF)
-        s.p += 3;
-
-    state_t state = ST_VALUE;
-    for (;;)
-    {
-        switch (state)
-        {
-            case ST_VALUE:
-            {
-                skip_ws(&s);
-                if (s.p >= s.end)
-                    return JP_NOT_JSON;
-                const unsigned char c = *s.p;
-                const bool target = onpath && depth == path->count;     /* onpath is already false once found */
-
-                if (c == '{' || c == '[')
-                {
-                    if (depth >= JP_MAX_DEPTH)
-                        return JP_TOO_DEEP;
-                    st[depth].is_obj = (c == '{');
-                    st[depth].onpath = onpath && depth < path->count;
-                    st[depth].index = 0;
-                    if (target)
-                    {
-                        val_p->type = (c == '{') ? JP_OBJECT : JP_ARRAY;
-                        found = true;
-                    }
-                    depth++;
-                    s.p++;
-                    skip_ws(&s);
-                    if (s.p >= s.end)
-                        return JP_NOT_JSON;
-                    if (*s.p == (c == '{' ? '}' : ']'))
-                    {
-                        s.p++;
-                        depth--;
-                        state = ST_AFTER;
-                    }
-                    else if (c == '{')
-                        state = ST_KEY;
-                    else
-                    {
-                        onpath = index_matches(&st[depth - 1], path, depth - 1, found);
-                        state = ST_VALUE;
-                    }
-                    break;
-                }
-                if (c == '"')
-                {
-                    sink_t k = { target ? val_p->text : NULL, sizeof(val_p->text), 0, false };
-                    if (!scan_string(&s, &k))
-                        return JP_NOT_JSON;
-                    if (target)
-                    {
-                        jp_utf8_trim_end(val_p->text, &k.n);
-                        val_p->text[k.n] = '\0';
-                        val_p->type = JP_STRING;
-                        val_p->truncated = k.cut;
-                        found = true;
-                    }
-                }
-                else if (c == 't' || c == 'f' || c == 'n')
-                {
-                    const char *word = c == 't' ? "true" : (c == 'f' ? "false" : "null");
-                    if (!scan_literal(&s, word))
-                        return JP_NOT_JSON;
-                    if (target)
-                    {
-                        val_p->type = c == 'n' ? JP_NULL : JP_BOOL;
-                        val_p->boolean = (c == 't');
-                        found = true;
-                    }
-                }
-                else
-                {
-                    const unsigned char *from;
-                    size_t n;
-                    if (!scan_number(&s, &from, &n))
-                        return JP_NOT_JSON;
-                    if (target)
-                    {
-                        val_p->type = JP_NUMBER;
-                        if (n <= JP_NUMBER_MAX)
-                        {
-                            memcpy(val_p->number, from, n);
-                            val_p->number[n] = '\0';
-                        }
-                        else
-                            val_p->number_too_long = true;
-                        found = true;
-                    }
-                }
-                state = ST_AFTER;
-                break;
-            }
-
-            case ST_KEY:
-            {
-                skip_ws(&s);
-                if (s.p >= s.end || *s.p != '"')
-                    return JP_NOT_JSON;
-                char key[JP_KEY_MAX + 1];
-                sink_t k = { key, sizeof(key), 0, false };
-                if (!scan_string(&s, &k))
-                    return JP_NOT_JSON;
-                skip_ws(&s);
-                if (s.p >= s.end || *s.p != ':')
-                    return JP_NOT_JSON;
-                s.p++;
-                const frame_t *f = &st[depth - 1];
-                onpath = false;
-                if (f->onpath && !found && !k.cut)      /* f->onpath: depth - 1 is a step of the path */
-                {
-                    const jp_step_t *step = &path->step[depth - 1];
-                    onpath = !step->is_index && step->key_len == k.n && memcmp(step->key, key, k.n) == 0;
-                }
-                state = ST_VALUE;
-                break;
-            }
-
-            case ST_AFTER:
-            {
-                if (depth == 0)
-                {
-                    state = ST_END;
-                    break;
-                }
-                skip_ws(&s);
-                if (s.p >= s.end)
-                    return JP_NOT_JSON;
-                frame_t *f = &st[depth - 1];
-                const unsigned char c = *s.p;
-                if (c == ',')
-                {
-                    s.p++;
-                    if (f->is_obj)
-                        state = ST_KEY;
-                    else
-                    {
-                        f->index++;
-                        onpath = index_matches(f, path, depth - 1, found);
-                        state = ST_VALUE;
-                    }
-                }
-                else if (c == (f->is_obj ? '}' : ']'))
-                {
-                    s.p++;
-                    depth--;
-                }
-                else
-                    return JP_NOT_JSON;
-                break;
-            }
-
-            case ST_END:
-                skip_ws(&s);
-                if (s.p != s.end)
-                    return JP_NOT_JSON;
-                return found ? JP_FOUND : JP_NOT_FOUND;
-        }
-    }
+        return JP_NOT_FOUND;
+    return JP_FOUND;
 }

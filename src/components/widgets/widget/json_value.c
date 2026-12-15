@@ -734,6 +734,12 @@ static bool station_connected(void)
     return s_wifi_event_group != NULL && (xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) != 0;
 }
 
+/* The memory a cJSON tree will use: the PSRAM (a node goes to the internal RAM first, and to the PSRAM when that is full). */
+static size_t free_psram(void)
+{
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+}
+
 static void log_memory(const char *when)
 {
     ESP_LOGI(TAG, "%s: free internal %u (lowest ever %u), free external %u, task stack never below %u bytes free", when,
@@ -843,11 +849,26 @@ esp_err_t widget_json_value_update_data(void)
                 ESP_LOGI(TAG, "request %d: %d bytes", u + 1, len);
         }
 
+        /* the answer is read once for all the lines of this address: a tree (cJSON), then a walk by each path */
+        jp_doc_t *doc = NULL;
+        jv_state_t doc_state = JV_OK;
+        if (addr_state == JV_OK)
+        {
+            doc_state = jv_state_from_extract(jp_parse(body, (size_t)len, free_psram, &doc));
+            if (doc_state != JV_OK)
+                ESP_LOGW(TAG, "request %d: the answer cannot be read (state %d, %d bytes, free PSRAM %u)", u + 1, (int)doc_state, len,
+                        (unsigned)free_psram());
+        }
         for (int k = 0; k < JV_LINES; k++)
         {
             if (!plan->line[k].active || plan->line[k].url_index != u || state[k] != JV_OK)
                 continue;
             json_value_row_t *r = &s_child.row[row_of[k]];
+            if (addr_state == JV_OK && doc_state != JV_OK)
+            {
+                state[k] = doc_state;
+                continue;
+            }
             if (addr_state != JV_OK)
             {
                 state[k] = addr_state;
@@ -856,7 +877,7 @@ esp_err_t widget_json_value_update_data(void)
             }
             char text[JV_TEXT_MAX];
             jv_kind_t kind = JV_KIND_ERROR;
-            state[k] = jv_read(body, (size_t)len, &plan->line[k], text, sizeof(text), &kind);
+            state[k] = jv_read(doc, &plan->line[k], text, sizeof(text), &kind);
             if (state[k] == JV_NO_VALUE)        /* null or an empty text: a dash, not a failure */
             {
                 state[k] = JV_OK;
@@ -869,7 +890,8 @@ esp_err_t widget_json_value_update_data(void)
                 r->kind = kind;
             }
         }
-        free(body);                     /* before the drawing: it is the large block */
+        jp_free(doc);                   /* the tree and the body, before the drawing: they are the large blocks */
+        free(body);
     }
 
     /* the words of every row that has no value, the result of the cycle */

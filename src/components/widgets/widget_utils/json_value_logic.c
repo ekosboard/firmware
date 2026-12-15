@@ -189,6 +189,7 @@ jv_state_t jv_state_from_extract(jp_result_t r)
         case JP_FOUND:      return JV_OK;
         case JP_NOT_FOUND:  return JV_PATH_NOT_FOUND;
         case JP_TOO_DEEP:   return JV_TOO_DEEP;
+        case JP_NO_MEMORY:  return JV_NO_MEMORY;
         case JP_NOT_JSON:
         default:            return JV_NOT_JSON;
     }
@@ -295,9 +296,7 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap, j
             *kind = JV_KIND_BOOL;
             return JV_OK;
         case JP_NUMBER:
-            if (v->number_too_long)
-                return JV_NOT_A_VALUE;
-            st = format_number(strtod(v->number, NULL), decimals, out, cap);
+            st = format_number(v->number, decimals, out, cap);
             if (st != JV_OK)
                 out[0] = '\0';
             else
@@ -334,16 +333,16 @@ jv_state_t jv_format(const jp_value_t *v, int decimals, char *out, size_t cap, j
     }
 }
 
-jv_state_t jv_read(const char *body, size_t len, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind)
+jv_state_t jv_read(const jp_doc_t *doc, const jv_line_t *line, char *out, size_t cap, jv_kind_t *kind)
 {
     if (cap > 0)
         out[0] = '\0';
     if (kind != NULL)
         *kind = JV_KIND_ERROR;
-    if (body == NULL || len == 0)
+    if (doc == NULL)
         return JV_NOT_JSON;
     jp_value_t v;
-    const jv_state_t st = jv_state_from_extract(jp_extract(body, len, &line->steps, &v));
+    const jv_state_t st = jv_state_from_extract(jp_extract(doc, &line->steps, &v));
     if (st != JV_OK)
         return st;
     return jv_format(&v, line->decimals, out, cap, kind);

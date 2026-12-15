@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test and render of the real widget/json_value.c on the real LVGL 9.2.2 (managed component of the tree) with the real fonts,
-# the path reader, the logic and the frame, and a scripted network (render-json-value/harness.c). Checks the requests (count,
+# the path reader (on the cJSON of the managed components), the logic and the frame, and a scripted network (render-json-value/harness.c). Checks the requests (count,
 # headers), the text of each row, the return value, the log (no address, token or value in it), and, with an out-dir, writes
 # the box of each scenario as <name>.pbm (and <name>.png when python3 is there) for a look. Under ASan and UBSan.
 # From anywhere: sh run-json-widget.sh [out-dir]. LVGL is compiled once into $TMPDIR (a minute), then reused.
@@ -14,6 +14,7 @@ if [ ! -f "$lv/lvgl.h" ]; then
     echo "LVGL sources not found (build once, or set LVGL_DIR)" >&2
     exit 2
 fi
+cj=$comp/../../managed_components/espressif__cjson/cJSON
 cache=${TMPDIR:-/tmp}/ekos_lvgl_frame_$(echo "$lv" | md5sum | cut -c1-8)
 lcflags="-std=gnu11 -O1 -g0 -w -DLV_CONF_INCLUDE_SIMPLE -I$here/lvgl_real -I$lv -I$lv/src"
 if [ ! -f "$cache/lvgl.a" ]; then
@@ -36,9 +37,9 @@ for px in 16 18 22 24 28 32 48; do
 done
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -DLV_CONF_INCLUDE_SIMPLE -I"$here/render-json-value/shim" -I"$here/lvgl_real" -I"$lv" -I"$lv/src" -I"$comp/include" \
-    -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" \
+    -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" -I"$cj" \
     "$here/render-json-value/harness.c" "$comp/widget/json_value.c" "$comp/widget_utils/json_path.c" \
-    "$comp/widget_utils/json_value_logic.c" "$comp/widget_utils/widget_frame.c" "$comp/widget_utils/widget_config_list.c" \
+    "$cj/cJSON.c" "$comp/widget_utils/json_value_logic.c" "$comp/widget_utils/widget_frame.c" "$comp/widget_utils/widget_config_list.c" \
     "$comp/../HTTPS_request/https_url.c" $fonts "$cache/lvgl.a" -lm -o "$tmp/harness"
 status=0
 "$tmp/harness" ${out:+"$out"} || status=$?

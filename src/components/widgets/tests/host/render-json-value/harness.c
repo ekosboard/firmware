@@ -46,6 +46,7 @@ static void log_reset(void) { g_log_used = 0; g_log[0] = '\0'; }
 
 const char *esp_err_to_name(esp_err_t e) { (void)e; return "ERR"; }
 size_t harness_free_internal = 120000;
+size_t harness_free_psram = 8000000;
 static bool g_link = true;
 struct harness_event_group { int unused; };
 static struct harness_event_group g_eg;
@@ -440,6 +441,23 @@ static void scenario_tls_guard(void)
     harness_free_internal = 120000;
 }
 
+static void scenario_no_memory(void)
+{
+    /* the tree of the answer needs memory: too little PSRAM is "No memory" (a transient error: the update asks to be tried again),
+     * never "Not JSON", and the next cycle with memory shows the value again */
+    const kv_t kv[] = { { "label_1", "Power" }, { "url_1", "http://esp.test/sensor/power" }, { "path_1", "value" }, { NULL, NULL } };
+    CHECK(run("memory_ok", 400, 300, kv, true) == ESP_OK);
+    CHECK_STR(child()->row[0].text, "1234.567");
+    harness_free_psram = 1000;
+    log_reset();
+    CHECK(widget_json_value_update_data() == ESP_FAIL);
+    CHECK_STR(child()->row[0].text, "No memory"); CHECK(child()->row[0].kind == JV_KIND_ERROR);
+    CHECK(strstr(g_log, "cannot be read") != NULL);
+    harness_free_psram = 8000000;
+    CHECK(widget_json_value_update_data() == ESP_OK);
+    CHECK_STR(child()->row[0].text, "1234.567");
+}
+
 static void scenario_settings(void)
 {
     /* an authorization that cannot be sent: nothing is requested */
@@ -484,7 +502,7 @@ static void scenario_settings(void)
 
 static void scenario_big_document(void)
 {
-    /* the largest answer the widget accepts: a document of 64 KB, read with nothing allocated for it */
+    /* the largest answer the widget accepts: a document of 64 KB, read on a cJSON tree (about 400 KB of memory for this one) */
     size_t n = 0;
     int k = 0;
     n += (size_t)sprintf(g_big, "{\"items\":[");
@@ -750,6 +768,7 @@ int main(int argc, char **argv)
     scenario_no_network();
     scenario_never_stale();
     scenario_tls_guard();
+    scenario_no_memory();
     scenario_settings();
     scenario_big_document();
     scenario_sizes();

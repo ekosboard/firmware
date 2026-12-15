@@ -1,4 +1,4 @@
-/* Host test of json_path_tree.c: the path reader of json_value on a cJSON tree. What it checks: the walk (keys, indexes, `$.`),
+/* Host test of json_path.c: the path reader of json_value on a cJSON tree. What it checks: the walk (keys, indexes, `$.`),
  * the types, the details that cJSON decides (equal keys, nesting, text after the value, byte order mark, numbers out of the
  * range of a double, strings), the memory (the peak of a parse of a document of 64 KB, counted with cJSON hooks set here, in
  * the test only; the firmware never calls cJSON_InitHooks) and the answer to a parse without memory.
@@ -8,13 +8,13 @@
 #include <string.h>
 #include <math.h>
 #include "cJSON.h"
-#include "json_path_tree.h"
+#include "json_path.h"
 
 static int g_checks, g_fail;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 /* a document is parsed from a copy: the parse may write in it, and ASan sees a read past its end */
-static jp_result_t get(const char *doc, const char *path, jt_value_t *v)
+static jp_result_t get(const char *doc, const char *path, jp_value_t *v)
 {
     jp_path_t p;
     if (!jp_path_parse(path, &p))
@@ -22,12 +22,12 @@ static jp_result_t get(const char *doc, const char *path, jt_value_t *v)
     const size_t n = strlen(doc);
     char *c = malloc(n ? n : 1);
     memcpy(c, doc, n);
-    jt_doc_t *t;
-    jp_result_t r = jt_parse(c, n, NULL, &t);
+    jp_doc_t *t;
+    jp_result_t r = jp_parse(c, n, NULL, &t);
     if (r == JP_FOUND)
     {
-        r = jt_extract(t, &p, v);
-        jt_free(t);
+        r = jp_extract(t, &p, v);
+        jp_free(t);
     }
     free(c);
     return r;
@@ -35,18 +35,18 @@ static jp_result_t get(const char *doc, const char *path, jt_value_t *v)
 
 static bool is_text(const char *doc, const char *path, const char *want)
 {
-    jt_value_t v;
+    jp_value_t v;
     return get(doc, path, &v) == JP_FOUND && v.type == JP_STRING && strcmp(v.text, want) == 0;
 }
 static bool is_num(const char *doc, const char *path, double want)
 {
-    jt_value_t v;
+    jp_value_t v;
     return get(doc, path, &v) == JP_FOUND && v.type == JP_NUMBER && v.number == want;
 }
 
 static void test_walk(void)
 {
-    jt_value_t v;
+    jp_value_t v;
     CHECK(is_num("{\"a\":{\"b\":[10,20,{\"c\":3.5}]}}", "a.b[2].c", 3.5));
     CHECK(is_num("{\"a\":{\"b\":[10,20,{\"c\":3.5}]}}", "$.a.b[1]", 20));
     CHECK(is_num("[1,[2,3],4]", "[1][1]", 3));
@@ -78,7 +78,7 @@ static void test_walk(void)
 
 static void test_types(void)
 {
-    jt_value_t v;
+    jp_value_t v;
     CHECK(get("{\"a\":null}", "a", &v) == JP_FOUND && v.type == JP_NULL);
     CHECK(get("{\"a\":true}", "a", &v) == JP_FOUND && v.type == JP_BOOL && v.boolean);
     CHECK(get("{\"a\":false}", "a", &v) == JP_FOUND && v.type == JP_BOOL && !v.boolean);
@@ -94,7 +94,7 @@ static void test_types(void)
 /* the points that were to be decided */
 static void test_details(void)
 {
-    jt_value_t v;
+    jp_value_t v;
     /* two equal keys: the first one (cJSON_GetObjectItemCaseSensitive); a path that is only in the second is not found */
     CHECK(is_num("{\"a\":1,\"a\":2}", "a", 1));
     CHECK(get("null", "", &v) == JP_FOUND && v.type == JP_NULL);
@@ -126,8 +126,8 @@ static void test_details(void)
     CHECK(get("{\"a\":1},", "a", &v) == JP_NOT_JSON);
     {   /* a NUL after the value is text after it */
         char d[] = { '{', '"', 'a', '"', ':', '1', '}', '\0' };
-        jt_doc_t *t;
-        jp_result_t r = jt_parse(d, sizeof d, NULL, &t);
+        jp_doc_t *t;
+        jp_result_t r = jp_parse(d, sizeof d, NULL, &t);
         CHECK(r == JP_NOT_JSON && t == NULL);
     }
     /* a byte order mark at the start is skipped, two of them are not JSON */
@@ -260,15 +260,15 @@ static void test_memory(void)
         m_cur = m_peak = m_blocks = m_count = 0;
         m_fail_after = (size_t)-1;
         cJSON_InitHooks(&h);
-        jt_doc_t *t;
-        const jp_result_t r = jt_parse(d, len, NULL, &t);
+        jp_doc_t *t;
+        const jp_result_t r = jp_parse(d, len, NULL, &t);
         cJSON_InitHooks(NULL);
         printf("  %-22s %6zu bytes -> %8zu bytes (%5.1f x) in %6zu blocks, peak %s\n", names[kind], len, m_peak, (double)m_peak / (double)len, m_blocks,
                r == JP_FOUND ? "ok" : "NOT PARSED");
         CHECK(r == JP_FOUND);
-        CHECK(m_peak <= jt_memory_bound(len));                   /* the bound is above the worst of them */
+        CHECK(m_peak <= jp_memory_bound(len));                   /* the bound is above the worst of them */
         cJSON_InitHooks(&h);
-        jt_free(t);
+        jp_free(t);
         cJSON_InitHooks(NULL);
         CHECK(m_cur == 0);                                       /* all given back */
         free(d);
@@ -276,19 +276,19 @@ static void test_memory(void)
     /* the free memory is read before the parse: too little is JP_NO_MEMORY, never JP_NOT_JSON */
     size_t len;
     char *d = make_doc(0, 4000, &len);
-    jt_doc_t *t;
-    fake_free = jt_memory_bound(len) - 1;
-    CHECK(jt_parse(d, len, free_fn, &t) == JP_NO_MEMORY && t == NULL);
-    fake_free = jt_memory_bound(len);
-    CHECK(jt_parse(d, len, free_fn, &t) == JP_FOUND && t != NULL);
-    jt_free(t);
+    jp_doc_t *t;
+    fake_free = jp_memory_bound(len) - 1;
+    CHECK(jp_parse(d, len, free_fn, &t) == JP_NO_MEMORY && t == NULL);
+    fake_free = jp_memory_bound(len);
+    CHECK(jp_parse(d, len, free_fn, &t) == JP_FOUND && t != NULL);
+    jp_free(t);
     /* a document that is not JSON is "Not JSON" when there is memory; without, nobody can tell, and the answer is "No memory"
      * (a transient error: the next cycle asks again). A document that the first pass refuses is refused whatever the memory. */
     fake_free = 1u << 30;
-    CHECK(jt_parse((char[]){ '<', 'h', 't', 'm', 'l', '>' }, 6, free_fn, &t) == JP_NOT_JSON);
+    CHECK(jp_parse((char[]){ '<', 'h', 't', 'm', 'l', '>' }, 6, free_fn, &t) == JP_NOT_JSON);
     fake_free = 0;
-    CHECK(jt_parse((char[]){ '<', 'h', 't', 'm', 'l', '>' }, 6, free_fn, &t) == JP_NO_MEMORY);
-    CHECK(jt_parse((char[]){ '{', '"', 'a', '"', ':', '\v', '1', '}' }, 8, free_fn, &t) == JP_NOT_JSON);
+    CHECK(jp_parse((char[]){ '<', 'h', 't', 'm', 'l', '>' }, 6, free_fn, &t) == JP_NO_MEMORY);
+    CHECK(jp_parse((char[]){ '{', '"', 'a', '"', ':', '\v', '1', '}' }, 8, free_fn, &t) == JP_NOT_JSON);
     /* an allocation that fails inside the parse (the memory went away since the check): with the check passed and the memory
      * gone after, it is JP_NO_MEMORY; with no check at all it can only be JP_NOT_JSON. Never a crash, never a leak. */
     for (size_t after = 0; after < 120; after++)
@@ -297,12 +297,12 @@ static void test_memory(void)
         m_fail_after = after;
         cJSON_InitHooks(&h);
         g_calls = 0;
-        const jp_result_t r = jt_parse(d, len, free_then_low, &t);
-        const jp_result_t r2 = jt_parse(d, len, NULL, &t);
+        const jp_result_t r = jp_parse(d, len, free_then_low, &t);
+        const jp_result_t r2 = jp_parse(d, len, NULL, &t);
         if (r2 == JP_FOUND)
-            jt_free(t);
+            jp_free(t);
         if (r == JP_FOUND)
-            jt_free(t);
+            jp_free(t);
         cJSON_InitHooks(NULL);
         CHECK(r == JP_NO_MEMORY || r == JP_FOUND);
         CHECK(r2 == JP_NOT_JSON || r2 == JP_FOUND);
@@ -318,9 +318,9 @@ int main(void)
     test_types();
     test_details();
     test_memory();
-    CHECK(jt_memory_bound(0) == JT_SLACK && jt_memory_bound(65536) == 65536 * JT_BYTES_PER_DOC_BYTE + JT_SLACK);
-    CHECK(jt_parse(NULL, 5, NULL, &(jt_doc_t *){ NULL }) == JP_NOT_JSON);
-    jt_free(NULL);
-    printf("json_path_tree: %d checks, %d failed\n", g_checks, g_fail);
+    CHECK(jp_memory_bound(0) == JP_SLACK && jp_memory_bound(65536) == 65536 * JP_BYTES_PER_DOC_BYTE + JP_SLACK);
+    CHECK(jp_parse(NULL, 5, NULL, &(jp_doc_t *){ NULL }) == JP_NOT_JSON);
+    jp_free(NULL);
+    printf("json_path (tree): %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
