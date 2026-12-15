@@ -11,7 +11,6 @@ What changed in each release of the EKOS firmware, written for the people who ow
 
 ## [Unreleased]
 - New widget "JSON value": shows up to four values read from JSON documents on your network or the internet, such as Home Assistant or ESPHome.
-
 - Indoor climate: the same firmware now works on boards with a BME280 sensor and on boards with a BME690 sensor (it finds out which one is there).
 
 ## [1.0.0] - 2026-12-14
