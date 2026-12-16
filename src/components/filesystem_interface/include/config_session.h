@@ -69,6 +69,25 @@ typedef struct {
  * shows the setup screens and never asks for this decision. */
 config_session_plan_t config_session_decide(const config_session_ctx_t *ctx);
 
+/* ------------------------------------------------------------------------- the corner gear of a silent session */
+
+typedef struct {
+    bool        silent;                 /* the plan of config_session_decide() is silent */
+    bool        system_screen;          /* a screen of the system is on the display (setup, reset confirmation...) */
+    bool        side_bar_on_screen;     /* the side bar is on the screen that is shown: it has its own gear */
+} config_session_corner_ctx_t;
+
+typedef struct {
+    bool        show;                   /* draw the small gear in the corner of the display */
+    const char *reason;                 /* one short phrase for the log line */
+} config_session_corner_plan_t;
+
+/* The sign of a silent session when no side bar can carry it. One signal, never two: the gear of the side bar (SPEC
+ * 4.2) when the bar is on the active screen, otherwise the small gear drawn over everything in the corner. Not
+ * drawn when the session is not silent (the "Config mode" screen says it) or when a screen of the system is already
+ * on the display (it owns the display and says what the board is doing). */
+config_session_corner_plan_t config_session_corner_decide(const config_session_corner_ctx_t *ctx);
+
 #ifdef __cplusplus
 }
 #endif

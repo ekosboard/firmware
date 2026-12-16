@@ -484,6 +484,22 @@ static void side_bar_status_listener(void)
     lvgl_unlock();
 }
 
+/* True when the bar is drawn on the LVGL screen that the display shows: the bar then carries the gear of config mode
+ * itself (SPEC 4.2) and nothing else needs to. The same test as the two functions above. Takes the LVGL lock (bounded). */
+bool widget_side_bar_on_active_screen(void)
+{
+    widget_t *widget = NULL;
+    bool on = false;
+
+    if (!lvgl_lock(SIDE_BAR_LOCK_MS))
+        return false;
+    if (get_widget_by_type(WIDGET_TYPE_SIDE_BAR, &widget) == ESP_OK && widget_is_drawn(widget) &&
+            lv_screen_active() == lv_obj_get_screen(widget->lv_obj))
+        on = true;
+    lvgl_unlock();
+    return on;
+}
+
 static bool s_listening = false;
 
 static void side_bar_listen(bool on)

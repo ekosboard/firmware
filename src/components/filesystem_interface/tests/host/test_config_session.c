@@ -205,6 +205,45 @@ static void test_decide_exhaustive(void)
     }
 }
 
+static void test_corner(void)
+{
+    /* every combination: shown exactly when the session is silent, no system screen, no side bar */
+    for (int bits = 0; bits < 8; bits++)
+    {
+        config_session_corner_ctx_t c = { .silent = (bits & 1) != 0, .system_screen = (bits & 2) != 0,
+                                          .side_bar_on_screen = (bits & 4) != 0 };
+        config_session_corner_plan_t p = config_session_corner_decide(&c);
+        CHECK(p.show == (c.silent && !c.system_screen && !c.side_bar_on_screen), "corner bits %d: show", bits);
+        CHECK(p.reason != NULL && p.reason[0] != '\0', "corner bits %d: reason", bits);
+    }
+    /* the three named cases, with their reason */
+    config_session_corner_ctx_t silent_no_bar = { .silent = true };
+    CHECK(config_session_corner_decide(&silent_no_bar).show, "silent without a bar: the corner gear");
+    config_session_corner_ctx_t with_bar = { .silent = true, .side_bar_on_screen = true };
+    CHECK(!config_session_corner_decide(&with_bar).show, "the bar has its own gear: one signal");
+    config_session_corner_ctx_t with_screen = { .silent = true, .system_screen = true };
+    CHECK(!config_session_corner_decide(&with_screen).show, "a system screen owns the display");
+    config_session_corner_ctx_t not_silent = { 0 };
+    CHECK(!config_session_corner_decide(&not_silent).show, "a session that draws Config mode has no corner gear");
+
+    /* the two decisions together: a connected session whose setting is silent, or an image without the screen, shows
+     * the corner gear when there is no bar; a session that draws the screen never does; no Wi-Fi never does */
+    for (int bits = 0; bits < 32; bits++)
+    {
+        config_session_ctx_t c = {
+            .setting = (bits & 1) ? CONFIG_SESSION_SILENT : CONFIG_SESSION_SCREEN,
+            .screen_built_in = (bits & 2) != 0, .wifi_connected = (bits & 4) != 0, .post_update = (bits & 8) != 0,
+            .battery_low = (bits & 16) != 0, .base_ms = BASE_MS, .low_battery_ms = LOW_MS,
+        };
+        config_session_plan_t plan = config_session_decide(&c);
+        config_session_corner_ctx_t cc = { .silent = plan.silent };
+        config_session_corner_plan_t cp = config_session_corner_decide(&cc);
+        CHECK(cp.show == plan.silent, "bits %d: no bar, no system screen: the corner gear follows the plan", bits);
+        if (cp.show)
+            CHECK(!plan.draw_screen && c.wifi_connected && !c.post_update, "bits %d: shown only when Config mode is not drawn", bits);
+    }
+}
+
 int main(void)
 {
     test_parse();
@@ -215,6 +254,7 @@ int main(void)
     test_decide_battery();
     test_decide_not_built_in();
     test_decide_exhaustive();
+    test_corner();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

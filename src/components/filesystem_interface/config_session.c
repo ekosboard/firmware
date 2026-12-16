@@ -70,3 +70,24 @@ config_session_plan_t config_session_decide(const config_session_ctx_t *ctx)
     }
     return p;
 }
+
+config_session_corner_plan_t config_session_corner_decide(const config_session_corner_ctx_t *ctx)
+{
+    config_session_corner_plan_t p = { .show = false, .reason = "session shows the Config mode screen" };
+
+    if (!ctx->silent)
+        return p;
+    if (ctx->system_screen)
+    {
+        p.reason = "a system screen is on the display";
+        return p;
+    }
+    if (ctx->side_bar_on_screen)
+    {
+        p.reason = "the side bar is on the active screen and shows the gear";
+        return p;
+    }
+    p.show = true;
+    p.reason = "silent session, no side bar on the active screen";
+    return p;
+}

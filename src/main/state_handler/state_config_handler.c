@@ -15,6 +15,8 @@
 #include "wifi.h"
 #include "screen_manager.h"
 #include "side_bar_status.h"
+#include "widget/side_bar.h"
+#include "corner_gear.h"
 #include "battery_monitor.h"
 #include "config_session.h"
 #include "config_session_store.h"
@@ -61,6 +63,11 @@ static void show_config_screen(bool connected)
     epd_wait_flush_complete(pdMS_TO_TICKS(10000));
 }
 
+/* How long the state task waits for the LVGL lock to put the corner gear up or take it down (the LVGL task keeps it for
+ * a whole flush to the e-paper, a few seconds), and for the flush of its area. */
+#define CORNER_GEAR_LOCK_MS     5000
+#define CORNER_GEAR_FLUSH_MS    5000
+
 /* True when the station has an address (the connected bit of the Wi-Fi event group). */
 static bool wifi_link_is_connected_now(void)
 {
@@ -87,6 +94,26 @@ static config_session_plan_t decide_session(const char *tag, config_session_disp
     ESP_LOGI(tag, "config session: display=%s (reason: %s), timeout %lu ms",
             plan.silent ? CONFIG_SESSION_STR_SILENT : CONFIG_SESSION_STR_SCREEN, plan.reason, (unsigned long)plan.timeout_ms);
     return plan;
+}
+
+/* The sign of a silent session on a display that has no side bar to carry it: the small gear in the corner
+ * (corner_gear.h). One signal only: the side bar has its own gear (side_bar_status_refresh() above), so the corner
+ * gear is drawn when the bar is not on the screen that is shown, and never over a screen of the system. Called once,
+ * at the end of the wake path, so that the HTTP server and the touch controller are ready first (the partial refresh
+ * of the corner keeps the LVGL task busy for a moment). One line in the log either way. */
+static void show_corner_gear(const char *tag, const config_session_plan_t *plan)
+{
+    const config_session_corner_ctx_t ctx = {
+        .silent = plan->silent,
+        .system_screen = ui_system_screen_shown() != UI_SYS_NONE,
+        .side_bar_on_screen = plan->silent && widget_side_bar_on_active_screen(),
+    };
+    const config_session_corner_plan_t corner = config_session_corner_decide(&ctx);
+    const bool drawn = corner.show && corner_gear_show(CORNER_GEAR_LOCK_MS);
+
+    if (plan->silent)
+        ESP_LOGI(tag, "config session: corner gear %s (reason: %s)", drawn ? "shown" : "hidden",
+                corner.show && !drawn ? "LVGL busy" : corner.reason);
 }
 
 /* Draws the widgets of the active screen: a draw, then a forced refresh of the e-paper. */
@@ -229,6 +256,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 #ifdef CONFIG_USE_GT911
             gt911_exit_sleep(gt911_get());
 #endif
+            show_corner_gear("CONFIG_BEGIN_ISR", &plan);
             break;
         }
 
@@ -285,6 +313,16 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             /* The setup window is over (or the setup is done): station only again, and a station that is
              * not joined tries its saved network, so that the cycle below goes on as at any other wake. */
             wifi_stop_ap();
+
+            /* The corner gear of a silent session goes first, and its area is redrawn and sent to the display before the
+             * widgets are drawn again: the full refresh that follows renders every layer, the top one included, so a gear
+             * that was still there would be on the display for good. A no-op when there is none. */
+            xEventGroupClearBits(get_epd_event_group(), EPD_EVENT_FLUSH_COMPLETE);
+            if (corner_gear_hide(CORNER_GEAR_LOCK_MS))
+            {
+                ESP_LOGI("CONFIG_EXIT", "config session: corner gear hidden (reason: session ended)");
+                epd_wait_flush_complete(pdMS_TO_TICKS(CORNER_GEAR_FLUSH_MS));
+            }
 
             /* Before the draw: the widgets come back without the gear (the draw is followed by a full refresh) */
             side_bar_status_set_config(false);
