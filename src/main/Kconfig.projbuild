@@ -36,6 +36,8 @@ menu "EKOS -- UI"
             with the network name and the IP address the app uses (design spec 3.11), in place of the widgets, until
             the layout changes, a press on a switch or the end of the session. The spec leaves this choice open
             ("replace the current screen, or keep the gear alone"): switch it off to keep the widgets on the display.
+            The user chooses at run time (API 0.8.0, /api/system/config/session, "screen" or "silent"); with this option off
+            the screen does not exist in the image, so every session behaves as "silent" whatever is stored.
 
     config EKOS_LVGL_POOL_PSRAM
         bool "Keep the LVGL memory pool in PSRAM instead of internal RAM"

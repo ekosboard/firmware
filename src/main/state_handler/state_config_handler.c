@@ -15,19 +15,32 @@
 #include "wifi.h"
 #include "screen_manager.h"
 #include "side_bar_status.h"
+#include "battery_monitor.h"
+#include "config_session.h"
+#include "config_session_store.h"
 
 #ifdef CONFIG_USE_GT911
 #include "gt911.h"
+#endif
+
+/* Is the "Config mode" screen part of this image? CONFIG_EKOS_SYSTEM_SCREEN_CONFIG off builds the board that never draws
+ * it (the spec leaves "replace the screen, or keep the gear alone" open, design/SPEC.md 3.11). It is a fact of the image,
+ * not a choice of the user: config_session_decide() reads it as `screen_built_in`, and an image without the screen behaves
+ * as the `silent` setting whatever is stored (the widgets stay, the gear, the data refresh and the battery rule of a
+ * silent session), because `screen` cannot be honoured. */
+#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
+#define CONFIG_SCREEN_BUILT_IN  true
+#else
+#define CONFIG_SCREEN_BUILT_IN  false
 #endif
 
 /* The "Config mode" screen (design spec 3.11): the SSID and the IP address of the board, the address the app
  * uses. It replaces the screen on the display until the first change of the layout made from the app (fw#70:
  * widget_manager_task shows the widget screen again), a short press on a switch or a tap (config_dismiss.c), or the
  * end of the session. Dismissing it touches neither the HTTP server nor the timer, and nothing draws it again in
- * the same window. ssid NULL: no Wi-Fi connection. */
+ * the same window. ssid NULL: no Wi-Fi connection. Whether it is drawn is decided by config_session_decide(). */
 static void show_config_screen(bool connected)
 {
-#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
     char ip[16] = "";
     wifi_ap_record_t ap_info;
     const char *ssid = NULL;
@@ -46,18 +59,35 @@ static void show_config_screen(bool connected)
     config_dismiss_register();
     draw_screen_config(ssid, ip);
     epd_wait_flush_complete(pdMS_TO_TICKS(10000));
-#else
-    (void)connected;
-#endif
 }
 
-#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
 /* True when the station has an address (the connected bit of the Wi-Fi event group). */
 static bool wifi_link_is_connected_now(void)
 {
     return (xEventGroupGetBits(s_wifi_event_group) & WIFI_STA_CONNECTED_BIT) != 0;
 }
-#endif
+
+/* What the session looks like and how long it lasts (config_session.h has the rules, host-tested). The one line in the
+ * log says what was decided and why. `setting` is what the user chose: read once, by the caller, when the session opens.
+ * battery_ok_for_ota() is the battery rule that already refuses an OTA update (USB plugged, or a tier better than low);
+ * it needs no task of its own and reads the pin at this moment. */
+static config_session_plan_t decide_session(const char *tag, config_session_display_t setting, bool wifi_connected,
+                                            bool post_update, uint32_t base_ms)
+{
+    config_session_ctx_t ctx = {
+        .setting = setting,
+        .screen_built_in = CONFIG_SCREEN_BUILT_IN,
+        .wifi_connected = wifi_connected,
+        .post_update = post_update,
+        .battery_low = !battery_ok_for_ota(),
+        .base_ms = base_ms,
+        .low_battery_ms = SILENT_LOW_BATTERY_WINDOW_MS,
+    };
+    config_session_plan_t plan = config_session_decide(&ctx);
+    ESP_LOGI(tag, "config session: display=%s (reason: %s), timeout %lu ms",
+            plan.silent ? CONFIG_SESSION_STR_SILENT : CONFIG_SESSION_STR_SCREEN, plan.reason, (unsigned long)plan.timeout_ms);
+    return plan;
+}
 
 /* Draws the widgets of the active screen: a draw, then a forced refresh of the e-paper. */
 static void draw_active_screen(display_t *display)
@@ -117,6 +147,9 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
         {
             ESP_LOGI("CONFIG_BEGIN_ISR", "");
             side_bar_status_set_config(true);
+            /* How this session is shown: read once, now that it opens, before anything is drawn. A POST of
+             * /api/system/config/session during the session applies to the next one. */
+            const config_session_display_t session_setting = config_session_store_get();
             /* A user who woke the board with both buttons held is in the middle of the reset gesture: its confirmation
              * screen owns the display, so wait for the answer before the Wi-Fi wait and the setup screen. A
              * cancelled gesture goes on below as any wake-up. */
@@ -154,6 +187,10 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                     no_setup_network = true;
             }
 
+            const config_session_plan_t plan = decide_session("CONFIG_BEGIN_ISR", session_setting,
+                    link.state == WIFI_LINK_CONNECTED, false, window_ms);
+            window_ms = plan.timeout_ms;
+
             xTaskCreate(http_server,
                     "http_server",
                     4096,
@@ -165,18 +202,28 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
             config_timeout_ctx_set_timeout(window_ms);
             xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], window_ms, eSetValueWithOverwrite);
 
-            /* Joined: "Config mode" with the address. Not joined and the access point is open: its own screen
-             * (wifi_ap_open drew it). Not joined and no access point: "Config mode" without Wi-Fi. */
-            if (link.state == WIFI_LINK_CONNECTED)
-                show_config_screen(true);
-            else if (no_setup_network)
-                show_config_screen(false);
+            /* Joined: "Config mode" with the address, unless the session is silent. Not joined and the access point is
+             * open: its own screen (wifi_ap_open drew it). Not joined and no access point: "Config mode" without Wi-Fi. */
+            if (plan.draw_screen)
+            {
+                if (link.state == WIFI_LINK_CONNECTED)
+                    show_config_screen(true);
+                else if (no_setup_network)
+                    show_config_screen(false);
+            }
 
-            /* No screen of the system came (the "Config mode" screen is not built in): the widgets stay on the display
-             * and the side bar says that the board is awake for the app, in a partial refresh of its STATUS zone
-             * (SPEC 4.2). Otherwise the gear is drawn with the widgets, when that screen is dismissed. */
+            /* No screen of the system came (a silent session, or the "Config mode" screen is not built in): the widgets
+             * stay on the display and the side bar says that the board is awake for the app, in a partial refresh of its
+             * STATUS zone (SPEC 4.2). Otherwise the gear is drawn with the widgets, when that screen is dismissed. */
             if (ui_system_screen_shown() == UI_SYS_NONE)
                 side_bar_status_refresh();
+
+            /* The update manager does not run in the config state, so the widgets the user is looking at would keep the
+             * data of the last wake for the whole session. The dismissal of "Config mode" fetches what is missing for
+             * that reason (config_dismiss.c); a silent session has no screen to dismiss, so it is done once here, the
+             * same call (in a task of its own, once the station and the time are there; it returns at once). */
+            if (plan.silent)
+                widget_manager_refresh_data();
 
             resume_input_manager_task();
 #ifdef CONFIG_USE_GT911
@@ -208,12 +255,18 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
              * (a blank panel for 5 minutes, seen on the board): "Config mode" says that the board is awake for the
              * app. The widgets are drawn when the window ends (CONFIG_EXIT). Without the screen
              * (CONFIG_EKOS_SYSTEM_SCREEN_CONFIG off) or without Wi-Fi: the widgets, as before. */
-#ifdef CONFIG_EKOS_SYSTEM_SCREEN_CONFIG
-            if (wifi_link_is_connected_now())
-                show_config_screen(true);
-            else
-#endif
-                draw_active_screen(display);
+            {
+                const bool connected = wifi_link_is_connected_now();
+                /* Whatever the user chose for the sessions, this window shows the screen (config_session_decide(),
+                 * post_update): a silent board would sit on empty widgets. Without Wi-Fi, or without the screen in the
+                 * image: the widgets, as before. */
+                const config_session_plan_t plan = decide_session("CONFIG_BEGIN_POST_UPDATE", config_session_store_get(),
+                        connected, true, POST_UPDATE_WINDOW_MS);
+                if (connected && plan.draw_screen)
+                    show_config_screen(true);
+                else
+                    draw_active_screen(display);
+            }
 
             /* The update manager does not run in this window: the data of the widgets are fetched now (in a task of
              * its own, once the station and the time are there), so that they are on the widgets when "Config mode"

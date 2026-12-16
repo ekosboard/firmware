@@ -19,6 +19,9 @@
 #define DEFAULT_TIMEOUT_MS (60 * 60 * 1000) // 60 min par défaut
 // Config window offered after an OTA update, so that the app can read the new version
 #define POST_UPDATE_WINDOW_MS (5 * 60 * 1000)
+// A silent configuration session (config/session display "silent") lasts this long when the battery is low or empty and USB
+// is not plugged, instead of DEFAULT_TIMEOUT_MS: the board stays awake with no screen to tell the user
+#define SILENT_LOW_BATTERY_WINDOW_MS (10 * 60 * 1000)
 // Setup window: a press on a switch wakes a board that cannot join its network, which then opens its setup
 // access point for this long (POST /api/system/config/timeout/extend gives the same time again)
 #define SETUP_AP_WINDOW_MS (5 * 60 * 1000)
