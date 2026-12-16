@@ -1,3 +1,5 @@
+past_days 7ec8dff171af0122 0
+cap_keeps_past 23c43a12c46f7092 0
 calendar_week_l eac69d8683f69f95 999
 calendar_week_m 990b9d6de518f6a6 997
 calendar_week_l_busy 184e09a4d9adc6e2 998
@@ -25,7 +27,7 @@ keep_2_after_failure eac69d8683f69f95 0
 keep_3_next_week 3313188c5ac63370 0
 switch_1_week eac69d8683f69f95 0
 switch_2_list_again a85c67233879da5b 0
-switch_3_week_m d8114d440eb89817 0
+switch_3_week_m 990b9d6de518f6a6 0
 list_view_list a85c67233879da5b 0
 window_week 9b1b8c7c85b7a66f 0
 window_edge 917103addeb005b2 0

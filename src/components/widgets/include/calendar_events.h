@@ -43,7 +43,9 @@ typedef struct calendar_events_s {
     lv_obj_t       *content;            /* the container of calendar_view */
     widget_t       *widget;             /* the widget: its size and its settings decide the view */
     uint16_t        in_window;          /* what the reader found in the window before the cut at the cap (week view) */
-    bool            for_week;           /* the events were read for the week (from Monday): the list drops the finished ones */
+    bool            for_week;           /* the events were read for the week (from Monday): the list skips the finished ones, the memory is not touched */
+    uint8_t         shown;              /* the list: how many of the events it draws (the others are over) */
+    uint8_t         map[CAL_FEED_MAX_EVENTS]; /* the list: the index of each event it draws */
     cal_view_t      frame;              /* the view the box is dressed for (calendar_view_set_frame) */
     const char     *message;            /* the state shown instead of the events, NULL: the events (static text) */
 } calendar_events_t;

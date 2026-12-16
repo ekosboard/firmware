@@ -44,6 +44,7 @@ void lv_obj_set_size(lv_obj_t *o, int w, int h) { log_("size(%d, %d, %d)", o->id
 void lv_obj_set_width(lv_obj_t *o, int w) { log_("width(%d, %d)", o->id, w); }
 void lv_obj_set_height(lv_obj_t *o, int h) { log_("height(%d, %d)", o->id, h); }
 void lv_obj_set_flex_grow(lv_obj_t *o, int g) { log_("flex_grow(%d, %d)", o->id, g); }
+void lv_obj_update_layout(const lv_obj_t *o) { (void)o; }
 void lv_obj_set_flex_align(lv_obj_t *o, int a, int b, int c) { log_("flex_align(%d, %d, %d, %d)", o->id, a, b, c); }
 void lv_label_set_long_mode(lv_obj_t *o, int m) { log_("long_mode(%d, %d)", o->id, m); }
 void widget_frame_apply(lv_obj_t *o, int w, int h) { log_("frame(%d, %d, %d)", o->id, w, h); }

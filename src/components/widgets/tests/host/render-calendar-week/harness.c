@@ -684,8 +684,6 @@ static void scenario_list_unchanged(void)
     settle();
     /* no network: the list shows what the week had read, without the events already over */
     CHECK(child()->count > 0);
-    for (int i = 0; i < child()->count; i++)
-        CHECK(child()->events[i].end > now);
     /* the next update reads the list window again: the same list as the one that never was a week */
     CHECK(widget_google_calendar_update_data() == ESP_OK);
     settle();
@@ -724,6 +722,72 @@ static void scenario_window(void)
     };
     CHECK(run_week("window_dst_spring", 704, 464, (time_t)at(2026, 3, 26, 12, 0), spring, 3) == ESP_OK);
     CHECK(child()->count == 2);
+}
+
+
+/* The days of the week that are over: on a Wednesday, what happened on Monday, on Tuesday and on Wednesday morning is on the grid, in
+ * its own column, and a trip through the list does not lose it (the list skips what is over without touching the events in memory). */
+static void scenario_past_days(void)
+{
+    static const ev_t week[] = {
+        TN(30, 9, 0, 60, "Monday meeting"), T(1, 14, 0, 60, "Tuesday call"), T(2, 8, 0, 60, "Wednesday morning, over"),
+        T(2, 15, 0, 60, "Wednesday afternoon"), T(3, 10, 0, 30, "Thursday"), T(6, 11, 0, 30, "Sunday"),
+    };
+    const time_t now = (time_t)at(2026, 12, 2, 10, 0);
+    CHECK(run_week("past_days", 704, 464, now, week, 6) == ESP_OK);
+    CHECK(child()->count == 6 && child()->in_window == 6 && child()->for_week);
+    CHECK(strstr(g_log, "per day (shown/events): 1/1 1/1 2/2 1/1 0/0 0/0 1/1; bars 0 (+0 with no room), 0 outside the week") != NULL);
+    const uint64_t h_week = hash_box(704, 464);
+
+    /* the list: only what is not over, and the events in memory stay as they are */
+    g_widget.update_data_timestamp = 12345;
+    set_config(KV_LIST);
+    CHECK(widget_google_calendar_update() == ESP_OK);
+    settle();
+    CHECK(child()->count == 6 && child()->events[0].start < (int64_t)at(2026, 12, 1, 0, 0));
+    CHECK(g_widget.update_data_timestamp == 0);             /* a new reading is asked for: the list reads from now */
+
+    /* and the week again, with no reading in between: the same picture, the days that are over included, no cap */
+    g_widget.update_data_timestamp = 12345;
+    set_config(KV_W);
+    CHECK(widget_google_calendar_update() == ESP_OK);
+    settle();
+    write_box("past_days_again", 704, 464);
+    CHECK(hash_box(704, 464) == h_week);
+    CHECK(strstr(g_log, "the reader stopped at its cap") == NULL);
+
+    /* data read for the list, then the week: no false cap (the list read 3 of the 5 events of its window, which is not a cut) */
+    new_scenario(704, 464, now, KV_LIST);
+    ics_build(week, 6);
+    g_body = g_ics;
+    CHECK(widget_google_calendar_draw(g_screen) == ESP_OK);
+    CHECK(widget_google_calendar_update_data() == ESP_OK);
+    settle();
+    CHECK(!child()->for_week && child()->count == 3);       /* Wednesday afternoon, Thursday, Sunday */
+}
+
+/* The cap cuts the end of the week, never the days that are over: 40 events, the feed in the order of the last first */
+static void scenario_cap_keeps_past(void)
+{
+    ev_t many[40];
+    static char titles[40][32];
+    for (int k = 0; k < 40; k++)
+    {
+        snprintf(titles[k], sizeof titles[k], "Event number %d", k + 1);
+        /* the last first: event 1 is on Sunday evening, event 40 on Monday morning */
+        const int j = 39 - k;                                        /* j: 0 is the first of the week */
+        const int day = j / 6;                                       /* 6 a day from Monday 30 November */
+        many[k] = (ev_t){ 2026, day == 0 ? 11 : 12, day == 0 ? 30 : day, 7 + j % 6, 0, 30, 0, titles[k] };
+    }
+    CHECK(run_week("cap_keeps_past", 704, 464, (time_t)at(2026, 12, 3, 10, 0), many, 40) == ESP_OK);
+    calendar_events_t *c = child();
+    CHECK(c->count == CAL_FEED_MAX_EVENTS && c->in_window == 40);
+    CHECK(c->events[0].start == (int64_t)at(2026, 11, 30, 7, 0));    /* Monday morning is there */
+    for (int i = 1; i < c->count; i++)
+        CHECK(c->events[i].start >= c->events[i - 1].start);
+    /* 6 a day: Monday to Friday is 30 events, Saturday has 2 of 6 and the last ones (Saturday evening, Sunday) were cut */
+    CHECK(c->events[c->count - 1].start == (int64_t)at(2026, 12, 5, 8, 0));
+    CHECK(strstr(g_log, "per day (shown/events): ") != NULL && strstr(g_log, "the reader stopped at its cap") != NULL);
 }
 
 /* the cap of the widget (32): more events in the week than it keeps */
@@ -770,6 +834,8 @@ int main(int argc, char **argv)
     lv_obj_set_style_bg_color(g_screen, lv_color_white(), LV_PART_MAIN);
     lv_screen_load(g_screen);
 
+    scenario_past_days();
+    scenario_cap_keeps_past();
     scenario_typical();
     scenario_busy();
     scenario_empty();

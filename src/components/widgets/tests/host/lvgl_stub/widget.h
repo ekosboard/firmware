@@ -12,6 +12,7 @@ typedef struct widget_s {
     void            *child;
     uint16_t        pos_x, pos_y, height, width;
     widget_config_t *config;
+    uint32_t        update_data_timestamp;
     esp_err_t       (*update_data_function)(void);
 } widget_t;
 esp_err_t get_widget_by_type(const widget_type_t type, widget_t **widget_info);

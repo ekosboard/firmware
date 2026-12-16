@@ -506,6 +506,28 @@ static void test_request(void)
     t = update(a, &ret);
     free(t);
     CHECK(strstr(g_net.req_body, "end=\"20261215T100000Z\"") != NULL);
+    /* the week view (704 x 464, view = week): the request is for the whole week, Monday 00:00 to the next Monday 00:00 (the zone of the test is Brussels: 23:00 UTC the evening before), the days that
+     * are over included (now is Tuesday 10:00, the list asks from now). Not days_ahead. */
+    configure(a, "https://caldav.example.invalid/cal/", "3", "5", USER_NAME, PASSWORD);
+    a->cfg.kv[a->cfg.n][0] = "view";
+    a->cfg.kv[a->cfg.n++][1] = "week";
+    free(draw(a));
+    t = update(a, &ret);
+    free(t);
+    CHECK(strstr(g_net.req_body, "<c:time-range start=\"20261206T230000Z\" end=\"20261213T230000Z\"/>") != NULL);
+    CHECK(strstr(g_net.req_body, "end=\"20261211") == NULL);                                                 /* not days_ahead (3) */
+    g_now = at(2026, 12, 13, 22, 30);                   /* Sunday 23:30 in Brussels (at() is UTC): still the week of Monday 7 */
+    net(ESP_OK, 207, xml);
+    t = update(a, &ret);
+    free(t);
+    CHECK(strstr(g_net.req_body, "start=\"20261206T230000Z\" end=\"20261213T230000Z\"") != NULL);
+    g_now = at(2026, 12, 13, 23, 0);                    /* Monday 00:00 in Brussels: the next week */
+    net(ESP_OK, 207, xml);
+    t = update(a, &ret);
+    free(t);
+    CHECK(strstr(g_net.req_body, "start=\"20261213T230000Z\" end=\"20261220T230000Z\"") != NULL);
+    g_now = at(2026, 12, 8, 10, 0);
+
     /* a user name the scheme cannot carry: no request, a state */
     configure(a, "https://caldav.example.invalid/cal/", "7", "16", "a:b", PASSWORD);
     free(draw(a));

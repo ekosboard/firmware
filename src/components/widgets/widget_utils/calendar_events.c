@@ -32,7 +32,7 @@ static time_t local_midnight(time_t t)
 static void get_item(const void *ctx, int index, calendar_view_item_t *out)
 {
     const calendar_events_t *ce = ctx;
-    const ical_event_t *ev = &ce->events[index];
+    const ical_event_t *ev = &ce->events[ce->for_week ? ce->map[index] : index];
     out->dtstart = (time_t)ev->start;
     out->dtend = (time_t)ev->end;
     out->all_day = ev->all_day;
@@ -76,11 +76,21 @@ void calendar_events_render(calendar_events_t *ce, const char *message)
             calendar_week_draw_message(ce->content, ce->widget->width, message);
             return;
         }
-        cal_week_draw_stats_t st;
+        /* static, not on the stack: this runs on the 4 KB stack of widget_manager_task (a PUT), which had 876 bytes left on the board.
+         * Always under the LVGL lock, so one at a time. */
+        static cal_week_draw_stats_t st;
+        /* Events read for the list are the list's window, not the week's: nothing was cut at a cap that the week knows about. */
+        const int in_window = ce->for_week ? ce->in_window : ce->count;
         calendar_week_draw(ce->content, ce->widget->width, ce->widget->height, time(NULL), ce->count, get_week_item, ce,
-                ce->in_window, &st);
+                in_window, &st);
         ESP_LOGI("CAL_WEEK", "week drawn: %d objects, %d text lines, %d events on the week%s", st.objects, st.lines, ce->count,
                 st.layout.capped_col >= 0 ? ", the reader stopped at its cap" : "");
+        /* where the events fall, no title: blocks placed/blocks of each day, Monday first, then the bars and what was left out */
+        const cal_week_stats_t *l = &st.layout;
+        ESP_LOGI("CAL_WEEK", "per day (shown/events): %d/%d %d/%d %d/%d %d/%d %d/%d %d/%d %d/%d; bars %d (+%d with no room), %d outside the week",
+                l->placed[0], l->timed[0], l->placed[1], l->timed[1], l->placed[2], l->timed[2], l->placed[3], l->timed[3],
+                l->placed[4], l->timed[4], l->placed[5], l->timed[5], l->placed[6], l->timed[6], l->bars_ranked, l->bars_hidden,
+                l->skipped);
         return;
     }
 
@@ -90,19 +100,18 @@ void calendar_events_render(calendar_events_t *ce, const char *message)
         return;
     }
     const time_t now = time(NULL);
+    int shown = ce->count;
     if (ce->for_week)
     {
-        /* the list after the week, before the next update: what the week read from Monday, without what is already over (the
-         * reader of the list keeps an event that ends after now) */
-        uint8_t kept = 0;
+        /* The list after the week, before the next update: what the week read from Monday, without what is already over (the reader of
+         * the list keeps an event that ends after now). The events in memory are NOT changed: the week needs the finished ones. */
+        shown = 0;
         for (uint8_t i = 0; i < ce->count; i++)
             if (ce->events[i].end > now)
-                ce->events[kept++] = ce->events[i];
-        ce->count = kept;
-        ce->for_week = false;
+                ce->map[shown++] = i;
     }
     ce->today_start = local_midnight(now);
-    calendar_view_render(ce->content, ce->count, get_item, ce);
+    calendar_view_render(ce->content, shown, get_item, ce);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -146,7 +155,13 @@ esp_err_t calendar_events_resize(widget_t *widget)
      * The list lays itself out and is left alone, as it always was. */
     calendar_events_t *ce = widget->child;
     if (ce != NULL && ce->widget == widget && ce->content != NULL && (view_now(ce) != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST))
+    {
         calendar_events_render(ce, ce->message);
+        /* What is in memory was read for the other view (the week reads from Monday, the list from now): ask for a new reading,
+         * the data refresh that follows a PUT does it for a widget whose stamp is 0. */
+        if (ce->have_data && ce->for_week != (view_now(ce) != CAL_VIEW_LIST))
+            widget->update_data_timestamp = 0;
+    }
     return ESP_OK;
 }
 

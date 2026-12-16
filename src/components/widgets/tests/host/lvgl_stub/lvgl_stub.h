@@ -34,6 +34,7 @@ void lv_obj_set_size(lv_obj_t *obj, int w, int h);
 void lv_obj_set_width(lv_obj_t *obj, int w);
 void lv_obj_set_height(lv_obj_t *obj, int h);
 void lv_obj_set_flex_grow(lv_obj_t *obj, int g);
+void lv_obj_update_layout(const lv_obj_t *obj);
 void lv_obj_set_flex_align(lv_obj_t *obj, int a, int b, int c);
 void lv_label_set_long_mode(lv_obj_t *obj, int mode);
 void lv_obj_set_style_text_font(lv_obj_t *obj, const lv_font_t *f, lv_style_selector_t sel);

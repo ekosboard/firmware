@@ -235,5 +235,8 @@ void calendar_view_set_frame(widget_t *widget, lv_obj_t *content, cal_view_t vie
     widget_frame_apply(widget->lv_obj, widget->width, widget->height);
     lv_obj_set_flex_grow(content, 0);
     lv_obj_set_style_layout(content, LV_LAYOUT_NONE, LV_PART_MAIN | LV_STATE_DEFAULT);
+    /* The size in the style may already be the right one (the week before the list): LVGL then sees no change, and the content keeps
+     * the height the flex layout of the list gave it, 20 px short (what the padding of the list took). The layout is run now. */
     lv_obj_set_size(content, widget->width, widget->height);
+    lv_obj_update_layout(widget->lv_obj);                /* now: the next call can still see the flex layout of the list */
 }
