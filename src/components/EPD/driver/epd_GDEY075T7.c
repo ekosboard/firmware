@@ -110,6 +110,58 @@ static void GDEY075T7_write_data_buf(const uint8_t *data, size_t len)
     spi_device_transmit(spi_handle, &t);
 }
 
+/* Block size of the plane writes: the whole of `max_transfer_sz` of init_SPI(). */
+#define GDEY075T7_BLOCK_BYTES 4096
+
+static void plane_cmd(void *ctx, uint8_t command)
+{
+    (void)ctx;
+    GDEY075T7_write_cmd(command);
+}
+
+static void plane_byte(void *ctx, uint8_t value)
+{
+    (void)ctx;
+    GDEY075T7_write_data(value);
+}
+
+static int plane_block(void *ctx, const uint8_t *block, size_t n)
+{
+    (void)ctx;
+    spi_transaction_t t;
+    memset(&t, 0, sizeof(t));
+    t.length = n * 8;
+    t.tx_buffer = block;
+
+    gpio_set_level(GDEY075T7_DC, 1);
+    return spi_device_transmit(spi_handle, &t) == ESP_OK ? 0 : 1;
+}
+
+static const epd_plane_ops_t plane_ops = {
+    .ctx = NULL,
+    .cmd = plane_cmd,
+    .data_byte = plane_byte,
+    .data_block = plane_block,
+};
+
+/* One internal DMA buffer per call of a write function (never per line), freed at its end. The
+ * framebuffer may be in PSRAM; NULL (no memory) makes the writes go byte by byte, as before. */
+static uint8_t *plane_bounce_get(void)
+{
+    uint8_t *b = heap_caps_malloc(GDEY075T7_BLOCK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (b == NULL) {
+        ESP_LOGW("EPD", "no %d-byte DMA buffer, writing byte by byte (slow)", GDEY075T7_BLOCK_BYTES);
+    }
+    return b;
+}
+
+static void plane_stats_warn(const epd_plane_stats_t *st)
+{
+    if (st->block_failed) {
+        ESP_LOGW("EPD", "a block write was refused, the rest went byte by byte (%u bytes)", (unsigned)st->bytes_single);
+    }
+}
+
 static void GDEY075T7_wait_busy(void)
 {
     while(42)
@@ -208,48 +260,41 @@ static void GDEY075T7_init_display(void)
  /* Display full screen */
 static void GDEY075T7_write_display(const unsigned char *datas)
 {
-    uint16_t i;
-    GDEY075T7_write_cmd(0x10); // write old data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(0x00);
-    }
-    GDEY075T7_write_cmd(0x13); // write new data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(datas[i]);
-    }
+    uint8_t *bounce = plane_bounce_get();
+    epd_plane_stats_t st;
+    epd_fill_write(&plane_ops, 0x10, 0x00, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &st); // write old data
+    plane_stats_warn(&st);
+    epd_plane_write(&plane_ops, 0x13, datas, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &st); // write new data
+    plane_stats_warn(&st);
+    heap_caps_free(bounce);
 }
 
 //Clear screen display
 static void GDEY075T7_write_clear(void)
 {
-    uint16_t i;
-    GDEY075T7_write_cmd(0x10); // write old data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(0x00);
-    }
-    GDEY075T7_write_cmd(0x13); //write new data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(0x00);
-    }
+    uint8_t *bounce = plane_bounce_get();
+    epd_plane_stats_t st;
+    epd_fill_write(&plane_ops, 0x10, 0x00, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &st); // write old data
+    plane_stats_warn(&st);
+    epd_fill_write(&plane_ops, 0x13, 0x00, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &st); // write new data
+    plane_stats_warn(&st);
+    heap_caps_free(bounce);
 }
 
 static void GDEY075T7_clear_basemap(void)
 {
-    uint16_t i;
-    GDEY075T7_write_cmd(0x10); // write old data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(0xFF); //blanc
-    }
-    GDEY075T7_write_cmd(0x13); //write new data
-    for(i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(0x00); //noir
-    }
+    const int64_t t0 = esp_timer_get_time();
+    uint8_t *bounce = plane_bounce_get();
+    epd_plane_stats_t old_plane, new_plane;
+    epd_fill_write(&plane_ops, 0x10, 0xFF, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &old_plane); // write old data, blanc
+    epd_fill_write(&plane_ops, 0x13, 0x00, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &new_plane); // write new data, noir
+    heap_caps_free(bounce);
+    plane_stats_warn(&old_plane);
+    plane_stats_warn(&new_plane);
+    ESP_LOGI("EPD", "clear basemap written in %lld ms (%u blocks, %u single bytes)",
+             (long long)((esp_timer_get_time() - t0) / 1000),
+             (unsigned)(old_plane.blocks + new_plane.blocks),
+             (unsigned)(old_plane.bytes_single + new_plane.bytes_single));
 }
 
 static void GDEY075T7_set_basemap(const unsigned char *data)
@@ -327,6 +372,7 @@ static void GDEY075T7_init_partial_display(void)
 
 static void EPD_Dis_Part(uint32_t x, uint32_t y, const uint8_t *data, uint32_t h, uint32_t w)
 {
+    const int64_t t0 = esp_timer_get_time();
     // En I1, 1 bit par pixel, largeur écran en octets
     const uint32_t stride = EPD_WIDTH / 8;  // 800/8 = 100 octets par ligne
 
@@ -357,13 +403,15 @@ static void EPD_Dis_Part(uint32_t x, uint32_t y, const uint8_t *data, uint32_t h
     GDEY075T7_write_data(y_end % 256 - 1);
     GDEY075T7_write_data(0x01);
 
-    GDEY075T7_write_cmd(0x13);
-    for(uint32_t line = 0; line < h; line++)
-    {
-        const unsigned char *line_data = zone_data + (line * stride);
-        for(uint32_t col = 0; col < w_bytes; col++)
-            GDEY075T7_write_data(line_data[col]);
-    }
+    // The rows are packed into one internal DMA buffer and sent in blocks (same bytes, same order)
+    uint8_t *bounce = plane_bounce_get();
+    epd_plane_stats_t st;
+    epd_area_write(&plane_ops, 0x13, zone_data, stride, h, w_bytes, bounce, GDEY075T7_BLOCK_BYTES, &st);
+    heap_caps_free(bounce);
+    plane_stats_warn(&st);
+    ESP_LOGI("EPD", "partial area %u,%u,%u,%u written in %lld ms (%u blocks, %u single bytes)",
+             (unsigned)x, (unsigned)y, (unsigned)w, (unsigned)h,
+             (long long)((esp_timer_get_time() - t0) / 1000), (unsigned)st.blocks, (unsigned)st.bytes_single);
 }
 
 //Full screen partial update display
@@ -404,11 +452,11 @@ void EPD_Dis_PartAll(const unsigned char * datas)
     GDEY075T7_write_data (y_end % 256-1); // y-end
     GDEY075T7_write_data (0x01);
 
-    GDEY075T7_write_cmd(0x13); // write new data
-    for(uint16_t i = 0; i < EPD_ARRAY; i++)
-    {
-        GDEY075T7_write_data(datas[i]);
-    }
+    uint8_t *bounce = plane_bounce_get();
+    epd_plane_stats_t st;
+    epd_plane_write(&plane_ops, 0x13, datas, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &st); // write new data
+    heap_caps_free(bounce);
+    plane_stats_warn(&st);
 }
 
 static bool force_full_refresh = false;
@@ -449,33 +497,6 @@ static void GDEY075T7_display_image_partial_full(const unsigned char *data, bool
     vTaskDelay(pdMS_TO_TICKS(500));
 }
 
-/* Block size of the plane writes: the whole of `max_transfer_sz` of init_SPI(). */
-#define GDEY075T7_BLOCK_BYTES 4096
-
-static void plane_cmd(void *ctx, uint8_t command)
-{
-    (void)ctx;
-    GDEY075T7_write_cmd(command);
-}
-
-static void plane_byte(void *ctx, uint8_t value)
-{
-    (void)ctx;
-    GDEY075T7_write_data(value);
-}
-
-static int plane_block(void *ctx, const uint8_t *block, size_t n)
-{
-    (void)ctx;
-    spi_transaction_t t;
-    memset(&t, 0, sizeof(t));
-    t.length = n * 8;
-    t.tx_buffer = block;
-
-    gpio_set_level(GDEY075T7_DC, 1);
-    return spi_device_transmit(spi_handle, &t) == ESP_OK ? 0 : 1;
-}
-
 static void GDEY075T7_set_ram_basemap(const unsigned char *data)
 {
     const uint8_t *fb = data + 8; // skip header LVGL comme dans flush
@@ -486,24 +507,14 @@ static void GDEY075T7_set_ram_basemap(const unsigned char *data)
 
     /* The framebuffer comes from LVGL and may be in PSRAM: it goes through one internal DMA
      * buffer, allocated here and freed below. Without it the planes go byte by byte, as before. */
-    uint8_t *bounce = heap_caps_malloc(GDEY075T7_BLOCK_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (bounce == NULL) {
-        ESP_LOGW("EPD", "Basemap: no %d-byte DMA buffer, writing byte by byte (slow)", GDEY075T7_BLOCK_BYTES);
-    }
-
-    const epd_plane_ops_t ops = {
-        .ctx = NULL,
-        .cmd = plane_cmd,
-        .data_byte = plane_byte,
-        .data_block = plane_block,
-    };
+    uint8_t *bounce = plane_bounce_get();
     epd_plane_stats_t old_plane, new_plane;
 
     // OLD data = ce qui était affiché
-    epd_plane_write(&ops, 0x10, fb, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &old_plane);
+    epd_plane_write(&plane_ops, 0x10, fb, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &old_plane);
 
     // NEW data = identique
-    epd_plane_write(&ops, 0x13, fb, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &new_plane);
+    epd_plane_write(&plane_ops, 0x13, fb, EPD_ARRAY, bounce, GDEY075T7_BLOCK_BYTES, &new_plane);
 
     heap_caps_free(bounce);
 
