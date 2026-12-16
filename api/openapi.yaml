@@ -92,6 +92,17 @@ info:
     screen schedule) follows it. This is NOT the `timezone` key of the example widget `config` below, which is
     a widget setting.
 
+    ## Configuration session display
+    Since 0.8.0 the user can choose how the board shows that it is awake for the app
+    (`GET`/`POST /api/system/config/session`). The configuration session is the time, about an hour, during which
+    the board stays awake with its HTTP server up after a press on a switch. With `display: "screen"` (the
+    default, and what every firmware older than 0.8.0 does) the board draws its "Config mode" screen (network
+    name and address) over the widgets. With `display: "silent"` the widgets stay on the display and the board
+    only shows a small discreet sign. The route is **optional** for a client: a firmware older than 0.8.0 answers
+    `404` on it, and the app treats that as "the option does not exist on this board" (it does not show it), never
+    as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is `>= 0.8.0` exactly
+    when the route exists, and the `404` says the same for the older ones.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -104,7 +115,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.7.0
+  version: 0.8.0
   contact:
     url: https://ekosboard.com
   license:
@@ -401,6 +412,139 @@ paths:
                 example: posix_tz is not a POSIX TZ string (for example CET-1CEST,M3.5.0,M10.5.0/3)
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: The value could not be written to the NVS (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
+
+  /api/system/config/session:
+    get:
+      tags: [config]
+      summary: Get how the board shows a configuration session
+      operationId: getConfigSession
+      description: |
+        Since 0.8.0; a firmware older than 0.8.0 answers `404`, which a client reads as "this board has no such
+        option". Needs the Bearer token while authentication is enabled (like every route that is not listed as
+        open, `timezone` included). Returns the stored value; a board where the user never chose answers the
+        default, `screen`.
+      responses:
+        "200":
+          description: The display mode of the next configuration sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigSession"
+              examples:
+                default:
+                  value: { display: "screen" }
+                silent:
+                  value: { display: "silent" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.8.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Choose how the board shows a configuration session
+      operationId: setConfigSession
+      description: |
+        Since 0.8.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is
+        disabled (a board in setup, through its access point, or just reset) no token is needed.
+
+        **What `silent` changes for the user.** After a press on a switch the board stays awake with its HTTP
+        server up, as always, but it does **not** draw the "Config mode" screen: the widgets stay on the display,
+        which saves the full refresh that draws that screen and the one that takes it away again. The board shows
+        a small sign that it is awake for the app instead: the gear of the side bar when that widget is on the
+        screen in use, else a small mark in a corner of the display (what it looks like is the firmware's choice,
+        not part of this contract). As the address is no longer on the display, the app finds the board by its
+        host name (`ekos.local`) or by the address it remembers. Once at the start of the session the board
+        fetches the data of the widgets again (the update manager does not run during a session, so they would
+        show the state of the last wake).
+
+        **What does not change.** The session itself: the board is awake, Wi-Fi and HTTP are up, a press on a
+        switch, `POST /api/system/config/complete` and the end of the timeout close it, and the display then
+        goes back as at the end of any session. The two-switch reset gestures. Every other route. Nothing is
+        hidden from the user who looks for it: the sign stays for the whole session.
+
+        **Cases where the "Config mode" or setup screen is drawn anyway** (the user would have nothing to see
+        otherwise, or the setup needs what the screen shows): the first minutes after an OTA update, a board
+        that is not on a Wi-Fi network (it opens its setup access point and shows the pairing screen with the
+        name and password), and a board that never joined a network.
+
+        **Battery.** A silent session is not kept for the whole hour while the battery is in the low or empty
+        tier and USB power is not plugged (same condition as `BATTERY_LOW` of `ota/start`): it is shortened to
+        about 10 minutes. The duration in force is always the one `GET /api/system/config/timeout` returns.
+
+        **When it applies.** The value is stored in the NVS and read once, when a session **opens** (the press
+        on a switch, before the screen would be drawn). A `POST` is necessarily sent during a session (the HTTP
+        server runs only then), so it applies to the **next** session, not to the one that carries it: the
+        current one keeps the display it was opened with. The `200` body is what `GET` now answers, not
+        a statement about the current session. The value survives a reboot, an OTA update and a Wi-Fi network
+        change; it is put back to `screen` by the factory reset (15 s two-switch gesture), not by the network
+        reset (5 s).
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display]
+              properties:
+                display:
+                  $ref: "#/components/schemas/ConfigSessionDisplay"
+            examples:
+              silent:
+                summary: Keep the widgets on the display during a session
+                value: { display: "silent" }
+              screen:
+                summary: Back to the "Config mode" screen (the default)
+                value: { display: "screen" }
+      responses:
+        "200":
+          description: Stored. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigSession"
+              example: { display: "silent" }
+        "400":
+          description: |
+            Invalid JSON, `display` missing or not a string, or a string that is not one of the values above
+            (the board does not guess: a value a later firmware may add is refused by this one). Keys it does
+            not know are ignored. Nothing is stored. The body is plain text on the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: display must be "screen" or "silent"
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: display must be "screen" or "silent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.8.0 (no such route). Not an error for the app, the option is absent.
         "500":
           description: The value could not be written to the NVS (nothing changed)
           content:
@@ -1545,6 +1689,24 @@ components:
             The label the app sent with it, for display only (the firmware never reads it). Absent when the
             last `POST` carried none. `Europe/Paris` with the default.
           example: Europe/Paris
+
+    ConfigSessionDisplay:
+      type: string
+      enum: [screen, silent]
+      default: screen
+      description: |
+        How a configuration session shows that the board is awake. `screen`: the "Config mode" screen is drawn
+        over the widgets (what every firmware does before 0.8.0). `silent`: the widgets stay and a small sign
+        says that the board is awake. The set may grow in a later minor version: a client must read an unknown
+        value as `screen`.
+      example: silent
+
+    ConfigSession:
+      type: object
+      required: [display]
+      properties:
+        display:
+          $ref: "#/components/schemas/ConfigSessionDisplay"
 
     Diagnostic:
       type: object
