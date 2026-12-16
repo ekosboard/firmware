@@ -468,6 +468,7 @@ static void GDEY075T7_clear_partial(void)
     GDEY075T7_update_display();
     GDEY075T7_sleep();
     force_full_refresh = true;
+    epd_refresh_note_clear();   // a full refresh: the partial refresh count restarts
     vTaskDelay(pdMS_TO_TICKS(500));
 }
 

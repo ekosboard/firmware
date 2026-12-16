@@ -10,6 +10,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Less ghosting: the screen is now cleaned after a number of refreshes of any kind (touch, app, buttons), not only those of the scheduled updates.
 - Faster screen updates: the picture is sent to the display in blocks instead of byte by byte, so each refresh and the first screen after power-on are faster.
 - Faster wake-up: the board puts the screen picture back in the display memory in blocks instead of byte by byte, so it is ready sooner after a button press or a timer wake.
 - Google and Apple calendar widgets: a new "View" setting shows the week as a grid, one column per day (the widget must be at least 480x320; a smaller one keeps the list).

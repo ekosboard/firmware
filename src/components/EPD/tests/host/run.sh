@@ -15,6 +15,9 @@ build() { # build <test> <source> <out>
 build test_plane_write.c "$comp/epd_plane_write.c" "$tmp/good"
 "$tmp/good"
 build test_area_write.c "$comp/epd_plane_write.c" "$tmp/good_area"
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -pthread \
+    -I"$comp/include" "$here/test_refresh_counter.c" "$comp/epd_refresh_counter.c" -o "$tmp/good_counter"
+"$tmp/good_counter"
 "$tmp/good_area"
 
 # mutations: the test has to notice them
@@ -37,6 +40,18 @@ sed 's/ops->data_byte(ops->ctx, value);/ops->data_byte(ops->ctx, (uint8_t)(value
 for m in a1 a2 a3 a4 a5; do
     cmp -s "$comp/epd_plane_write.c" "$tmp/$m.c" && { echo "mutation $m changed nothing"; exit 1; }
     EXTRA=-Wno-error build test_area_write.c "$tmp/$m.c" "$tmp/$m" 2>/dev/null
+    if "$tmp/$m" >/dev/null 2>&1; then echo "mutation $m NOT detected"; exit 1; fi
+    echo "mutation $m detected"
+done
+
+# mutations of the counter: the test must notice them
+sed 's/next = (old < COUNT_MAX) ? old + 1 : old;/next = old;/' "$comp/epd_refresh_counter.c" > "$tmp/c1.c"
+sed 's/return (atomic_load(&c->state) \& ~MARK) >= every;/return (atomic_load(\&c->state) \& ~MARK) > every;/' "$comp/epd_refresh_counter.c" > "$tmp/c2.c"
+sed 's/atomic_store(&c->state, MARK);/atomic_store(\&c->state, 0);/' "$comp/epd_refresh_counter.c" > "$tmp/c3.c"
+sed 's/} while (!atomic_compare_exchange_weak(&c->state, &old, next));/} while (0); atomic_store(\&c->state, next);/' "$comp/epd_refresh_counter.c" > "$tmp/c4.c"
+for m in c1 c2 c3 c4; do
+    cmp -s "$comp/epd_refresh_counter.c" "$tmp/$m.c" && { echo "mutation $m changed nothing"; exit 1; }
+    ${CC:-gcc} -std=gnu11 -O1 -g -pthread -I"$comp/include" "$here/test_refresh_counter.c" "$tmp/$m.c" -o "$tmp/$m" 2>/dev/null
     if "$tmp/$m" >/dev/null 2>&1; then echo "mutation $m NOT detected"; exit 1; fi
     echo "mutation $m detected"
 done

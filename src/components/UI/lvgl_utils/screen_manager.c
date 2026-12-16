@@ -103,6 +103,8 @@ void lvgl_force_refresh_screen(screen_t *screen, void (*clear)(void))
             if (active != screen->lv_screen)
                 lv_obj_invalidate(active);
             lv_refr_now(NULL);
+            /* The redraw is flushed (synchronously, under the lock): the full refresh is over, count 0 */
+            epd_refresh_full_done();
         }
 
         lvgl_unlock();

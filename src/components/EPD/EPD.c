@@ -1,11 +1,12 @@
 #include "EPD.h"
+#include "epd_refresh_counter.h"
 #include "esp_log.h"
 #include "freertos/idf_additions.h"
 
 static const char *TAG = "EPD";
 
 static EventGroupHandle_t epd_event_group;
-static uint8_t s_refresh_count = 0;
+static epd_refresh_counter_t s_refresh = { 0 };
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Event group
@@ -59,18 +60,38 @@ esp_err_t epd_wait_flush_complete(TickType_t timeout_ticks)
 
 bool epd_full_refresh_needed(void)
 {
-    s_refresh_count++;
-    if (s_refresh_count >= FULL_REFRESH_EVERY)
+    /* Only reads: the count is raised by the flush (epd_refresh_partial_done) and goes back to 0
+     * when the full refresh is done (epd_refresh_full_done), which this cycle asks for. */
+    if (epd_refresh_counter_due(&s_refresh, FULL_REFRESH_EVERY))
     {
-        s_refresh_count = 0;
         ESP_LOGI(TAG, "Full refresh triggered (every %d flushes)", FULL_REFRESH_EVERY);
         return true;
     }
     return false;
 }
 
+void epd_refresh_partial_done(unsigned areas)
+{
+    uint32_t count;
+    if (epd_refresh_counter_partial(&s_refresh, &count))
+        ESP_LOGI(TAG, "partial refresh %u/%d (%u areas)", (unsigned)count, FULL_REFRESH_EVERY, areas);
+    else
+        ESP_LOGI(TAG, "redraw after a clear, not counted (%u areas)", areas);
+}
+
+void epd_refresh_note_clear(void)
+{
+    epd_refresh_counter_cleared(&s_refresh);
+}
+
+void epd_refresh_full_done(void)
+{
+    epd_refresh_counter_full_done(&s_refresh);
+    ESP_LOGD(TAG, "Refresh counter reset (full refresh done)");
+}
+
 void epd_reset_refresh_counter(void)
 {
-    s_refresh_count = 0;
+    epd_refresh_counter_full_done(&s_refresh);
     ESP_LOGD(TAG, "Refresh counter reset");
 }
