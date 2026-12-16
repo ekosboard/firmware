@@ -347,6 +347,8 @@ void widget_manager_task(void *pvParameters)
             show_active_screen_if_hidden();
             refresh_widget_data_now();
         }
+        if (err == ESP_OK)      /* the stack is 4096 bytes: this line shows how close a draw came to it (fw#84: a week draw overflowed it) */
+            ESP_LOGI(TAG, "stack: %u of 4096 bytes never used so far", (unsigned)uxTaskGetStackHighWaterMark(NULL));
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

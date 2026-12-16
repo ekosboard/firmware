@@ -1,4 +1,5 @@
 #include "calendar_week_layout.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -156,11 +157,18 @@ static const char *title_of(const cal_week_event_t *ev)
 }
 
 typedef struct {
-    int first, last;                    /* columns */
-    int idx;                            /* the event */
-    int rank;                           /* -1: none left */
-    int lines;
+    int8_t first, last;                 /* columns */
+    int8_t rank;                        /* -1: none left */
+    int8_t lines;
+    uint8_t idx;                        /* the event */
 } bar_t;
+
+/* The work tables of calendar_week_layout(): 64 bars and 7 x 64 event indices. They are taken from the heap, not from the stack:
+ * the function runs on the 4 KB stack of widget_manager_task (a PUT of the widget), where 2.3 KB of locals overflowed it. */
+typedef struct {
+    bar_t   bars[CAL_WEEK_MAX_IN];
+    uint8_t col_ev[CAL_WEEK_DAYS][CAL_WEEK_MAX_IN];
+} scratch_t;
 
 static bool bar_before(const bar_t *a, const bar_t *b)
 {
@@ -206,10 +214,16 @@ int calendar_week_layout(const cal_week_input_t *in, cal_week_el_t *out, int max
     const int n_in = in->count < CAL_WEEK_MAX_IN ? in->count : CAL_WEEK_MAX_IN;
 
     /* ---- which events are bars, which are blocks, which are outside the week ---- */
-    bar_t bars[CAL_WEEK_MAX_IN];
+    scratch_t *scratch = malloc(sizeof(*scratch));
+    if (scratch == NULL)
+    {
+        st->overflow = true;                                        /* nothing could be placed */
+        return 0;
+    }
+    bar_t *bars = scratch->bars;
+    uint8_t (*col_ev)[CAL_WEEK_MAX_IN] = scratch->col_ev;
     int nbars = 0;
     uint8_t col_n[CAL_WEEK_DAYS] = { 0 };
-    uint8_t col_ev[CAL_WEEK_DAYS][CAL_WEEK_MAX_IN];
     for (int i = 0; i < n_in; i++)
     {
         cal_week_event_t ev;
@@ -225,9 +239,9 @@ int calendar_week_layout(const cal_week_input_t *in, cal_week_el_t *out, int max
                 st->skipped++;
                 continue;
             }
-            bars[nbars].first = clampi(first, 0, CAL_WEEK_DAYS - 1);
-            bars[nbars].last = clampi(last, 0, CAL_WEEK_DAYS - 1);
-            bars[nbars].idx = i;
+            bars[nbars].first = (int8_t)clampi(first, 0, CAL_WEEK_DAYS - 1);
+            bars[nbars].last = (int8_t)clampi(last, 0, CAL_WEEK_DAYS - 1);
+            bars[nbars].idx = (uint8_t)i;
             bars[nbars].rank = -1;
             bars[nbars].lines = 1;
             nbars++;
@@ -303,6 +317,7 @@ int calendar_week_layout(const cal_week_input_t *in, cal_week_el_t *out, int max
     if (st->state == CAL_WEEK_EMPTY)
     {
         st->body_y = y0;
+        free(scratch);
         return sink.n;
     }
 
@@ -473,5 +488,6 @@ int calendar_week_layout(const cal_week_input_t *in, cal_week_el_t *out, int max
                     limit - (head_rule_y + RULE_H + 2));
 
     st->overflow = sink.overflow;
+    free(scratch);
     return sink.n;
 }

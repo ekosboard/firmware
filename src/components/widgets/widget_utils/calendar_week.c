@@ -220,8 +220,9 @@ void calendar_week_draw(lv_obj_t *content, int box_w, int box_h, time_t now, int
     init_styles();
     lv_obj_clean(content);
 
-    cal_week_el_t *el = malloc(sizeof(*el) * CAL_WEEK_MAX_EL);       /* 224 x 40 bytes: not on a task stack */
-    if (el == NULL)
+    /* 224 x 40 bytes of elements and the stats of the layout: not on a task stack (a PUT draws on the 4 KB stack of widget_manager_task) */
+    struct { cal_week_el_t el[CAL_WEEK_MAX_EL]; cal_week_stats_t ls; } *work = malloc(sizeof(*work));
+    if (work == NULL)
     {
         calendar_week_draw_message(content, box_w, "Calendar unavailable");
         if (stats != NULL)
@@ -232,14 +233,23 @@ void calendar_week_draw(lv_obj_t *content, int box_w, int box_h, time_t now, int
         .box_w = box_w, .box_h = box_h, .now = now, .count = count, .get = get, .ctx = ctx, .in_window = in_window,
         .measure = { measure_lines, measure_ink_right, NULL },
     };
-    cal_week_stats_t ls;
-    const int n = calendar_week_layout(&in, el, CAL_WEEK_MAX_EL, &ls);
+    cal_week_el_t *el = work->el;
+    cal_week_stats_t *lsp = &work->ls;
+    const int n = calendar_week_layout(&in, el, CAL_WEEK_MAX_EL, lsp);
+    if (n <= 0)
+    {
+        free(work);                                                   /* the work tables could not be allocated */
+        calendar_week_draw_message(content, box_w, "Calendar unavailable");
+        if (stats != NULL)
+            memset(stats, 0, sizeof(*stats));
+        return;
+    }
 
     int objects = 0;
     for (int i = 0; i < n; i++)
         objects += draw_element(content, &el[i]);
 
-    if (ls.state == CAL_WEEK_EMPTY)
+    if (lsp->state == CAL_WEEK_EMPTY)
     {
         const cal_view_t view = (box_w >= CAL_WEEK_BOX_L_W && box_h >= CAL_WEEK_BOX_L_H) ? CAL_VIEW_WEEK_L : CAL_VIEW_WEEK_M;
         int x, y;
@@ -257,16 +267,15 @@ void calendar_week_draw(lv_obj_t *content, int box_w, int box_h, time_t now, int
         msg.text = "No upcoming events";
         objects += draw_element(content, &msg);
     }
-    free(el);
-
     if (stats != NULL)
     {
         stats->objects = objects;
         stats->elements = n;
-        stats->lines = ls.lines_total;
-        stats->state = ls.state;
-        stats->layout = ls;
+        stats->lines = lsp->lines_total;
+        stats->state = lsp->state;
+        stats->layout = *lsp;
     }
+    free(work);
 }
 
 void calendar_week_draw_message(lv_obj_t *content, int box_w, const char *text)
