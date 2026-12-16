@@ -10,6 +10,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Faster wake-up: the board puts the screen picture back in the display memory in blocks instead of byte by byte, so it is ready sooner after a button press or a timer wake.
 - Google and Apple calendar widgets: a new "View" setting shows the week as a grid, one column per day (the widget must be at least 480x320; a smaller one keeps the list).
 - New widget "JSON value": shows up to four values read from JSON documents on your network or the internet, such as Home Assistant or ESPHome.
 - Indoor climate: the same firmware now works on boards with a BME280 sensor and on boards with a BME690 sensor (it finds out which one is there).

@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS 
     "EPD.c"
+    "epd_plane_write.c"
     "driver/epd_GDEY042T81.c"
     "driver/epd_GDEY075T7.c"
 
@@ -10,4 +11,7 @@ idf_component_register(
     REQUIRES
     esp_driver_gpio
     esp_driver_spi
+
+    PRIV_REQUIRES
+    esp_timer
 )
