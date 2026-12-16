@@ -16,6 +16,8 @@ idf_component_register(
     "api/system/config/cfg_diagnostic.c"
     "api/system/config/cfg_reboot.c"
     "api/system/config/cfg_timezone.c"
+    "api/system/config/cfg_session.c"
+    "api/system/config/cfg_session_body.c"
     "api/system/config/cfg_timeout.c"
     "api/system/ota_dispatcher.c"
     "api/system/ota/ota_abort.c"
