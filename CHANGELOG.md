@@ -10,14 +10,14 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
-- Less ghosting: the screen is now cleaned after a number of refreshes of any kind (touch, app, buttons), not only those of the scheduled updates.
-- Faster screen updates: the picture is sent to the display in blocks instead of byte by byte, so each refresh and the first screen after power-on are faster.
-- Faster wake-up: the board puts the screen picture back in the display memory in blocks instead of byte by byte, so it is ready sooner after a button press or a timer wake.
-- Google and Apple calendar widgets: a new "View" setting shows the week as a grid, one column per day (the widget must be at least 480x320; a smaller one keeps the list).
+
+## [1.1.0] - 2026-12-18
+- New option in the app: keep your widgets on the screen when you press a button to configure the board. The "Config mode" screen is not drawn and a small gear shows that the board is awake. Off by default.
+- Google and Apple calendar widgets: a new "View" setting shows the week as a grid (widget of at least 480x320).
 - New widget "JSON value": shows up to four values read from JSON documents on your network or the internet, such as Home Assistant or ESPHome.
-- Indoor climate: the same firmware now works on boards with a BME280 sensor and on boards with a BME690 sensor (it finds out which one is there).
-- New option in the app: keep your widgets on the screen when you press a button to configure the board. The "Config mode" screen is not drawn; a small gear tells you the board is awake: in the side bar, or in the top right corner of the screen when the side bar is not shown. On a low battery this lasts 10 minutes instead of an hour. Off by default.
-- HTTP API 0.8.0: a new setting for the option above (older firmware does not have it, and the app then hides the option).
+- Indoor climate: one firmware for boards with a BME280 sensor and boards with a BME690 sensor.
+- Faster screen: updates and wake-up are quicker, and the screen is cleaned more often, so there is less ghosting.
+- HTTP API 0.8.0: a new setting for the silent option (older firmware does not have it, the app then hides it).
 
 ## [1.0.0] - 2026-12-14
 

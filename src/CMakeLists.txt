@@ -5,7 +5,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(ekos VERSION 1.0.0)
+project(ekos VERSION 1.1.0)
 
 
 # LVGL memory pool in PSRAM (CONFIG_EKOS_LVGL_POOL_PSRAM, see main/Kconfig.projbuild). The managed lvgl component is
