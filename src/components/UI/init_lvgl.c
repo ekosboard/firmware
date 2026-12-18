@@ -61,6 +61,7 @@ static void disp_flush_monochrome(lv_display_t *display, const lv_area_t *area, 
 {
     epd_interface_t *disp_driver = (epd_interface_t*)display->user_data;
     static uint8_t first_refresh = 0;
+    static unsigned areas_in_cycle = 0;  // areas sent since the last flush marked "last"
     const uint8_t *fb = px_map + 8;  // skip header LVGL
 
     uint32_t x = area->x1;
@@ -80,10 +81,15 @@ static void disp_flush_monochrome(lv_display_t *display, const lv_area_t *area, 
 
     disp_driver->display_image_area(fb, x, y, w, h);
     lv_disp_flush_ready(display);
+    areas_in_cycle++;
 
     if (is_last)
     {
         memcpy(epd_basemap, px_map, EPD_WIDTH * EPD_HEIGHT / 8 + 8);
+        /* One display cycle is finished: count ONE partial refresh (before the event, so that the update
+         * manager that wakes on it reads the count with this cycle in it). Only counts, starts nothing. */
+        epd_refresh_partial_done(areas_in_cycle);
+        areas_in_cycle = 0;
         set_epd_event(EPD_EVENT_FLUSH_COMPLETE);
         ESP_LOGW(TAG, "disp_flush_monochrome LAST FLUSH");
     }

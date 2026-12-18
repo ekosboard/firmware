@@ -14,7 +14,8 @@ set(system_screens_srcs
     "draw/screen/system/config.c"
     "draw/screen/system/nodata.c"
     "draw/screen/system/ota.c"
-    "draw/screen/system/reset_confirm.c")
+    "draw/screen/system/reset_confirm.c"
+    "draw/corner_gear.c")
 
 idf_component_register(
     SRCS 

@@ -17,7 +17,8 @@ void setup_ui_tasks(void *pvParameters)
         {
             if (nvs_setup_state_read_screen_id() != -1)
             {
-                xTaskCreate(widget_manager_task, "widget_manager_task", 4096, NULL, 2, NULL);
+                /* 8 KB: a PUT of a widget draws on this stack, and it had only 876 bytes left of 4 KB with the week view */
+                xTaskCreate(widget_manager_task, "widget_manager_task", (4096 * 2), NULL, 2, NULL);
                 xTaskCreate(screen_manager_task, "screen_manager_task", (4096 * 2), NULL, 2, NULL);
             }
         }

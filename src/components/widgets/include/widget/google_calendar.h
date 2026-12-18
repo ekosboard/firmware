@@ -10,6 +10,7 @@
 #define GCAL_CFG_ICS_URL        "ics_url"
 #define GCAL_CFG_DAYS_AHEAD     "days_ahead"
 #define GCAL_CFG_MAX_EVENTS     "max_events"
+#define GCAL_CFG_VIEW           "view"          /* optional: "list" (default, and any other value) or "week" */
 
 /* The child of the widget (widget->child) is a calendar_events_t (calendar_events.h): the events of the last successful update
  * (kept when the next one fails) and the container the drawing goes in. */

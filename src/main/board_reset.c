@@ -5,6 +5,7 @@
 #include "filesystem_interface.h"
 #include "nvs_auth.h"
 #include "timezone_config.h"
+#include "config_session_store.h"
 #include "ota_validation.h"
 
 static const char *TAG = "BOARD_RESET";
@@ -102,6 +103,7 @@ void board_reset_resume_pending(void)
         step(nvs_setup_state_write_screen_id(0), "active screen = 0", &ok);
         step(nvs_ap_erase_password(), "setup access point password erased (a new one at the next opening)", &ok);
         step(timezone_config_erase(), "timezone back to the default (Europe/Paris)", &ok);
+        step(config_session_store_erase(), "config session display back to the default (screen)", &ok);
         /* Only these two keys: the serial number, written at production, is never touched. They are rewritten,
          * not erased: device_info_load() stops at the first missing key. */
         step(device_info_set_name(defaults.device_name), "device name back to the default", &ok);

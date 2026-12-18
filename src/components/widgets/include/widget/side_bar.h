@@ -1,6 +1,7 @@
 #ifndef SIDE_BAR_H
 #define SIDE_BAR_H
 
+#include <stdbool.h>
 #include "esp_err.h"
 #include "misc/lv_types.h"
 #include "side_bar_model.h"
@@ -41,6 +42,9 @@ extern "C" {
     esp_err_t   widget_side_bar_erase(void);
     esp_err_t   widget_side_bar_update(void);
     esp_err_t   widget_side_bar_update_data(void);
+
+    /* The bar is drawn on the screen that the display shows (it then has its own gear in config mode). */
+    bool        widget_side_bar_on_active_screen(void);
 
 #ifdef __cplusplus
 } /*extern "C"*/

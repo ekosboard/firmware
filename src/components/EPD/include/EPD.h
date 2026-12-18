@@ -43,10 +43,20 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  Full refresh periodicity
 //  Déclenchement d'un full refresh toutes les N mises à jour partielles.
-//  Géré par epd_full_refresh_needed(), consommé par update_manager_task.
+//  Le compteur monte à CHAQUE rafraîchissement partiel terminé (le dernier flush de LVGL,
+//  une fois par cycle d'affichage, quelle que soit son origine : cycle planifié, toucher,
+//  PUT, barre latérale...), jamais ailleurs. Le flush ne fait qu'incrémenter ; c'est
+//  update_manager_task (cycle planifié, moment calme) qui lit le compteur avec
+//  epd_full_refresh_needed() et lance le full refresh : jamais au milieu d'une interaction.
+//  Un clear (full refresh) remet le compteur à zéro. Le compteur est en RAM : il survit au
+//  light sleep, il repart de zéro au redémarrage.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#ifdef CONFIG_EPD_FULL_REFRESH_EVERY
+#define FULL_REFRESH_EVERY  CONFIG_EPD_FULL_REFRESH_EVERY
+#else
 #define FULL_REFRESH_EVERY  50
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -106,11 +116,12 @@ extern "C" {
     // ─────────────────────────────────────────────────────────────────────────────
 
     /**
-     * @brief Incrémente le compteur de flush et indique si un full refresh
-     *        doit être déclenché ce cycle.
+     * @brief Indique si un full refresh doit être déclenché ce cycle (lecture seule).
      *
-     * Appelé par update_manager_task après chaque flush complet.
-     * Réinitialise le compteur automatiquement quand FULL_REFRESH_EVERY est atteint.
+     * Vrai quand le compteur de rafraîchissements partiels a atteint FULL_REFRESH_EVERY.
+     * N'incrémente RIEN et ne remet RIEN à zéro : le compteur monte dans le flush
+     * (epd_refresh_partial_done) et retombe à zéro quand le full refresh demandé est fait.
+     * Appelé par update_manager_task à chaque cycle.
      *
      * @return true  si un full refresh doit être déclenché.
      * @return false si un refresh partiel normal suffit.
@@ -124,6 +135,21 @@ extern "C" {
      * pour éviter un double full refresh inutile.
      */
     void epd_reset_refresh_counter(void);
+
+    /**
+     * @brief Un cycle d'affichage vient de se terminer (dernier flush de LVGL).
+     * @param areas nombre de zones envoyées à l'écran dans ce cycle (pour le journal).
+     *
+     * Compte UN rafraîchissement partiel, quel que soit le nombre de zones ; ne compte pas le
+     * redessin qui suit un clear. Ne déclenche rien. Appelable depuis la tâche LVGL.
+     */
+    void epd_refresh_partial_done(unsigned areas);
+
+    /** @brief Le panneau vient d'être effacé (full refresh) : compteur à 0, le prochain redessin ne compte pas. */
+    void epd_refresh_note_clear(void);
+
+    /** @brief Le full refresh est terminé (son redessin est parti) : compteur à 0. */
+    void epd_refresh_full_done(void);
 
 
 #ifdef __cplusplus

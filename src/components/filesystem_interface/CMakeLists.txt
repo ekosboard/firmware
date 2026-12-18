@@ -10,6 +10,8 @@ idf_component_register(
     "nvs/nvs_device_info.c"
     "nvs/nvs_auth.c"
     "nvs/nvs_timezone.c"
+    "nvs/nvs_config_session.c"
+    "config_session.c"
     "timezone_posix.c"
     "lfs/lfs_init.c"
     "lfs/lfs_utils.c"

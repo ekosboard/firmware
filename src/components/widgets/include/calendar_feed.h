@@ -53,6 +53,11 @@ extern "C" {
     cal_feed_status_t calendar_feed_read(char *feed, size_t len, int64_t now, int days, const char *board_tz,
             ical_log_fn log, void *log_user, ical_event_t *out, size_t max_events, size_t *count, ical_stats_t *stats);
 
+    /* The same over any window [from, to): the week view reads [Monday 00:00, next Monday 00:00), the past days of the week
+     * included (an event that is over before `from` is not listed). */
+    cal_feed_status_t calendar_feed_read_window(char *feed, size_t len, int64_t from, int64_t to, const char *board_tz,
+            ical_log_fn log, void *log_user, ical_event_t *out, size_t max_events, size_t *count, ical_stats_t *stats);
+
     /* After an update that did not work: the events of the last good one that are still on stay on the screen. Drops the
      * ones that are over at `now` from events[0..*count) and returns NULL when some are left (draw them); else the text
      * of `status` (also when nothing was ever read: have_data false), which the widget shows instead. */

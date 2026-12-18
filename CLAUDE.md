@@ -153,7 +153,11 @@ there is no pipeline on branches. Nothing is pushed or tagged without the mainta
    of the build: nothing is written by hand.
    **The merged image overwrites everything from 0x0 to the end of `littlefs`, `nvs` included** (Wi-Fi, API token,
    serial number): it is for a blank board. To update a board, flash or send the `ekos_ota` file.
-5. **Docs.** `deploy:doxygen` generates the code reference and sends it to `/var/www/ekos_doxy/` (docs.ekosboard.com/code/).
+5. **Notes.** `CHANGELOG.md` is the text of the release and what the app shows as "What's new" (first 900 characters).
+   Lines go to `[Unreleased]` while working; before tagging, rename it `[X.Y.Z] - date`. `ci/release-notes.sh X.Y.Z`
+   prints a section; `check:version` fails when the section of the tag is missing or empty. Short, English, for users.
+   Releases are meant to come every week: the notes are written at the same time as the change, not at the tag.
+6. **Docs.** `deploy:doxygen` generates the code reference and sends it to `/var/www/ekos_doxy/` (docs.ekosboard.com/code/).
    The docs site (`ekos_docs`) has its own pipeline.
 
 Run `ci/merge-image.sh build/std /tmp/test.bin` (ESP-IDF environment active) to check the merged image of a build.

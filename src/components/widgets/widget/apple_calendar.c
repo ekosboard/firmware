@@ -11,7 +11,7 @@
 #include <string.h>
 
 /* The events of a CalDAV calendar (an Apple calendar, Nextcloud, ...): the server is asked for the calendar objects that
- * have an instance on in [now, now + days_ahead) (REPORT calendar-query, time-range; the user gives the address of the
+ * have an instance on in [now, now + days_ahead), or on the week of the week view (REPORT calendar-query, time-range; the user gives the address of the
  * calendar and an account, an app-specific password for Apple), the iCalendar texts are taken out of the multistatus answer
  * (caldav component) and read by the ical component like a feed: recurrences expanded on the board (the server returns a
  * series ONCE), time zones, moved and cancelled occurrences. What is common to the calendar widgets, the update cycle, the
@@ -69,14 +69,14 @@ static void wipe(char *p, size_t n)
         *v++ = 0;
 }
 
-static esp_err_t fetch(void *user, int64_t now, int days, char **body, int *http, int *len)
+static esp_err_t fetch(void *user, int64_t from, int64_t to, char **body, int *http, int *len)
 {
     const account_t *acc = user;
     char report[CALDAV_REPORT_BODY_MAX];
     char auth[CALDAV_AUTH_HEADER_MAX];
     esp_err_t ret = ESP_FAIL;
 
-    const int n = caldav_report_body(report, sizeof(report), now, now + (int64_t)days * 86400);
+    const int n = caldav_report_body(report, sizeof(report), from, to);
     if (n > 0 && caldav_basic_auth(acc->username, acc->password, auth, sizeof(auth)))
     {
         const http_header_t headers[] = {

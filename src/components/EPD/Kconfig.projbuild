@@ -12,4 +12,14 @@ config EPD_GDEY075T7
 
 endchoice
 
+config EPD_FULL_REFRESH_EVERY
+    int "Full refresh every N partial refreshes"
+    range 5 255
+    default 50
+    help
+        The panel is cleaned (full refresh) once the number of partial refreshes
+        since the last full one reaches this value. Every finished display
+        cycle counts one, whatever started it (scheduled update, touch, API).
+        The full refresh itself waits for the next scheduled update cycle.
+
 endmenu

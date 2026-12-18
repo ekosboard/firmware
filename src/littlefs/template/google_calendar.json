@@ -12,6 +12,7 @@
     "settings": [
         { "key": "ics_url", "type": "url", "label": "Calendar address (iCal)", "help": "Secret address in iCal format of your Google calendar, or any public .ics address", "secret": true, "required": false, "default": "" },
         { "key": "days_ahead", "type": "integer", "label": "Days ahead", "min": 1, "default": "7" },
-        { "key": "max_events", "type": "integer", "label": "Most events shown", "min": 1, "max": 32, "default": "16" }
+        { "key": "max_events", "type": "integer", "label": "Most events shown", "min": 1, "max": 32, "default": "16" },
+        { "key": "view", "type": "enum", "label": "View", "help": "List of events, or the week in a grid (the week needs a widget of at least 480x320, a smaller one keeps the list)", "options": ["list", "week"], "default": "list" }
     ]
 }

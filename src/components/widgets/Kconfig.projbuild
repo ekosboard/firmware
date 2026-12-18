@@ -32,6 +32,10 @@ menu "EKOS -- Widgets"
         bool "Enable Indoor Climate Widget"
         default y
 
+    config WIDGET_JSON_VALUE
+        bool "Enable Json Value Widget"
+        default y
+
     config WIDGET_METEO
         bool "Enable Meteo Widget"
         default y
