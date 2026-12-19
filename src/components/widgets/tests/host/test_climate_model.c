@@ -1,6 +1,8 @@
 /* Host test of climate_model.c: class limits, air band states, band positions (design SPEC 8.2, note of 2026-12-07). */
 #include "climate_model.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures, checks;
@@ -28,12 +30,17 @@ static void test_class(void)
     CHECK_INT(climate_model_class(0, 0), CLIMATE_CLASS_S);
 }
 
-static climate_view_t build(climate_state_t st, float t, float h, float p, air_level_t air, bool gas)
+static climate_view_t build_u(climate_units_t u, climate_state_t st, float t, float h, float p, air_level_t air, bool gas)
 {
     climate_view_t v;
     struct tm tm = { .tm_hour = 14, .tm_min = 5 };
-    climate_model_build(&v, st, t, h, p, true, &tm, air, gas);
+    climate_model_build(&v, st, t, h, p, u, true, &tm, air, gas);
     return v;
+}
+
+static climate_view_t build(climate_state_t st, float t, float h, float p, air_level_t air, bool gas)
+{
+    return build_u(CLIMATE_UNITS_METRIC, st, t, h, p, air, gas);
 }
 
 static void test_states(void)
@@ -190,6 +197,167 @@ static void test_top_layout(void)
     CHECK(l.press_unit_y + 22 <= 240);
 }
 
+/* ---------- the units setting (metric | imperial) ---------- */
+
+static climate_view_t imp(float t, float h, float p)
+{
+    return build_u(CLIMATE_UNITS_IMPERIAL, CLIMATE_OK, t, h, p, AIR_GOOD, true);
+}
+
+static void test_parse_units(void)
+{
+    climate_units_t u;
+    /* the two values, in any case */
+    CHECK(climate_model_parse_units("metric", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    CHECK(climate_model_parse_units("imperial", &u)); CHECK_INT(u, CLIMATE_UNITS_IMPERIAL);
+    CHECK(climate_model_parse_units("Imperial", &u)); CHECK_INT(u, CLIMATE_UNITS_IMPERIAL);
+    CHECK(climate_model_parse_units("IMPERIAL", &u)); CHECK_INT(u, CLIMATE_UNITS_IMPERIAL);
+    CHECK(climate_model_parse_units("METRIC", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    /* key absent (an instance written before the setting existed, NULL), empty, unknown: metric, and false */
+    u = CLIMATE_UNITS_IMPERIAL;
+    CHECK(!climate_model_parse_units(NULL, &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    u = CLIMATE_UNITS_IMPERIAL;
+    CHECK(!climate_model_parse_units("", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    u = CLIMATE_UNITS_IMPERIAL;
+    CHECK(!climate_model_parse_units("standard", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    u = CLIMATE_UNITS_IMPERIAL;
+    CHECK(!climate_model_parse_units("imperial ", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+    u = CLIMATE_UNITS_IMPERIAL;
+    CHECK(!climate_model_parse_units("fahrenheit", &u)); CHECK_INT(u, CLIMATE_UNITS_METRIC);
+}
+
+static void test_metric_unchanged(void)
+{
+    /* what the widget showed before the setting existed: the same text, and the same unit strings */
+    climate_view_t v = build(CLIMATE_OK, 21.5f, 48, 1013, AIR_GOOD, true);
+    CHECK_STR(v.temperature, "21.5"); CHECK_STR(v.humidity, "48"); CHECK_STR(v.pressure, "1013");
+    CHECK_STR(v.temperature_unit, "\xC2\xB0" "C"); CHECK_STR(v.pressure_unit, "hPa");
+    CHECK_STR(build(CLIMATE_OK, 85.0f, 48, 1013, AIR_GOOD, true).temperature, "85.0");
+    CHECK_STR(build(CLIMATE_OK, -40.0f, 48, 1013, AIR_GOOD, true).temperature, "-40");
+    CHECK_STR(build(CLIMATE_OK, -9.9f, 48, 1013, AIR_GOOD, true).temperature, "-9.9");
+    CHECK_STR(build(CLIMATE_OK, -9.95f, 48, 1013, AIR_GOOD, true).temperature, "-10");
+    CHECK_STR(build(CLIMATE_OK, -12.0f, 48, 1013, AIR_GOOD, true).temperature, "-12");
+    CHECK_STR(build(CLIMATE_OK, 0.0f, 48, 300, AIR_GOOD, true).pressure, "300");
+    CHECK_STR(build(CLIMATE_OK, 0.0f, 48, 1100, AIR_GOOD, true).pressure, "1100");
+    CHECK_STR(build(CLIMATE_OK, 0.0f, 48, 1013.4f, AIR_GOOD, true).pressure, "1013");
+    CHECK_STR(build(CLIMATE_OK, 0.0f, 48, 1013.6f, AIR_GOOD, true).pressure, "1014");
+}
+
+static void test_imperial_values(void)
+{
+    climate_view_t v = imp(21.5f, 48, 1013);
+    CHECK(v.valid);
+    CHECK_STR(v.temperature, "70.7");               /* 21.5 C = 70.70 F */
+    CHECK_STR(v.pressure, "29.91");                 /* 1013 hPa = 29.9139 inHg */
+    CHECK_STR(v.humidity, "48");                    /* unchanged */
+    CHECK_STR(v.temperature_unit, "\xC2\xB0" "F");
+    CHECK_STR(v.pressure_unit, "inHg");
+    CHECK_STR(v.time, "14:05");
+    CHECK_INT(v.air_state, CLIMATE_AIR_LEVEL);      /* the air band does not depend on the units */
+    CHECK_INT(v.air_filled, AIR_GOOD);
+    CHECK_STR(v.air_word, "Good");
+
+    CHECK_STR(imp(21.5f, 48, 1013.25f).pressure, "29.92");      /* standard atmosphere: 29.92 */
+    CHECK_STR(imp(20.0f, 48, 1013).temperature, "68.0");
+    CHECK_STR(imp(22.3f, 48, 1013).temperature, "72.1");        /* 72.14 */
+    CHECK_STR(imp(22.4f, 48, 1013).temperature, "72.3");        /* 72.32 */
+    CHECK_STR(imp(19.0f, 48, 1013).temperature, "66.2");
+
+    /* zero and below */
+    CHECK_STR(imp(0.0f, 48, 1013).temperature, "32.0");
+    CHECK_STR(imp(-5.0f, 48, 1013).temperature, "23.0");
+    CHECK_STR(imp(-17.7f, 48, 1013).temperature, "0.1");        /* 0.14 */
+    CHECK_STR(imp(-18.0f, 48, 1013).temperature, "-0.4");
+    CHECK_STR(imp(-20.0f, 48, 1013).temperature, "-4.0");
+    CHECK_STR(imp(-22.5f, 48, 1013).temperature, "-8.5");
+    CHECK_STR(imp(-23.0f, 48, 1013).temperature, "-9.4");
+    /* the rule of the Celsius text, on the Fahrenheit value: no decimal below -9.9 */
+    CHECK_STR(imp(-24.0f, 48, 1013).temperature, "-11");        /* -11.2 */
+    CHECK_STR(imp(-30.0f, 48, 1013).temperature, "-22");
+    CHECK_STR(imp(-23.3f, 48, 1013).temperature, "-10");        /* -9.94 */
+
+    /* bottom of the range: -40 C = -40 F, 300 hPa = 8.86 inHg (the 4 characters of "-40" and "8.86" fit like "-40" and "300") */
+    climate_view_t lo = imp(-40.0f, 0, 300);
+    CHECK(lo.valid);
+    CHECK_STR(lo.temperature, "-40"); CHECK_STR(lo.pressure, "8.86"); CHECK_STR(lo.humidity, "0");
+    /* just below the limits of the sensor: no data, in both units */
+    CHECK(!imp(-40.1f, 48, 1013).valid);
+    CHECK(!imp(21.5f, 48, 299.9f).valid);
+
+    /* top of the range: 85 C = 185 F, 1100 hPa = 32.48 inHg */
+    climate_view_t hi = imp(85.0f, 100.0f, 1100);
+    CHECK(hi.valid);
+    CHECK_STR(hi.temperature, "185"); CHECK_STR(hi.pressure, "32.48"); CHECK_STR(hi.humidity, "100");
+    CHECK(!imp(85.1f, 48, 1013).valid);                          /* 185.2 F would be a valid number, but the sensor cannot give it */
+    CHECK(!imp(21.5f, 48, 1100.1f).valid);
+    CHECK(!imp(21.5f, 100.6f, 1013).valid);
+
+    /* the decimal goes at 99.95 F so that the text stays at 4 characters: "99.9", then "100" */
+    CHECK_STR(imp(37.74f, 48, 1013).temperature, "99.9");       /* 99.93 */
+    CHECK_STR(imp(37.76f, 48, 1013).temperature, "100");        /* 99.97 */
+    CHECK_STR(imp(37.8f, 48, 1013).temperature, "100");         /* 100.04 */
+    CHECK_STR(imp(40.0f, 48, 1013).temperature, "104");
+    CHECK_STR(imp(50.0f, 48, 1013).temperature, "122");
+
+    /* the pressure rounds to 2 decimals */
+    CHECK_STR(imp(21.5f, 48, 1000.0f).pressure, "29.53");       /* 29.5300 */
+    CHECK_STR(imp(21.5f, 48, 980.0f).pressure, "28.94");        /* 28.9374 */
+    CHECK_STR(imp(21.5f, 48, 1030.0f).pressure, "30.42");       /* 30.4185 */
+    CHECK_STR(imp(21.5f, 48, 600.0f).pressure, "17.72");        /* 17.7180: one digit less than the top */
+
+    /* no data: the dashes as before, the units of the setting stay (the layout does not move) */
+    climate_view_t e = build_u(CLIMATE_UNITS_IMPERIAL, CLIMATE_SENSOR_ERROR, 0, 0, 0, AIR_NOT_READY, true);
+    CHECK(!e.valid);
+    CHECK_STR(e.temperature, CLIMATE_DASHES); CHECK_STR(e.pressure, CLIMATE_DASHES); CHECK_STR(e.humidity, CLIMATE_DASHES);
+    CHECK_STR(e.temperature_unit, "\xC2\xB0" "F"); CHECK_STR(e.pressure_unit, "inHg");
+    climate_view_t n = build_u(CLIMATE_UNITS_IMPERIAL, CLIMATE_NO_SENSOR, 0, 0, 0, AIR_NOT_READY, false);
+    CHECK(!n.valid); CHECK_STR(n.pressure_unit, "inHg");
+    climate_view_t m = build_u(CLIMATE_UNITS_METRIC, CLIMATE_NO_SENSOR, 0, 0, 0, AIR_NOT_READY, false);
+    CHECK_STR(m.temperature_unit, "\xC2\xB0" "C"); CHECK_STR(m.pressure_unit, "hPa");
+
+    /* NaN is not a reading */
+    CHECK(!imp(NAN, 48, 1013).valid);
+    CHECK(!imp(21.5f, 48, NAN).valid);
+}
+
+/* Every reading the sensor can give: the text is the exact conversion rounded as announced, and fits in
+ * 4 characters (temperature) and 5 (pressure, inHg), the widths the layout was checked with. */
+static void test_imperial_sweep(void)
+{
+    int bad = 0, count = 0;
+    for (int i = -4000; i <= 8500; i++)                         /* every 0.01 C of the plausible range */
+    {
+        float c = (float)i / 100.0f;
+        climate_view_t v = imp(c, 50, 1013);
+        double f = (double)c * 1.8 + 32.0;
+        double got = atof(v.temperature);
+        double tol = (strchr(v.temperature, '.') != NULL) ? 0.0501 : 0.5001;
+        count++;
+        if (!v.valid || fabs(got - f) > tol || strlen(v.temperature) > 4)
+        {
+            if (bad++ < 5)
+                printf("temperature %.2f C: \"%s\", exact %.4f F\n", c, v.temperature, f);
+        }
+    }
+    for (int p = 300; p <= 1100; p++)
+        for (int k = 0; k < 10; k += 3)
+        {
+            float hpa = (float)p + (float)k / 10.0f;
+            if (hpa > 1100.0f)
+                continue;
+            climate_view_t v = imp(21.5f, 50, hpa);
+            double exact = (double)hpa / 33.8638866667;
+            count++;
+            if (!v.valid || fabs(atof(v.pressure) - exact) > 0.00501 || strlen(v.pressure) > 5 || strlen(v.pressure) < 4)
+            {
+                if (bad++ < 5)
+                    printf("pressure %.1f hPa: \"%s\", exact %.5f inHg\n", hpa, v.pressure, exact);
+            }
+        }
+    CHECK_INT(bad, 0);
+    CHECK(count > 12000);
+}
+
 int main(void)
 {
     test_class();
@@ -197,6 +365,10 @@ int main(void)
     test_layout_reference();
     test_layout_bigger_boxes();
     test_top_layout();
+    test_parse_units();
+    test_metric_unchanged();
+    test_imperial_values();
+    test_imperial_sweep();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

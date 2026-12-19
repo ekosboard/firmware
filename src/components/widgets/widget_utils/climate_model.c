@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 climate_class_t climate_model_class(int width, int height)
 {
@@ -100,6 +101,24 @@ climate_top_layout_t climate_model_top_layout(climate_class_t cls)
     }
 }
 
+bool climate_model_parse_units(const char *text, climate_units_t *out)
+{
+    *out = CLIMATE_UNITS_METRIC;
+    if (text == NULL)
+        return false;
+    if (strcasecmp(text, "metric") == 0)
+        return true;
+    if (strcasecmp(text, "imperial") == 0)
+    {
+        *out = CLIMATE_UNITS_IMPERIAL;
+        return true;
+    }
+    return false;
+}
+
+/* 1 inHg = 33.8638866667 hPa (conventional mercury, 0 C) */
+#define HPA_PER_INHG    33.8638866667
+
 static bool plausible(float t, float h, float p)
 {
     if (isnan(t) || isnan(h) || isnan(p))
@@ -108,10 +127,13 @@ static bool plausible(float t, float h, float p)
 }
 
 void climate_model_build(climate_view_t *out, climate_state_t state, float temperature_c,
-                         float humidity_pct, float pressure_hpa, bool time_valid,
-                         const struct tm *local, air_level_t air, bool has_gas)
+                         float humidity_pct, float pressure_hpa, climate_units_t units,
+                         bool time_valid, const struct tm *local, air_level_t air, bool has_gas)
 {
     memset(out, 0, sizeof(*out));
+    const bool imperial = (units == CLIMATE_UNITS_IMPERIAL);
+    snprintf(out->temperature_unit, sizeof(out->temperature_unit), "%s", imperial ? CLIMATE_UNIT_TEMP_F : CLIMATE_UNIT_TEMP_C);
+    snprintf(out->pressure_unit, sizeof(out->pressure_unit), "%s", imperial ? CLIMATE_UNIT_PRESS_INHG : CLIMATE_UNIT_PRESS_HPA);
 
     /* the band: none without a gas channel; "no data" when the sensor is absent or its reading is not usable
      * (decided below with the plausibility of the reading); calibrating when the level is not reliable yet */
@@ -136,12 +158,17 @@ void climate_model_build(climate_view_t *out, climate_state_t state, float tempe
     }
 
     out->valid = true;
-    if (temperature_c < -9.9f)
-        snprintf(out->temperature, sizeof(out->temperature), "%.0f", temperature_c);
+    /* the sensor is checked above in its own units; only the text changes here */
+    const double shown = imperial ? (double)temperature_c * 1.8 + 32.0 : (double)temperature_c;
+    if (shown < -9.9 || shown >= 99.95)     /* 99.95 and up would be "100.0" (5 characters) with a decimal */
+        snprintf(out->temperature, sizeof(out->temperature), "%.0f", shown);
     else
-        snprintf(out->temperature, sizeof(out->temperature), "%.1f", temperature_c);
+        snprintf(out->temperature, sizeof(out->temperature), "%.1f", shown);
     snprintf(out->humidity, sizeof(out->humidity), "%.0f", humidity_pct);
-    snprintf(out->pressure, sizeof(out->pressure), "%.0f", pressure_hpa);
+    if (imperial)
+        snprintf(out->pressure, sizeof(out->pressure), "%.2f", (double)pressure_hpa / HPA_PER_INHG);
+    else
+        snprintf(out->pressure, sizeof(out->pressure), "%.0f", pressure_hpa);
 
     if (time_valid && local != NULL && local->tm_hour >= 0 && local->tm_hour <= 23 && local->tm_min >= 0 &&
             local->tm_min <= 59)

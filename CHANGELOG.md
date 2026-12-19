@@ -10,6 +10,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Indoor climate: a new "Units" setting shows the temperature in degrees Fahrenheit and the pressure in inHg. Metric stays the default.
 
 ## [1.1.0] - 2026-12-18
 - New option in the app: keep your widgets on the screen when you press a button to configure the board. The "Config mode" screen is not drawn and a small gear shows that the board is awake. Off by default.

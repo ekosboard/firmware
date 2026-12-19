@@ -14,6 +14,18 @@
 #define CLIMATE_DASHES      "\xE2\x80\x93\xE2\x80\x93"      /* "--" of the design: two en dashes */
 #define CLIMATE_NODATA      "No data"
 
+/* The unit setting of the widget (`units`: "metric" or "imperial"). Metric: degrees Celsius and hPa. Imperial: degrees
+ * Fahrenheit and inHg. The humidity is a percentage and the gas level a relative word: the same in both. */
+typedef enum {
+    CLIMATE_UNITS_METRIC,
+    CLIMATE_UNITS_IMPERIAL,
+} climate_units_t;
+
+#define CLIMATE_UNIT_TEMP_C     "\xC2\xB0" "C"
+#define CLIMATE_UNIT_TEMP_F     "\xC2\xB0" "F"
+#define CLIMATE_UNIT_PRESS_HPA  "hPa"
+#define CLIMATE_UNIT_PRESS_INHG "inHg"
+
 /* Layout classes of the design (SPEC 8.2): S 200x160, M 400x240, L 400x320. The air band exists in all three. */
 typedef enum {
     CLIMATE_CLASS_S,
@@ -39,9 +51,11 @@ typedef enum {
 
 typedef struct climate_view_s {
     bool    valid;              /* false: "no data" state, every value is the dashes */
-    char    temperature[8];     /* "21.5", "-12", dashes */
+    char    temperature[8];     /* "21.5", "-12", "70.7", dashes */
     char    humidity[8];        /* "48", dashes */
-    char    pressure[8];        /* "1013", dashes */
+    char    pressure[8];        /* "1013" (hPa), "29.92" (inHg), dashes */
+    char    temperature_unit[4];    /* CLIMATE_UNIT_TEMP_C or _F: set in every state, so that the layout does not move */
+    char    pressure_unit[8];       /* CLIMATE_UNIT_PRESS_HPA or _INHG */
     char    time[8];            /* "14:05" (time of the measurement), "" when the clock is not set, "No data" when not valid */
     climate_air_state_t air_state;
     int     air_filled;         /* full segments: 1 to 4 for CLIMATE_AIR_LEVEL, 0 otherwise */
@@ -76,6 +90,10 @@ typedef struct climate_top_layout_s {
 extern "C" {
 #endif
 
+    /** Reads the `units` setting: "metric" or "imperial", any case. Anything else (NULL, empty, unknown) gives metric and
+     *  false, so that an instance without the key, or with a value this firmware does not know, stays metric. */
+    bool    climate_model_parse_units(const char *text, climate_units_t *out);
+
     /** The class of a box of width x height: L from 400x320, M from 400x240, S below. No dependency on the sensor. */
     climate_class_t climate_model_class(int width, int height);
 
@@ -86,13 +104,14 @@ extern "C" {
     climate_top_layout_t climate_model_top_layout(climate_class_t cls);
 
     /**
-     * Builds what the widget shows (degrees Celsius, hPa).
+     * Builds what the widget shows. The sensor values are always degrees Celsius and hPa; `units` says what is shown.
      *
      * @param out           result, always filled.
      * @param state         what the sensor gave.
      * @param temperature_c degrees Celsius (used when state is CLIMATE_OK).
      * @param humidity_pct  relative humidity in percent.
      * @param pressure_hpa  pressure in hPa.
+     * @param units         metric (Celsius, hPa) or imperial (Fahrenheit, inHg).
      * @param time_valid    the system clock holds a real date: `local` is the time of the measurement.
      * @param local         local time of the measurement (used when time_valid).
      * @param air           the relative air level (AIR_NOT_READY when there is none or not yet).
@@ -101,12 +120,14 @@ extern "C" {
      *                      like the rest of the widget.
      *
      * A reading outside what a sensor can give (temperature -40..85, humidity 0..100, pressure 300..1100 hPa,
-     * or not a number) turns the state into CLIMATE_SENSOR_ERROR: a made-up value is never shown. The
-     * temperature has one decimal, none below -9.9 degrees; humidity and pressure are whole numbers.
+     * or not a number) turns the state into CLIMATE_SENSOR_ERROR: a made-up value is never shown; the limits are those
+     * of the sensor, so they do not depend on `units`. The temperature has one decimal, none below -9.9 degrees nor from
+     * 99.95 degrees (the text stays at 4 characters at most: "-9.9", "85.0", "99.9", "185" F); the humidity is a whole
+     * number; the pressure is a whole number in hPa and has 2 decimals in inHg.
      */
     void    climate_model_build(climate_view_t *out, climate_state_t state, float temperature_c,
-                                float humidity_pct, float pressure_hpa, bool time_valid,
-                                const struct tm *local, air_level_t air, bool has_gas);
+                                float humidity_pct, float pressure_hpa, climate_units_t units,
+                                bool time_valid, const struct tm *local, air_level_t air, bool has_gas);
 
 #ifdef __cplusplus
 }
