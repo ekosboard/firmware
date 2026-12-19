@@ -19,6 +19,7 @@
  * The events are in `storage`, room for CAL_FEED_MAX_EVENTS events given by the widget (in PSRAM: an event is 248 bytes).
  * All the functions that draw are called with the LVGL lock held, like the widget functions that call them. */
 
+#include "time_format.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -48,6 +49,7 @@ typedef struct calendar_events_s {
     uint8_t         map[CAL_FEED_MAX_EVENTS]; /* the list: the index of each event it draws */
     cal_view_t      frame;              /* the view the box is dressed for (calendar_view_set_frame) */
     const char     *message;            /* the state shown instead of the events, NULL: the events (static text) */
+    time_format_t   drawn_fmt;          /* the time format of the last render: calendar_events_resize() draws again when the setting changed */
 } calendar_events_t;
 
 typedef struct {

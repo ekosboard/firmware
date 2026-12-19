@@ -36,13 +36,13 @@ for px in 14 16 18 22 24 28; do
     fonts="$fonts $comp/../UI/font/font_C/roboto_reg_$px.c $comp/../UI/font/font_C/roboto_bold_$px.c"
 done
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -DLV_CONF_INCLUDE_SIMPLE -I"$here/render-calendar-week/shim" -I"$here/lvgl_real" -I"$lv" -I"$lv/src" -I"$comp/include" \
+    -DLV_CONF_INCLUDE_SIMPLE -I"$here/render-calendar-week/shim" -I"$here/lvgl_real" -I"$lv" -I"$lv/src" -I"$comp/include" -I"$comp/../filesystem_interface/include" \
     -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" -I"$ical/include" -I"$caldav/include" \
     "$here/render-calendar-week/harness.c" "$comp/widget/google_calendar.c" \
     "$comp/widget_utils/calendar_events.c" "$comp/widget_utils/calendar_feed.c" "$comp/widget_utils/calendar_view.c" \
     "$comp/widget_utils/calendar_week_layout.c" "$comp/widget_utils/calendar_week.c" \
     "$comp/widget_utils/widget_frame.c" "$comp/widget_utils/widget_config_list.c" \
-    "$ical/ical.c" "$ical/ical_rrule.c" "$ical/ical_zone.c" $fonts "$cache/lvgl.a" -lm -Wl,--wrap=time -o "$tmp/harness"
+    "$ical/ical.c" "$ical/ical_rrule.c" "$ical/ical_zone.c" $fonts "$cache/lvgl.a" -lm -Wl,--wrap=time "$comp/../filesystem_interface/time_format.c" -o "$tmp/harness"
 args=""
 [ -z "$out" ] || args="-o $out"
 if command -v python3 >/dev/null; then

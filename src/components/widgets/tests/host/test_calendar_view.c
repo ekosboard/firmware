@@ -3,6 +3,7 @@
  * stub of LVGL that records every call, and the recordings must be identical, call for call.
  * Built by run-view.sh. Exit status 0 = identical. */
 #include "calendar_view.h"
+#include "time_format.h"
 #include "widget/apple_calendar.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -211,6 +212,45 @@ int main(void)
     compare("message", old, neu);
     free(old);
     free(neu);
+
+    /* 6. 12 h: same calls as in 24 h except the text of the hours (the frozen drawing has no 12 h to compare with) */
+    memset(&c, 0, sizeof(c));
+    ev(&c, at(2026, 12, 7, 0, 0), at(2026, 12, 7, 0, 30), false, "Midnight");
+    ev(&c, at(2026, 12, 7, 9, 5), at(2026, 12, 7, 12, 0), false, "Morning");
+    ev(&c, at(2026, 12, 7, 23, 59), at(2026, 12, 8, 1, 0), false, "Late");
+    stub_trace_reset();
+    calendar_view_render(parent, c.event_count, get_item, &c);
+    char *h24 = dup_trace();
+    time_format_set_current(TIME_FORMAT_12H);
+    stub_trace_reset();
+    calendar_view_render(parent, c.event_count, get_item, &c);
+    char *h12 = dup_trace();
+    time_format_set_current(TIME_FORMAT_24H);
+    g_checks++;
+    if (strstr(h24, "00:00\n00:30") == NULL || strstr(h24, "23:59\n01:00") == NULL)
+    {
+        printf("FAIL: the 24 h hours are not in the trace\n%s\n", h24);
+        g_failed++;
+    }
+    static const char *const want12[] = { "12:00\xC2\xA0" "AM\n12:30\xC2\xA0" "AM", "9:05\xC2\xA0" "AM\n12:00\xC2\xA0" "PM",
+        "11:59\xC2\xA0" "PM\n1:00\xC2\xA0" "AM" };
+    for (unsigned i = 0; i < sizeof(want12) / sizeof(want12[0]); i++)
+    {
+        g_checks++;
+        if (strstr(h12, want12[i]) == NULL)
+        {
+            printf("FAIL: 12 h hours \"%s\" not in the trace\n", want12[i]);
+            g_failed++;
+        }
+    }
+    g_checks++;
+    if (strstr(h12, "23:59") != NULL || strstr(h12, "\"0:") != NULL)
+    {
+        printf("FAIL: a 24 h hour or a 0:xx is left in the 12 h trace\n");
+        g_failed++;
+    }
+    free(h24);
+    free(h12);
 
     printf("calendar view: %d comparisons, %d different\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

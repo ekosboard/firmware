@@ -1,7 +1,7 @@
 /* Host render of the real side_bar.c and side_bar_model.c on the real LVGL 9.2.2, with the board's display setup
  * (800 x 480, I1, direct render mode, no antialiasing). It draws the states of the design (SPEC 4.3 and 4.4), writes the
  * 80 x 480 strip of the bar as a P4 PBM (1 = black) and lists the areas LVGL sent to the flush callback (what the
- * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none] [time=<D>.<M>.<HH:MM>|time=none] [config] [syncfailed].
+ * e-paper driver would be given). Usage: harness <scenario> <out.pbm> [bat=<percent>|bat=none] [time=<D>.<M>.<HH:MM>|time=none] [config] [syncfailed] [12h].
  * The scenario sets the
  * data of the design for its state (SPEC 4.4); an argument replaces one of them. compare.py compares the strip with
  * the design. */
@@ -18,6 +18,7 @@
 #include "provider_manager.h"
 #include "widget_schedule.h"
 #include "side_bar_status.h"
+#include "time_format.h"
 
 #define W 800
 #define H 480
@@ -290,6 +291,8 @@ int main(int argc, char **argv)
             battery = argv[i] + 4;
         else if (!strncmp(argv[i], "time=", 5))
             when = argv[i] + 5;
+        else if (!strcmp(argv[i], "12h"))
+            time_format_set_current(TIME_FORMAT_12H);
         else if (!strcmp(argv[i], "config"))
             side_bar_status_set_config(true);
         else if (!strcmp(argv[i], "syncfailed"))

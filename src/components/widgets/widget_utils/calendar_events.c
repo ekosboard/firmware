@@ -61,6 +61,7 @@ static void get_week_item(const void *ctx, int index, cal_week_event_t *out)
 void calendar_events_render(calendar_events_t *ce, const char *message)
 {
     ce->message = message;
+    ce->drawn_fmt = time_format_current();
     const cal_view_t view = view_now(ce);
     if (view != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST)
     {
@@ -154,7 +155,10 @@ esp_err_t calendar_events_resize(widget_t *widget)
     /* The week is laid out for a size, and the view may have changed with the settings: draw again what is in memory (no network).
      * The list lays itself out and is left alone, as it always was. */
     calendar_events_t *ce = widget->child;
-    if (ce != NULL && ce->widget == widget && ce->content != NULL && (view_now(ce) != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST))
+    /* Also when the user changed the time format since the last render: the hours of the list and of the week are written in it, and
+     * the events in memory are all that is needed to write them again (no network). */
+    if (ce != NULL && ce->widget == widget && ce->content != NULL &&
+            (view_now(ce) != CAL_VIEW_LIST || ce->frame != CAL_VIEW_LIST || ce->drawn_fmt != time_format_current()))
     {
         calendar_events_render(ce, ce->message);
         /* What is in memory was read for the other view (the week reads from Monday, the list from now): ask for a new reading,

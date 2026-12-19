@@ -464,8 +464,12 @@ int calendar_week_layout(const cal_week_input_t *in, cal_week_el_t *out, int max
             struct tm tm;
             const time_t t = (time_t)ev.start;
             localtime_r(&t, &tm);
-            char hhmm[8];
-            strftime(hhmm, sizeof(hhmm), "%H:%M", &tm);
+            char hhmm[TIME_FORMAT_BUF];
+            time_format_hm(hhmm, sizeof(hhmm), tm.tm_hour, tm.tm_min, in->fmt);
+            /* 12 h: "10:30 PM" is wider than a narrow column: the compact form ("10:30p") then, never a cut label */
+            if (in->fmt == TIME_FORMAT_12H && in->measure.ink_right != NULL &&
+                    in->measure.ink_right(in->measure.ctx, c->f_time, hhmm) > cw - 2 * c->text_dx)
+                time_format_hm_compact(hhmm, sizeof(hhmm), tm.tm_hour, tm.tm_min, in->fmt);
             add_label(&sink, x + c->text_dx, cursor + c->blk_pad, cw - 2 * c->text_dx, c->lh_time, c->f_time, false, 1, NULL, hhmm);
             add_label(&sink, x + c->title_dx, cursor + c->blk_pad + c->lh_time, title_w, n2[k] * c->lh_title, c->f_title, false,
                     n2[k], title_of(&ev), NULL);

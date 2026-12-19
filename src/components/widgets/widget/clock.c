@@ -1,5 +1,6 @@
 #include "widget/clock.h"
 #include "clock_model.h"
+#include "time_format.h"
 #include "widget_align.h"
 #include "widget.h"
 #include "widget_frame.h"
@@ -23,7 +24,13 @@
  *              else in this file knows how the clock looks.
  *
  * Without a real time (the Wi-Fi was never joined since power-up) the widget shows "--:--" and
- * "Time not synced", never a made-up time. 24 h only: there is no room for AM/PM in S and M.
+ * "Time not synced", never a made-up time.
+ *
+ * 24 h or 12 h (time_format.h, the setting of the board). In 12 h the digits have no leading zero and "AM" / "PM" is a
+ * label of its own on the bottom line (the weekday line of L, the date line of M and S), flush with the right edge and
+ * on the baseline of that line (bold 32 in L, 18 in M, 22 in S; M is the tightest: "Wednesday", "31 May" and "AM" leave 11 px
+ * between the weekday and the date at 280 px, with 24 px it would be 2): beside the digits there is no room for it at the smallest box of a class (20 px left).
+ * Nothing else moves in 24 h: the label is hidden and every other position is the one of the design.
  *
  * Updates land on the minute marks of the interval (see widget_align.h and widget_schedule.c). The interval
  * is the standard setting of every widget: 5m by default, 1m at the lowest.
@@ -34,6 +41,7 @@ static const char *TAG = "WIDGET_CLOCK";
 /* ───────────────────────── DRAWING ───────────────────────── */
 
 #define RULE_H                  2
+#define AMPM_GAP                8       /* class M: between the date and the AM/PM that follows it */
 
 static void clock_set_text(lv_obj_t *label, const char *text)
 {
@@ -57,6 +65,20 @@ static void clock_place(lv_obj_t *label, const lv_font_t *font, bool from_right,
         lv_obj_align(label, LV_ALIGN_TOP_RIGHT, -x, y);
     else
         lv_obj_align(label, LV_ALIGN_TOP_LEFT, x, y);
+}
+
+/* The distance from the top of a line of this font to its baseline. */
+static int32_t clock_ascent(const lv_font_t *font)
+{
+    return font->line_height - font->base_line;
+}
+
+/* The AM/PM label: its own font, flush with the right edge (x from it), its baseline on the one of the line of
+ * ref_font whose top is ref_y. Returns its width, for the label that has to leave room for it. */
+static int32_t clock_place_ampm(lv_obj_t *label, const lv_font_t *font, int32_t x, const lv_font_t *ref_font, int32_t ref_y)
+{
+    clock_place(label, font, true, x, ref_y + clock_ascent(ref_font) - clock_ascent(font));
+    return lv_text_get_width(lv_label_get_text(label), strlen(lv_label_get_text(label)), font, 0);
 }
 
 static lv_obj_t *clock_new_label(lv_obj_t *parent)
@@ -87,6 +109,7 @@ static void clock_build(lv_obj_t *screen, widget_t *widget, clock_widget_t *chil
     child->time_label = clock_new_label(widget->lv_obj);
     child->weekday_label = clock_new_label(widget->lv_obj);
     child->date_label = clock_new_label(widget->lv_obj);
+    child->ampm_label = clock_new_label(widget->lv_obj);
 }
 
 /* Colours, class, positions, fonts and strings. Under the LVGL lock. */
@@ -106,6 +129,9 @@ static void clock_apply(widget_t *widget, clock_widget_t *child, const clock_vie
     clock_set_text(child->time_label, view->time);
     clock_set_text(child->weekday_label, view->weekday);
     clock_set_text(child->date_label, date);
+    clock_set_text(child->ampm_label, view->ampm);
+    const bool ampm = view->valid && view->ampm[0] != '\0';
+    clock_set_hidden(child->ampm_label, !ampm);
     clock_set_hidden(child->weekday_label, cls == CLOCK_CLASS_S || !view->valid);
     clock_set_hidden(child->rule, cls == CLOCK_CLASS_S);
     lv_obj_set_size(child->rule, box_w - 32, RULE_H);     /* 16 px from the left and the right edges */
@@ -115,6 +141,8 @@ static void clock_apply(widget_t *widget, clock_widget_t *child, const clock_vie
     case CLOCK_CLASS_S:
         clock_place(child->time_label, &roboto_bold_64, false, 13, 7);
         clock_place(child->date_label, &roboto_reg_22, false, 15, 79);
+        if (ampm)
+            clock_place_ampm(child->ampm_label, &roboto_bold_22, 15, &roboto_reg_22, 79);
         break;
 
     case CLOCK_CLASS_M:
@@ -122,7 +150,12 @@ static void clock_apply(widget_t *widget, clock_widget_t *child, const clock_vie
         lv_obj_align(child->rule, LV_ALIGN_TOP_LEFT, 16, 106);
         clock_place(child->weekday_label, &roboto_bold_24, false, 15, 118);
         if (view->valid)
-            clock_place(child->date_label, &roboto_reg_24, true, 15, 118);      /* stuck to the right edge */
+        {
+            int32_t date_x = 15;                                                /* stuck to the right edge */
+            if (ampm)       /* AM/PM takes the right edge, the date moves left of it */
+                date_x += clock_place_ampm(child->ampm_label, &roboto_bold_18, 15, &roboto_bold_24, 118) + AMPM_GAP;
+            clock_place(child->date_label, &roboto_reg_24, true, date_x, 118);
+        }
         else
             clock_place(child->date_label, &roboto_reg_24, false, 16, 118);
         break;
@@ -131,6 +164,8 @@ static void clock_apply(widget_t *widget, clock_widget_t *child, const clock_vie
         clock_place(child->time_label, &roboto_bold_128, false, 10, -11);
         lv_obj_align(child->rule, LV_ALIGN_TOP_LEFT, 16, 128);
         clock_place(child->weekday_label, &roboto_bold_48, false, 16, 134);
+        if (ampm)
+            clock_place_ampm(child->ampm_label, &roboto_bold_32, 16, &roboto_bold_48, 134);
         if (view->valid)
             clock_place(child->date_label, &roboto_reg_24, false, 15, 195);
         else
@@ -168,14 +203,14 @@ static esp_err_t clock_refresh(widget_t *widget, clock_widget_t *child)
     localtime_r(&shown, &local);
 
     clock_view_t view;
-    clock_model_build(&view, synced, &local);
+    clock_model_build(&view, synced, &local, time_format_current());
 
     clock_apply(widget, child, &view, block);
 
     if (!view.valid)
         ESP_LOGW(TAG, "no time yet (the clock was not set): showing \"no data\"");
     else
-        ESP_LOGI(TAG, "showing %s (style %s)", view.time, block ? "block" : "paper");
+        ESP_LOGI(TAG, "showing %s%s%s (style %s)", view.time, view.ampm[0] ? " " : "", view.ampm, block ? "block" : "paper");
 
     return view.valid ? ESP_OK : ESP_ERR_INVALID_STATE;
 }

@@ -26,7 +26,7 @@ void system_screen_nodata(lv_obj_t *scr, const char *last_hhmm)
 
     if (known)
     {
-        char last[24];
+        char last[32];
         snprintf(last, sizeof(last), "Last update %s", last_hhmm);
         draw_label(scr, "last", &roboto_bold_32, last, 84, 218, draw_text_width(&roboto_bold_32, last), 37);
         draw_label_wrap(scr, "body", &roboto_reg_24, "None of your widgets has data to show. EKOS tries again at the next refresh.", 40, 288, 700, 60);

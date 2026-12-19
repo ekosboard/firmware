@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "time_format.h"
 #include <time.h>
 
 #ifdef __cplusplus
@@ -126,8 +127,13 @@ weather_status_t weather_status_from_http(int http_status);
  * observation by more than a few minutes, no valid clock). */
 int64_t weather_data_age_s(const weather_data_t *d, time_t now);
 
-/* "14:05": the time at the place of the observation. */
-void weather_data_observed_hhmm(const weather_data_t *d, char out[6]);
+/* The time at the place of the observation (the zone of the city, `tz_offset` of the reply, not the one of the board),
+ * written as the board writes every time (time_format.h): "14:05" or "2:05 PM". "" when there is no valid data. */
+#define WEATHER_TIME_BUF    TIME_FORMAT_BUF
+void weather_data_observed_hhmm(const weather_data_t *d, time_format_t fmt, char out[WEATHER_TIME_BUF]);
+
+/* The same in the compact form of time_format.h ("2:05p" in 12 h, the same as above in 24 h), for a header too narrow for the full one. */
+void weather_data_observed_hhmm_compact(const weather_data_t *d, time_format_t fmt, char out[WEATHER_TIME_BUF]);
 
 #ifdef __cplusplus
 }

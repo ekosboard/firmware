@@ -56,9 +56,11 @@ static cal_week_el_t g_el[CAL_WEEK_MAX_EL];
 static cal_week_stats_t g_st;
 static int g_n;
 
+static time_format_t g_fmt = TIME_FORMAT_24H;       /* the format of the next run: 24 h unless a test says otherwise */
+
 static void run(const evs_t *e, int w, int h, int64_t now, int in_window)
 {
-    const cal_week_input_t in = { w, h, (time_t)now, e->n, get, e, in_window, { fake_lines, fake_width, NULL } };
+    const cal_week_input_t in = { w, h, (time_t)now, e->n, get, e, in_window, { fake_lines, fake_width, NULL }, g_fmt };
     g_n = calendar_week_layout(&in, g_el, CAL_WEEK_MAX_EL, &g_st);
 }
 
@@ -77,10 +79,42 @@ static int count_kind(int kind)
     return n;
 }
 
+/* 12 h: the time of a block is "6:00 PM" (no-break space), the compact "6:00p" when the column is too narrow for it */
+static void test_12h(void)
+{
+    static const char NBSP_PM[] = "6:00\xC2\xA0" "PM";
+    evs_t e = { .n = 0 };
+    timed(&e, at(2026, 12, 1, 18, 0), 60, "Dinner");
+    timed(&e, at(2026, 12, 2, 0, 0), 30, "Midnight");
+    timed(&e, at(2026, 12, 3, 12, 5), 30, "Noon");
+    sort(&e);
+    const int64_t now = at(2026, 12, 1, 9, 0);
+
+    g_fmt = TIME_FORMAT_24H;
+    run(&e, 704, 464, now, 0);
+    CHECK(find_label("18:00") != NULL && find_label("00:00") != NULL && find_label("12:05") != NULL);
+
+    g_fmt = TIME_FORMAT_12H;
+    run(&e, 704, 464, now, 0);                      /* L: column 96, text 82 px; "6:00 PM" = 9 bytes x 8 - 1 = 71 */
+    CHECK(find_label(NBSP_PM) != NULL);
+    CHECK(find_label("12:00\xC2\xA0" "AM") != NULL);   /* midnight, never 0:00 */
+    CHECK(find_label("12:05\xC2\xA0" "PM") != NULL);   /* noon */
+    CHECK(find_label("18:00") == NULL && find_label("0:00") == NULL);
+
+    run(&e, 480, 320, now, 0);                      /* M at its smallest: column 64, text 50 px: "6:00 PM" = 62 does not fit */
+    CHECK(find_label(NBSP_PM) == NULL);
+    CHECK(find_label("6:00p") != NULL);
+    CHECK(find_label("12:00a") != NULL && find_label("12:05p") != NULL);
+    CHECK(g_st.state == CAL_WEEK_GRID);
+
+    g_fmt = TIME_FORMAT_24H;
+}
+
 int main(void)
 {
     setenv("TZ", "Europe/Brussels", 1);
     tzset();
+    test_12h();
 
     /* ---- the view picked ---- */
     CHECK(calendar_week_pick_view("week", 704, 464) == CAL_VIEW_WEEK_L);
@@ -354,7 +388,7 @@ int main(void)
 
     /* a tiny table: overflow is reported, nothing is written past it */
     {
-        const cal_week_input_t in = { 704, 464, (time_t)NOW, e.n, get, &e, 0, { fake_lines, fake_width, NULL } };
+        const cal_week_input_t in = { 704, 464, (time_t)NOW, e.n, get, &e, 0, { fake_lines, fake_width, NULL }, TIME_FORMAT_24H };
         cal_week_stats_t st;
         const int n = calendar_week_layout(&in, g_el, 10, &st);
         CHECK(n == 10 && st.overflow);

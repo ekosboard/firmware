@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "time_format.h"
 #include <time.h>
 
 #ifdef __cplusplus
@@ -167,14 +168,15 @@ uint32_t side_bar_alert_glyph(side_bar_alert_t alert);
 
 typedef struct {
     bool        valid;          /* false: no real time (the Wi-Fi was never joined since power-up) */
-    char        time[8];        /* "14:32", "--:--" */
+    char        time[8];        /* "14:32", 12 h "2:32p" (compact: the bar is 80 px wide), "--:--" */
     char        date[12];       /* "9 NOV", "10 NOV", "--" */
 } side_bar_last_t;
 
 /* What the LAST zone shows. `local` is the time of the refresh in the local time, NULL or `synced` false when there
- * is no real time: "--:--" and "--", never a made-up time. 24 h, day without a leading zero, English month in capitals
- * (a table, so that the language of the C library does not matter). */
-void side_bar_last_state(bool synced, const struct tm *local, side_bar_last_t *out);
+ * is no real time: "--:--" and "--", never a made-up time. Time in 24 h ("14:32") or, in 12 h, in the compact form of
+ * time_format.h ("2:32p"): icon, "12:32 PM" and the gaps are 89 px, the bar is 80, "12:32p" with the icon is 71. Day
+ * without a leading zero, English month in capitals (a table, so that the language of the C library does not matter). */
+void side_bar_last_state(bool synced, const struct tm *local, time_format_t fmt, side_bar_last_t *out);
 
 /* x (in the bar) of the icon, of the time and of the date for a time `time_w` px wide and a date `date_w` px wide:
  * icon and time are centred together (731 and 752 for "14:32" on the screen), the date alone (740 for "9 NOV", 736

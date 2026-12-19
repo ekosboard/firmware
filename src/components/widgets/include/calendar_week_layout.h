@@ -19,6 +19,7 @@
  *     hatched and the column of that day gets "+N" for what was not read: a day is never shown empty without being read. */
 
 #include <stdbool.h>
+#include "time_format.h"
 #include <stdint.h>
 #include <time.h>
 
@@ -90,6 +91,8 @@ typedef struct {
     int                 in_window;          /* occurrences the reader found in the week before its cut: > count when it stopped at
                                              * its cap; 0 or <= count: nothing was cut */
     cal_week_measure_t  measure;
+    time_format_t       fmt;                /* how the time of a block is written; 0 = TIME_FORMAT_24H, what a caller that
+                                             * does not know about the setting gets */
 } cal_week_input_t;
 
 typedef enum {

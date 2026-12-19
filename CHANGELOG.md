@@ -11,6 +11,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 
 ## [Unreleased]
 - Indoor climate: a new "Units" setting shows the temperature in degrees Fahrenheit and the pressure in inHg. Metric stays the default.
+- New option in the app: show the time as 12-hour (2:05 PM) or 24-hour (14:05) on the whole board: clock, calendars, weather, side bar. 24-hour by default. HTTP API 0.9.0: a new setting for it (older firmware does not have it, the app then hides it).
 
 ## [1.1.0] - 2026-12-18
 - New option in the app: keep your widgets on the screen when you press a button to configure the board. The "Config mode" screen is not drawn and a small gear shows that the board is awake. Off by default.

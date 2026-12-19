@@ -7,6 +7,7 @@
  * change without touching the logic, and this file is checked on the host.
  */
 
+#include "time_format.h"
 #include <stdbool.h>
 #include <time.h>
 
@@ -26,7 +27,8 @@ typedef enum {
 
 typedef struct clock_view_s {
     bool    valid;              /* false: no time to show (the clock was never set), "no data" state */
-    char    time[8];            /* "14:05", or "--:--" when not valid */
+    char    time[TIME_FORMAT_BUF];  /* 24h "14:05", 12h "2:05" (AM/PM apart, in `ampm`), or "--:--" when not valid */
+    char    ampm[4];            /* 12h: "AM" or "PM", drawn apart from the digits; "" in 24h and when not valid */
     char    weekday[16];        /* "Wednesday", empty when not valid */
     char    date_s[24];         /* class S: "Wed 3 Dec", or CLOCK_NODATA_DATE */
     char    date_m[24];         /* class M: "3 Dec", or CLOCK_NODATA_DATE */
@@ -51,13 +53,14 @@ extern "C" {
     bool    clock_model_parse_style(const char *value, bool *block);
 
     /**
-     * Builds what the clock shows (24 h, no seconds).
+     * Builds what the clock shows (no seconds), in 24 h or 12 h (the digits without leading zero, AM/PM apart).
      *
      * @param out    result, always filled.
      * @param synced the system clock holds a real date. false gives the "no data" state, never a time.
      * @param local  the local time to show (the caller adds the time the refresh takes, see widget_align.h).
+     * @param fmt    how to write the time (time_format_current() on the board).
      */
-    void    clock_model_build(clock_view_t *out, bool synced, const struct tm *local);
+    void    clock_model_build(clock_view_t *out, bool synced, const struct tm *local, time_format_t fmt);
 
 #ifdef __cplusplus
 }

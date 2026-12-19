@@ -522,7 +522,7 @@ int64_t weather_data_age_s(const weather_data_t *d, time_t now)
     return age < 0 ? 0 : age;
 }
 
-void weather_data_observed_hhmm(const weather_data_t *d, char out[6])
+static void observed(const weather_data_t *d, time_format_t fmt, bool compact, char out[WEATHER_TIME_BUF])
 {
     out[0] = '\0';
     if (d == NULL || !d->valid)
@@ -531,5 +531,18 @@ void weather_data_observed_hhmm(const weather_data_t *d, char out[6])
     struct tm tm;
     if (gmtime_r(&t, &tm) == NULL)
         return;
-    snprintf(out, 6, "%02d:%02d", tm.tm_hour, tm.tm_min);
+    if (compact)
+        time_format_hm_compact(out, WEATHER_TIME_BUF, tm.tm_hour, tm.tm_min, fmt);
+    else
+        time_format_hm(out, WEATHER_TIME_BUF, tm.tm_hour, tm.tm_min, fmt);
+}
+
+void weather_data_observed_hhmm(const weather_data_t *d, time_format_t fmt, char out[WEATHER_TIME_BUF])
+{
+    observed(d, fmt, false, out);
+}
+
+void weather_data_observed_hhmm_compact(const weather_data_t *d, time_format_t fmt, char out[WEATHER_TIME_BUF])
+{
+    observed(d, fmt, true, out);
 }

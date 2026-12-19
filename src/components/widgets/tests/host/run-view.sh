@@ -9,6 +9,6 @@ comp=$here/../..
 out=${TMPDIR:-/tmp}/test_calendar_view.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -O1 -g -fsanitize=address,undefined \
-    -I"$here/lvgl_stub" -I"$here/reference/include" -I"$here" -I"$comp/include" \
-    "$here/test_calendar_view.c" "$here/stub_lvgl.c" "$comp/widget_utils/calendar_view.c" -o "$out"
+    -I"$here/lvgl_stub" -I"$here/reference/include" -I"$here" -I"$comp/include" -I"$comp/../filesystem_interface/include" \
+    "$here/test_calendar_view.c" "$here/stub_lvgl.c" "$comp/widget_utils/calendar_view.c" "$comp/../filesystem_interface/time_format.c" -o "$out"
 "$out"

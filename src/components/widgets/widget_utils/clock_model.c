@@ -33,7 +33,7 @@ bool clock_model_parse_style(const char *value, bool *block)
     return false;
 }
 
-void clock_model_build(clock_view_t *out, bool synced, const struct tm *local)
+void clock_model_build(clock_view_t *out, bool synced, const struct tm *local, time_format_t fmt)
 {
     memset(out, 0, sizeof(*out));
 
@@ -52,7 +52,7 @@ void clock_model_build(clock_view_t *out, bool synced, const struct tm *local)
 
     out->valid = true;
 
-    snprintf(out->time, sizeof(out->time), "%02d:%02d", local->tm_hour, local->tm_min);
+    time_format_hm_parts(out->time, sizeof(out->time), out->ampm, sizeof(out->ampm), local->tm_hour, local->tm_min, fmt);
     snprintf(out->weekday, sizeof(out->weekday), "%s", WEEKDAYS[local->tm_wday]);
     snprintf(out->date_s, sizeof(out->date_s), "%.3s %d %.3s", WEEKDAYS[local->tm_wday], local->tm_mday,
             MONTHS[local->tm_mon]);
