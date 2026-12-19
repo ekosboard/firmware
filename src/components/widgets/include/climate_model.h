@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <time.h>
 #include "air_quality.h"
+#include "time_format.h"
 
 #define CLIMATE_DASHES      "\xE2\x80\x93\xE2\x80\x93"      /* "--" of the design: two en dashes */
 #define CLIMATE_NODATA      "No data"
@@ -56,7 +57,8 @@ typedef struct climate_view_s {
     char    pressure[8];        /* "1013" (hPa), "29.92" (inHg), dashes */
     char    temperature_unit[4];    /* CLIMATE_UNIT_TEMP_C or _F: set in every state, so that the layout does not move */
     char    pressure_unit[8];       /* CLIMATE_UNIT_PRESS_HPA or _INHG */
-    char    time[8];            /* "14:05" (time of the measurement), "" when the clock is not set, "No data" when not valid */
+    char    time[TIME_FORMAT_BUF];          /* "14:05" or "2:05 PM" (time of the measurement), "" when the clock is not set, "No data" when not valid */
+    char    time_compact[TIME_FORMAT_BUF];  /* the same in the compact form ("2:05p"; as `time` in 24 h and in the other states): for a corner too narrow */
     climate_air_state_t air_state;
     int     air_filled;         /* full segments: 1 to 4 for CLIMATE_AIR_LEVEL, 0 otherwise */
     char    air_word[12];       /* "Poor" ... "Excellent", "Calibrating", dashes (no data) */
@@ -114,6 +116,8 @@ extern "C" {
      * @param units         metric (Celsius, hPa) or imperial (Fahrenheit, inHg).
      * @param time_valid    the system clock holds a real date: `local` is the time of the measurement.
      * @param local         local time of the measurement (used when time_valid).
+     * @param fmt           how the time of the measurement is written: "14:05" (24 h) or "2:05 PM" (12 h); `time_compact`
+     *                      holds "2:05p" in 12 h, for a corner too narrow for the full form.
      * @param air           the relative air level (AIR_NOT_READY when there is none or not yet).
      * @param has_gas       the sensor has a gas channel. Without one the band is not drawn (air_state NONE),
      *                      except when no sensor answers at all (CLIMATE_NO_SENSOR): the band then shows "no data"
@@ -127,7 +131,7 @@ extern "C" {
      */
     void    climate_model_build(climate_view_t *out, climate_state_t state, float temperature_c,
                                 float humidity_pct, float pressure_hpa, climate_units_t units,
-                                bool time_valid, const struct tm *local, air_level_t air, bool has_gas);
+                                bool time_valid, const struct tm *local, time_format_t fmt, air_level_t air, bool has_gas);
 
 #ifdef __cplusplus
 }

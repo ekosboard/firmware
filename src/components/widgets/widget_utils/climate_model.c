@@ -128,7 +128,7 @@ static bool plausible(float t, float h, float p)
 
 void climate_model_build(climate_view_t *out, climate_state_t state, float temperature_c,
                          float humidity_pct, float pressure_hpa, climate_units_t units,
-                         bool time_valid, const struct tm *local, air_level_t air, bool has_gas)
+                         bool time_valid, const struct tm *local, time_format_t fmt, air_level_t air, bool has_gas)
 {
     memset(out, 0, sizeof(*out));
     const bool imperial = (units == CLIMATE_UNITS_IMPERIAL);
@@ -148,6 +148,7 @@ void climate_model_build(climate_view_t *out, climate_state_t state, float tempe
         snprintf(out->humidity, sizeof(out->humidity), "%s", CLIMATE_DASHES);
         snprintf(out->pressure, sizeof(out->pressure), "%s", CLIMATE_DASHES);
         snprintf(out->time, sizeof(out->time), "%s", CLIMATE_NODATA);
+        snprintf(out->time_compact, sizeof(out->time_compact), "%s", CLIMATE_NODATA);
         if (band)
         {
             out->air_state = CLIMATE_AIR_NODATA;
@@ -170,9 +171,12 @@ void climate_model_build(climate_view_t *out, climate_state_t state, float tempe
     else
         snprintf(out->pressure, sizeof(out->pressure), "%.0f", pressure_hpa);
 
-    if (time_valid && local != NULL && local->tm_hour >= 0 && local->tm_hour <= 23 && local->tm_min >= 0 &&
-            local->tm_min <= 59)
-        snprintf(out->time, sizeof(out->time), "%02d:%02d", local->tm_hour, local->tm_min);
+    /* out of range or no clock: both texts stay empty (time_format_hm() writes "" and returns false) */
+    if (time_valid && local != NULL)
+    {
+        time_format_hm(out->time, sizeof(out->time), local->tm_hour, local->tm_min, fmt);
+        time_format_hm_compact(out->time_compact, sizeof(out->time_compact), local->tm_hour, local->tm_min, fmt);
+    }
 
     if (!band)
         return;

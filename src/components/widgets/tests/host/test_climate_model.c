@@ -34,7 +34,7 @@ static climate_view_t build_u(climate_units_t u, climate_state_t st, float t, fl
 {
     climate_view_t v;
     struct tm tm = { .tm_hour = 14, .tm_min = 5 };
-    climate_model_build(&v, st, t, h, p, u, true, &tm, air, gas);
+    climate_model_build(&v, st, t, h, p, u, true, &tm, TIME_FORMAT_24H, air, gas);
     return v;
 }
 
@@ -243,6 +243,69 @@ static void test_metric_unchanged(void)
     CHECK_STR(build(CLIMATE_OK, 0.0f, 48, 1013.6f, AIR_GOOD, true).pressure, "1014");
 }
 
+/* the time of the corner follows the time format; the 24 h text is the one it always was */
+static climate_view_t at(int hour, int minute, bool valid_clock, time_format_t fmt, climate_state_t st)
+{
+    climate_view_t v;
+    struct tm tm = { .tm_hour = hour, .tm_min = minute };
+    climate_model_build(&v, st, 21.5f, 48, 1013, CLIMATE_UNITS_METRIC, valid_clock, &tm, fmt, AIR_GOOD, true);
+    return v;
+}
+
+static void test_time_format(void)
+{
+    climate_view_t v = at(14, 5, true, TIME_FORMAT_24H, CLIMATE_OK);
+    CHECK_STR(v.time, "14:05");
+    CHECK_STR(v.time_compact, "14:05");                 /* 24 h: nothing to shorten */
+    v = at(0, 0, true, TIME_FORMAT_24H, CLIMATE_OK);
+    CHECK_STR(v.time, "00:00");
+    v = at(9, 5, true, TIME_FORMAT_24H, CLIMATE_OK);
+    CHECK_STR(v.time, "09:05");
+
+    v = at(14, 5, true, TIME_FORMAT_12H, CLIMATE_OK);
+    CHECK_STR(v.time, "2:05\xC2\xA0" "PM");
+    CHECK_STR(v.time_compact, "2:05p");
+    v = at(0, 0, true, TIME_FORMAT_12H, CLIMATE_OK);
+    CHECK_STR(v.time, "12:00\xC2\xA0" "AM");
+    CHECK_STR(v.time_compact, "12:00a");
+    v = at(9, 5, true, TIME_FORMAT_12H, CLIMATE_OK);
+    CHECK_STR(v.time, "9:05\xC2\xA0" "AM");
+    v = at(12, 0, true, TIME_FORMAT_12H, CLIMATE_OK);
+    CHECK_STR(v.time, "12:00\xC2\xA0" "PM");
+    CHECK_STR(v.time_compact, "12:00p");
+    v = at(23, 59, true, TIME_FORMAT_12H, CLIMATE_OK);
+    CHECK_STR(v.time, "11:59\xC2\xA0" "PM");
+
+    /* no clock, a time out of range: nothing is shown, never a made-up time (any format) */
+    for (int f = 0; f < 2; f++)
+    {
+        v = at(14, 5, false, (time_format_t)f, CLIMATE_OK);
+        CHECK_STR(v.time, "");
+        CHECK_STR(v.time_compact, "");
+        v = at(24, 0, true, (time_format_t)f, CLIMATE_OK);
+        CHECK_STR(v.time, "");
+        v = at(10, 60, true, (time_format_t)f, CLIMATE_OK);
+        CHECK_STR(v.time, "");
+        v = at(-1, 0, true, (time_format_t)f, CLIMATE_OK);
+        CHECK_STR(v.time, "");
+
+        /* no reading: "No data" in the corner whatever the format */
+        v = at(14, 5, true, (time_format_t)f, CLIMATE_NO_SENSOR);
+        CHECK_STR(v.time, CLIMATE_NODATA);
+        CHECK_STR(v.time_compact, CLIMATE_NODATA);
+    }
+
+    /* every minute of the day: the text fits the buffer, 12 h never says hour 0 nor an hour above 12 */
+    for (int h = 0; h < 24; h++)
+        for (int m = 0; m < 60; m++)
+        {
+            v = at(h, m, true, TIME_FORMAT_12H, CLIMATE_OK);
+            int hh = atoi(v.time);
+            CHECK(hh >= 1 && hh <= 12);
+            CHECK(strlen(v.time) <= 9 && strlen(v.time_compact) <= 6);
+        }
+}
+
 static void test_imperial_values(void)
 {
     climate_view_t v = imp(21.5f, 48, 1013);
@@ -367,6 +430,7 @@ int main(void)
     test_top_layout();
     test_parse_units();
     test_metric_unchanged();
+    test_time_format();
     test_imperial_values();
     test_imperial_sweep();
     printf("%d checks, %d failures\n", checks, failures);

@@ -7,5 +7,5 @@ comp=$here/../..
 out=${TMPDIR:-/tmp}/test_climate_model.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -I"$comp/include" "$here/test_climate_model.c" "$comp/widget_utils/climate_model.c" "$comp/widget_utils/air_quality.c" -lm -o "$out"
+    -I"$comp/include" -I"$comp/../filesystem_interface/include" "$here/test_climate_model.c" "$comp/widget_utils/climate_model.c" "$comp/widget_utils/air_quality.c" "$comp/../filesystem_interface/time_format.c" -lm -o "$out"
 "$out"

@@ -19,6 +19,9 @@
 #include "provider_manager.h"
 #include "widget_schedule.h"
 #include "nvs.h"
+#ifndef BASELINE
+#include "time_format.h"
+#endif
 
 #define W 800
 #define H 480
@@ -99,7 +102,8 @@ esp_err_t provider_data_get_float(const provider_data_t *d, const char *key, flo
     return ESP_ERR_NOT_FOUND;
 }
 bool widget_schedule_time_is_synced(void) { return true; }
-time_t widget_schedule_display_time(void) { return 1766000000; }       /* a fixed time, UTC */
+static time_t g_time = 1766000000;     /* a fixed time, UTC (19:33); the 12 h scenario sets others */
+time_t widget_schedule_display_time(void) { return g_time; }
 esp_err_t nvs_open(const char *ns, nvs_open_mode_t m, nvs_handle_t *h) { (void)ns; (void)m; (void)h; return ESP_FAIL; }
 esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *o, size_t *l) { (void)h; (void)k; (void)o; (void)l; return ESP_FAIL; }
 esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *v, size_t l) { (void)h; (void)k; (void)v; (void)l; return ESP_FAIL; }
@@ -407,6 +411,99 @@ static void scenario_layout(void)
     CHECK(pairs == (int)(N_SIZES * N_READINGS));
 }
 
+#ifndef BASELINE
+/* The time format (API 0.9.0): in 24 h the corner is what it was (the render is compared with the widget of the commit before the
+ * setting by run-indoor-climate.sh); in 12 h the time stays inside the box, clear of the title and of what 24 h did not touch, in both
+ * units, at every size and for the widest times. The compact form ("7:33p") is chosen where "7:33 PM" does not fit between the
+ * title and the right edge: the table says where. */
+static void set_clock(int hour, int minute)
+{
+    g_time = (g_time - g_time % 86400) + hour * 3600 + minute * 60;
+}
+
+static const ink_t *find_time(const inks_t *r)
+{
+    for (int i = 0; i < r->n; i++)
+        if (strchr(r->o[i].text, ':') != NULL)
+            return &r->o[i];
+    return NULL;
+}
+
+static void scenario_time_format(void)
+{
+    static const int TIMES[][2] = { {0, 0}, {10, 8}, {12, 0}, {19, 33}, {23, 59}, {9, 5}, {14, 5} };
+    static const char *const UNITS[] = { "metric", "imperial" };
+    int cases = 0;
+
+    /* the texts */
+    inks_t ink;
+    time_format_set_current(TIME_FORMAT_24H);
+    set_clock(14, 5);
+    run_case(&READINGS[0], &SIZES[3], "metric", &ink, "f24");
+    CHECK(find(&ink, "14:05") != NULL);
+    time_format_set_current(TIME_FORMAT_12H);
+    run_case(&READINGS[0], &SIZES[3], "metric", &ink, "f12");
+    CHECK(find(&ink, "2:05\xC2\xA0" "PM") != NULL);                 /* M, 400 px: the full form */
+    run_case(&READINGS[0], &SIZES[0], "metric", &ink, "f12");
+    CHECK(find(&ink, "2:05p") != NULL);                             /* S, 200 px: the compact form */
+    time_format_set_current(TIME_FORMAT_24H);
+    CHECK(widget_indoor_climate_update_data() == ESP_OK);          /* the next update takes the new format, no new draw */
+    measure(&ink);
+    CHECK(find(&ink, "14:05") != NULL);
+    time_format_set_current(TIME_FORMAT_12H);
+    CHECK(widget_indoor_climate_update_data() == ESP_OK);
+    measure(&ink);
+    CHECK(find(&ink, "2:05p") != NULL);
+
+    for (size_t si = 0; si < N_SIZES; si++)
+    {
+        int least_gap = 1 << 20;
+        const char *form = "full";
+        for (size_t ri = 0; ri < N_READINGS; ri++)
+            for (int u = 0; u < 2; u++)
+                for (size_t ti = 0; ti < sizeof TIMES / sizeof TIMES[0]; ti++)
+                {
+                    const size_t_ *sz = &SIZES[si];
+                    const reading_t *r = &READINGS[ri];
+                    inks_t a, b;
+                    set_clock(TIMES[ti][0], TIMES[ti][1]);
+                    time_format_set_current(TIME_FORMAT_24H);
+                    run_case(r, sz, UNITS[u], &a, "g24");
+                    time_format_set_current(TIME_FORMAT_12H);
+                    run_case(r, sz, UNITS[u], &b, "g12");
+                    bool frame = !(sz->w >= 480 && sz->h >= 320);
+                    int clear = frame ? 8 : 0;
+                    CHECK(b.right < sz->w - clear);
+                    CHECK(b.bottom < sz->h - clear);
+                    CHECK(a.n == b.n);
+                    for (int i = 0; i < a.n && i < b.n; i++)
+                        for (int j = i + 1; j < b.n; j++)
+                            if (overlap(&b.o[i], &b.o[j]) && !overlap(&a.o[i], &a.o[j]))
+                            {
+                                printf("  %s %s %s %02d:%02d: \"%s\" and \"%s\" touch in 12 h only\n", sz->name, r->name, UNITS[u],
+                                       TIMES[ti][0], TIMES[ti][1], b.o[i].text, b.o[j].text);
+                                CHECK(0);
+                            }
+                    const ink_t *t = find_time(&b), *title = find(&b, "INDOOR");
+                    CHECK(t != NULL && title != NULL);
+                    if (t && title)
+                    {
+                        int gap = t->x0 - title->x1 - 1;
+                        if (gap < least_gap)
+                            least_gap = gap;
+                        CHECK(gap >= 8);                    /* the title and the time are never glued */
+                        if (strstr(t->text, "M") == NULL)
+                            form = "compact";
+                    }
+                    cases++;
+                }
+        printf("  %-10s 12 h: %-7s form, least gap title-time %d px\n", SIZES[si].name, form, least_gap);
+    }
+    CHECK(cases == (int)(N_SIZES * N_READINGS * 2 * (sizeof TIMES / sizeof TIMES[0])));
+    time_format_set_current(TIME_FORMAT_24H);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     g_out = argc > 1 ? argv[1] : NULL;
@@ -425,6 +522,9 @@ int main(int argc, char **argv)
 
     scenario_texts();
     scenario_layout();
+#ifndef BASELINE
+    scenario_time_format();
+#endif
     printf("indoor_climate widget: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

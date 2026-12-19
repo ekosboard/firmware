@@ -1,5 +1,6 @@
 #include "widget/indoor_climate.h"
 #include "climate_model.h"
+#include "time_format.h"
 #include "air_quality.h"
 #include "data_provider.h"
 #include "provider_manager.h"
@@ -52,6 +53,8 @@ static const bool SOURCE_HAS_GAS[] = { true, true, false };
 
 #define RIGHT_INSET             16      /* the time of the measurement */
 #define RIGHT_INSET_NODATA      14      /* "No data" in its place (design: x 323, width 63) */
+#define TITLE_X                 47      /* "INDOOR" */
+#define TIME_GAP                12      /* the least room between the title and the time of the corner */
 
 static void ic_set_text(lv_obj_t *label, const char *text)
 {
@@ -149,7 +152,7 @@ static void ic_build(lv_obj_t *screen, widget_t *widget, indoor_climate_t *c)
 
     c->title = ic_new_label(widget->lv_obj);
     lv_label_set_text(c->title, "INDOOR");
-    ic_place(c->title, &roboto_bold_18, false, 47, 15);
+    ic_place(c->title, &roboto_bold_18, false, TITLE_X, 15);
 
     c->rule = ic_new_bar(widget->lv_obj);
     c->updated = ic_new_label(widget->lv_obj);
@@ -257,7 +260,17 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
     lv_obj_align(c->rule, LV_ALIGN_TOP_LEFT, 16, 44);
 
     /* corner: the time of the measurement, "No data" instead when there is no reading (class S: below) */
-    ic_set_text(c->updated, v->time);
+    /* the full time ("2:05 PM") when it fits between the title and the right edge, else the compact one ("2:05p"); the 24 h
+     * text is the same in both, so nothing moves for a board that never changed the format */
+    const char *time = v->time;
+    if (v->valid && strcmp(v->time, v->time_compact) != 0)
+    {
+        const int32_t room = widget->width - RIGHT_INSET - TITLE_X - TIME_GAP -
+                             (int32_t)lv_text_get_width("INDOOR", 6, &roboto_bold_18, 0);
+        if ((int32_t)lv_text_get_width(v->time, (uint32_t)strlen(v->time), &roboto_reg_18, 0) > room)
+            time = v->time_compact;
+    }
+    ic_set_text(c->updated, time);
     ic_place(c->updated, &roboto_reg_18, true, v->valid ? RIGHT_INSET : RIGHT_INSET_NODATA, 15);
     ic_set_hidden(c->updated, v->time[0] == '\0' || (!big && !v->valid));
 
@@ -480,7 +493,7 @@ static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
     localtime_r(&shown, &local);
 
     climate_view_t view;
-    climate_model_build(&view, state, t, h, p, ic_read_units(widget), time_valid, &local, air, has_gas);
+    climate_model_build(&view, state, t, h, p, ic_read_units(widget), time_valid, &local, time_format_current(), air, has_gas);
 
     ic_apply(widget, c, &view);
 
