@@ -505,6 +505,48 @@ the confirmation screens now use). *seen* = observed on the board, *read* = only
   (`simple_date` on screen 0, active screen 1) panics at the first update cycle (`widget_date_update`, `simple_date.c:126`,
   `child` NULL), like the erase-undrawn-widget panic of "Known issues".
 
+## Wi-Fi rejoin during the configuration window (fw#72)
+
+On `fix/wifi-rejoin` (from `dev` `77c79da`), API unchanged. *read* = in the code, *host* = host test, *seen* = on a board. Nothing here was
+*seen* yet: the board test is the procedure written in the change's `PLAN.md`; replace this paragraph with what it showed.
+
+- **Cause (read, `components/wifi/event.c`).** The `STA_DISCONNECTED` handler gives a lost link `WIFI_STA_MAX_RETRY` = 5 retries (5 scans after a
+  loss, 6 at a boot, where `STA_START` makes the first), then records the failure (`wifi_link_attempt_failed()`, `WIFI_STA_FAIL_BIT`, `s_retry_num`
+  back to 0) and stops. Nothing called `esp_wifi_connect()` again: the config window (`DEFAULT_TIMEOUT_MS`, an hour) has no Wi-Fi code, `CONFIG_EXIT`
+  tries once through `wifi_stop_ap()`, and the power manager and the update manager only run after it. A board that lost its router in a window
+  stayed off the network until the window ended or the board restarted. The hypothesis of the issue held. `WIFI_STA_CONNECTED_BIT` is not
+  cleared by a disconnection (read): it stays set after the loss, until an attempt starts and clears it.
+- **Rule** (`wifi_rejoin_policy.c`, pure C; `wifi_rejoin.c`, timer and attempt). While the window is open (`wifi_rejoin_config_window(true)` in
+  `CONFIG_BEGIN`, `CONFIG_BEGIN_ISR` after the access-point decision, `CONFIG_BEGIN_POST_UPDATE`; `false` first in `CONFIG_EXIT`), a station that gave up
+  (`event.c` failure branch, and the 40 s watchdog of `wifi_link.c`) arms an `esp_timer`: first round 30 s after the failure, then 60 s, then every
+  120 s (`WIFI_REJOIN_FIRST_MS`, `WIFI_REJOIN_MAX_MS`) until it is joined or the window closes. A round is ONE `esp_wifi_connect()` on the network the
+  driver holds (`wifi_event_single_attempt()` uses up the handler's retry budget, so a failed scan is recorded at once: about 2.4 s of radio per round,
+  not 6 scans). The attempt clears both bits, calls `wifi_link_attempt_begin()`, and ends through the existing handler (`GOT_IP`, or the failure branch).
+  No round (the timer waits, or stops) while: the setup access point is open or the station is on hold (`wifi_ap_is_open()`,
+  `wifi_event_sta_is_held()`: the access point stays as it was, slice 2), an attempt is running, a network switch is in progress, or the station is
+  linked and waits for an address (lwIP's DHCP client goes on by itself: not forced). Outside a window nothing is armed, so a sleeping board is not
+  woken, and a timer wake stays one attempt per cycle. `clean_stop_wifi()` disarms. `GET /wifi/status` shows `connecting` during a round, then `failed`.
+  A wrong stored password is tried the same way (an authentication failure is no reason to stop: a router that just started gives one too).
+- **Host tests**: `sh src/components/wifi/tests/host/run.sh` (`-v` prints the timeline), gcc, ASan + UBSan. (1) The real policy against a MODEL of
+  the handler and the driver (not the firmware): the router off 10 minutes during a window (rounds at +30, +60, then every 120 s, back 110 s after
+  the router; the control without the change never comes back), the window that closes, the access point open (hold or not), a window that opens on
+  a lost link, a blip shorter than the retries, linked without an address, a switch in progress, flapping (the backoff starts again), a stray
+  timer: 126 checks. (2) The real `wifi_rejoin.c` and policy with ESP-IDF replaced by `tests/host/shim/` and stubs (a virtual `esp_timer`): the
+  order of the calls of a round (single-attempt budget, bits, `wifi_link_attempt_begin()`, `esp_wifi_connect()`), what starts and stops the timer, no
+  call to the radio when no round is wanted: 40 checks. 13 mutations of the policy and 12 of the glue are each caught. The shim `wifi.h` repeats the
+  signatures the glue uses; the real header is checked by the firmware build.
+- **Built** on 2026-12-19 (IDF 6.0.1, fresh build dirs `rejoin-gt911` and `rejoin-std`, the standard one with `sdkconfig` alone): both compile, 18 distinct
+  warnings each (the base, none in the files of the change), `ekos.bin` 2 974 240 bytes (0x2d6220, GT911, 52.7% of the 6 MB slot free) and 2 954 368 bytes
+  (0x2d1480, standard, 53.0%); `src/sdkconfig` is not rewritten.
+- **Read, not seen**: the HTTP server is not restarted by a rejoin and keeps its sockets (`esp_http_server` binds `INADDR_ANY`, `httpd_main.c:373`);
+  mDNS switches its station interface off at `STA_DISCONNECTED` and back on at `IP_EVENT_STA_GOT_IP` (`espressif__mdns/mdns_netif.c:220-262`), so `ekos.local`
+  should answer again after a rejoin.
+- **Not checked**: everything on a board. In particular that `esp_wifi_connect()` right after a router comes back joins (a router that just started may
+  refuse the first rounds: the next one is 2 minutes away at most), the address the router gives back (the "Config mode" screen is not redrawn: it shows
+  the address of the session start; widget data are not fetched after a rejoin, the update manager only runs at the end of the window), the standard
+  variant on a board, the energy of an hour of rounds (about 2.4 s of scan every 2 minutes at the cap), and a rejoin with `esp_wifi_connect()` failing
+  with something other than `ESP_ERR_WIFI_CONN` (host only).
+
 ## Commits
 
 Conventional Commits, in English: `type(scope): imperative subject`, lowercase, about 100
