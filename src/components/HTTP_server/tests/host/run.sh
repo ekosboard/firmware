@@ -1,5 +1,6 @@
 #!/bin/sh
-# Host test of the body of POST /api/system/config/session (cfg_session_body.c with config_session.c; no ESP-IDF, only
+# Host tests of the bodies of POST /api/system/config/session and /time-format (cfg_*_body.c with config_session.c and
+# time_format.c; no ESP-IDF, only
 # cJSON). From anywhere: sh run.sh. Needs gcc (or cc) and cJSON.c: the managed component of the build
 # (src/managed_components/espressif__cjson/cJSON, there once the project was configured), the copy of the IDF component
 # manager cache, or CJSON_DIR. Exit status 0 = every check passed.
@@ -16,8 +17,12 @@ if [ ! -f "$cj/cJSON.c" ]; then
     exit 2
 fi
 out=${TMPDIR:-/tmp}/test_cfg_session_body.$$
-trap 'rm -f "$out"' EXIT
+trap 'rm -f "$out" "$out.tf"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$http/api/system/config" -I"$fs/include" -I"$cj" "$here/test_cfg_session_body.c" \
     "$http/api/system/config/cfg_session_body.c" "$fs/config_session.c" "$cj/cJSON.c" -lm -o "$out"
 "$out"
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
+    -I"$http/api/system/config" -I"$fs/include" -I"$cj" "$here/test_cfg_time_format_body.c" \
+    "$http/api/system/config/cfg_time_format_body.c" "$fs/time_format.c" "$cj/cJSON.c" -lm -o "$out.tf"
+"$out.tf"

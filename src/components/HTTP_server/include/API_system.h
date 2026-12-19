@@ -35,6 +35,8 @@ extern "C" {
     esp_err_t       timezone_post_handler(httpd_req_t *req);
     esp_err_t       config_session_get_handler(httpd_req_t *req);
     esp_err_t       config_session_post_handler(httpd_req_t *req);
+    esp_err_t       time_format_get_handler(httpd_req_t *req);
+    esp_err_t       time_format_post_handler(httpd_req_t *req);
     esp_err_t       reboot_post_handler(httpd_req_t *req);
     esp_err_t       auth_get_handler(httpd_req_t *req);
     esp_err_t       auth_post_handler(httpd_req_t *req);

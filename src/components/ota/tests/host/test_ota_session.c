@@ -140,7 +140,7 @@ static void test_auth_rule(void)
         "/api/system/ota/info", "/api/system/ota/start", "/api/system/ota/upload", "/api/system/ota/status",
         "/api/system/ota/commit", "/api/system/ota/abort", "/api/system/ota/reboot",
         /* not OTA, but the same rule: a setting of the board needs the token (default deny, nothing to add to the table) */
-        "/api/system/config/session",
+        "/api/system/config/session", "/api/system/config/time-format",
     };
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
     {
