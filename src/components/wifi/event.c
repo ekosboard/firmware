@@ -30,6 +30,16 @@ void wifi_event_hold_sta(bool hold)
     s_sta_hold = hold;
 }
 
+bool wifi_event_sta_is_held(void)
+{
+    return s_sta_hold;
+}
+
+void wifi_event_single_attempt(void)
+{
+    s_retry_num = WIFI_STA_MAX_RETRY;
+}
+
 bool wifi_sta_is_started(void)
 {
     return s_sta_started;
@@ -53,7 +63,7 @@ void wifi_event_driver_stopped(void)
 /* - WIFI_EVENT_AP_STACONNECTED: Logs when a station (client) connects to the Access Point. */
 /* - WIFI_EVENT_AP_STADISCONNECTED: Logs when a station disconnects from the Access Point, including the reason. */
 /* - WIFI_EVENT_STA_START: Initiates the connection process in STA mode by calling esp_wifi_connect(). */
-/* - WIFI_EVENT_STA_DISCONNECTED: Handles failed connection attempts. Retries to connect up to a maximum defined by WIFI_STA_MAX_RETRY. If the maximum retries are reached, the connection is considered failed. */
+/* - WIFI_EVENT_STA_DISCONNECTED: Handles failed connection attempts. Retries to connect up to a maximum defined by WIFI_STA_MAX_RETRY. If the maximum retries are reached, the connection is considered failed (and, while a configuration window is open, wifi_rejoin.c tries again later). */
 /* - IP_EVENT_STA_GOT_IP: Logs the IP address obtained by the station and sets the event group bit indicating the connection was successful. */
 void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
@@ -121,6 +131,7 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
             s_retry_num = 0;
             wifi_link_attempt_failed();
             xEventGroupSetBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
+            wifi_rejoin_note_failed();      /* a configuration window is open: try again later (wifi_rejoin.c) */
         }
         ESP_LOGI(TAG_STA,"connect to the AP fail");
     }
@@ -130,6 +141,7 @@ void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id
         ip_event_got_ip_t *event = (ip_event_got_ip_t *) event_data;
         ESP_LOGI(TAG_STA, "Got IP:" IPSTR, IP2STR(&event->ip_info.ip));
         wifi_link_connected();
+        wifi_rejoin_note_connected();
         xEventGroupClearBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
         xEventGroupSetBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT);
 
@@ -149,6 +161,7 @@ void init_wifi_event_group()
 {
     s_wifi_event_group = xEventGroupCreate();
     wifi_link_init();
+    wifi_rejoin_setup();
 
     ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
                     ESP_EVENT_ANY_ID,

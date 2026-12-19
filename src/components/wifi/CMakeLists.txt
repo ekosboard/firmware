@@ -8,6 +8,8 @@ idf_component_register(
     "ap_password.c"
     "event.c"
     "wifi_link.c"
+    "wifi_rejoin.c"
+    "wifi_rejoin_policy.c"
     "SNTP.c"
     "scan.c"
     "wifi_switch_task.c"

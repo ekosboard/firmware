@@ -1,0 +1,3 @@
+#ifndef SHIM_IDF_ADDITIONS_H
+#define SHIM_IDF_ADDITIONS_H
+#endif
