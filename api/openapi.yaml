@@ -116,6 +116,25 @@ info:
     `>= 0.9.0` exactly when the route exists. This is NOT the date or the language of the day and month names,
     which this setting does not touch.
 
+    ## Clock
+    Since 0.10.0 the app can give the board the time (`GET`/`POST /api/system/config/time`). The board normally
+    gets it from an NTP server (SNTP) each time it joins its Wi-Fi network. On a network with no route to the
+    Internet, behind a firewall that blocks NTP, or with no Wi-Fi at all (the board then only answers through its
+    setup access point), it never does, and without a valid time the clock, the date, the time of the side bar
+    and the update and screen schedules have nothing to show or to follow. The time is a number of seconds since
+    1970-01-01 00:00:00 UTC (`epoch`); the timezone is the one of `/api/system/config/timezone`, set separately.
+    `source` says where the time comes from: `none` (no valid time), `sntp` or `app`.
+
+    SNTP is the better source and wins: when it answers, it sets the clock and the app's time is no longer used,
+    and a time the app sends is ignored (`applied: false`) while SNTP set the clock less than 24 hours ago.
+    Without SNTP, the board keeps the time it was given while it sleeps and across a restart or an update, but not
+    across a power cut: the clock is lost then and `source` is back to `none`, so the app sends the time again.
+    The board does not correct its own drift: an app that wants the clock exact compares `epoch` with its own
+    clock and sends the time again, for instance at every configuration session. The route is **optional**: a
+    firmware older than 0.10.0 answers `404` on it, and the app treats that as "this board cannot be given the
+    time", never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is
+    `>= 0.10.0` exactly when the route exists.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -128,7 +147,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.9.0
+  version: 0.10.0
   contact:
     url: https://ekosboard.com
   license:
@@ -691,6 +710,128 @@ paths:
                 type: string
                 description: Plain-text message sent by the current firmware (not JSON)
                 example: NVS error
+
+  /api/system/config/time:
+    get:
+      tags: [config]
+      summary: Get the time of the board and where it comes from
+      operationId: getTime
+      description: |
+        Since 0.10.0; a firmware older than 0.10.0 answers `404`, which a client reads as "this board cannot be
+        given the time". Needs the Bearer token while authentication is enabled (like every route that is not
+        listed as open, `timezone` included).
+
+        `epoch` is the clock of the board read now, in UTC: the timezone is not applied to it. `source` is `none`
+        when the board has no valid time (it has not reached an NTP server since it was powered and nobody gave it
+        the time): `epoch` and `age_s` are then absent.
+      responses:
+        "200":
+          description: The clock of the board
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Clock"
+              examples:
+                no_time:
+                  summary: A board that never reached an NTP server
+                  value: { source: "none" }
+                given_by_the_app:
+                  value: { source: "app", epoch: 1797768201, age_s: 5400 }
+                from_sntp:
+                  value: { source: "sntp", epoch: 1797768201, age_s: 312 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.10.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Give the board the time
+      operationId: setTime
+      description: |
+        Since 0.10.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is disabled
+        (a board in setup, through its access point, or just reset) no token is needed. Allowed during setup, like
+        `timezone`: the app sends it after the Wi-Fi join with the other settings, and through the setup access point
+        for a board that has no network.
+
+        The value is checked, then applied at once: the clock, the date, the time of the side bar and the schedules
+        follow it without a reboot, and the widgets that show the time of day are redrawn while the configuration
+        session is open (the same way as for `timezone`). `source` becomes `app`, `age_s` 0. Nothing is stored in the
+        flash: the time is kept by the clock of the board while it sleeps and across a restart or an update, not
+        across a power cut.
+
+        **SNTP wins.** The request is answered `200` but not applied (`applied: false`, the body says what the
+        board keeps) when SNTP set the clock less than 24 hours ago: the board already has a better time. When SNTP
+        answers later, it sets the clock and `source` becomes `sntp`. A request is applied when the board has no
+        valid time, when the last time comes from the app, and when SNTP last answered 24 hours ago or more (a
+        board whose network lost its route to the Internet, and whose clock drifts).
+
+        **Accuracy.** `epoch` is read to the millisecond (a decimal point is accepted). The error of the board's time
+        is the time the request takes on the network (some tens of milliseconds) and the error of the phone's own clock;
+        a client that wants it as exact as it can sends `Date.now() / 1000` right before the request. The board shows minutes.
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [epoch]
+              properties:
+                epoch:
+                  type: number
+                  minimum: 1767225600
+                  exclusiveMaximum: 4102444800
+                  description: |
+                    Seconds since 1970-01-01 00:00:00 UTC, an integer or a decimal. Refused (`400`) outside
+                    2026-01-01 00:00:00 UTC (1767225600) included to 2100-01-01 00:00:00 UTC (4102444800)
+                    excluded: a date before the firmware existed, or one that no board will see. A value in
+                    milliseconds is out of that range and refused.
+                  example: 1797768201.532
+            examples:
+              now:
+                summary: The phone's clock
+                value: { epoch: 1797768201.532 }
+      responses:
+        "200":
+          description: |
+            Applied or ignored (`applied`). The body is what `GET` answers now, plus `applied`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClockSetResult"
+              examples:
+                applied:
+                  value: { source: "app", epoch: 1797768201, age_s: 0, applied: true }
+                ignored:
+                  summary: SNTP set the clock 5 minutes ago
+                  value: { source: "sntp", epoch: 1797768201, age_s: 312, applied: false }
+        "400":
+          description: |
+            Invalid JSON, `epoch` missing or not a number, or outside the range above. Keys it does not know are
+            ignored. Nothing is changed. The body is plain text on the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: epoch must be a number of seconds since 1970 (2026-01-01 to 2099-12-31)
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: epoch must be a number of seconds since 1970 (2026-01-01 to 2099-12-31)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.10.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /api/system/config/complete:
     post:
@@ -1854,6 +1995,51 @@ components:
       properties:
         time_format:
           $ref: "#/components/schemas/TimeFormatValue"
+
+    ClockSource:
+      type: string
+      enum: [none, sntp, app]
+      description: |
+        Where the time of the board comes from. `none`: the board has no valid time. `sntp`: an NTP server (asked each
+        time the board joins its Wi-Fi network and has a route to one; also what a board reports whose clock
+        was set before the firmware knew about sources). `app`: given by `POST /api/system/config/time`.
+        The set may grow in a later minor version: a client must read an unknown value as `sntp` (a valid time
+        that it does not send over).
+      example: app
+
+    Clock:
+      type: object
+      required: [source]
+      properties:
+        source:
+          $ref: "#/components/schemas/ClockSource"
+        epoch:
+          type: integer
+          format: int64
+          description: |
+            The clock of the board read now, in seconds since 1970-01-01 00:00:00 UTC (the timezone is not applied).
+            Absent when `source` is `none`.
+          example: 1797768201
+        age_s:
+          type: integer
+          minimum: 0
+          description: |
+            Seconds since the clock was last set, by SNTP or by `POST /api/system/config/time`. Absent when
+            `source` is `none`, and when the board cannot tell (a clock that was set before an update from a
+            firmware older than 0.10.0).
+          example: 5400
+
+    ClockSetResult:
+      allOf:
+        - $ref: "#/components/schemas/Clock"
+        - type: object
+          required: [applied]
+          properties:
+            applied:
+              type: boolean
+              description: |
+                `true`: the time of the request is now the board's (`source` is `app`). `false`: the board kept its
+                own, because SNTP set the clock less than 24 hours ago.
 
     Diagnostic:
       type: object
