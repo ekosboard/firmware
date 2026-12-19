@@ -65,6 +65,9 @@ void        widget_manager_refresh_data(void);
  * active screen that show the time of day (the ones on the wall clock, and those that need no network); the
  * schedules need nothing, they read the local time at every cycle. Config state only. Returns at once. */
 void        widget_manager_timezone_changed(void);
+/* The time format changed (API 0.9.0): the same refresh, and the calendars and weather panels also write their hours again
+ * from what they hold (no network). Config state only. Returns at once. */
+void        widget_manager_time_format_changed(void);
 void        notify_screen_manager(uint8_t action, uint8_t screen_id);
 
 void        power_manager_task(void *pvParameters);
