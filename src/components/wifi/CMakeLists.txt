@@ -25,4 +25,5 @@ idf_component_register(
     mdns
     filesystem_interface
     UI
+    clock_source
 )

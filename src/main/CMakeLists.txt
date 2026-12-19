@@ -41,6 +41,7 @@ idf_component_register(
     i2c_manager
     spi_manager
     sd_card
+    clock_source
 )
 
 #littlefs_create_partition_image(littlefs ../littlefs FLASH_IN_PROJECT)

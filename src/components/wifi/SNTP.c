@@ -1,3 +1,4 @@
+#include "clock_source.h"
 #include "filesystem_interface.h"
 #include "timezone_config.h"
 #include "wifi.h"
@@ -12,6 +13,8 @@
 esp_err_t init_sntp(void)
 {
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    /* Called after every time the clock is set by SNTP, a late answer included: the board records that SNTP set it (fw#68). */
+    config.sync_cb = clock_source_note_sntp;
     esp_netif_sntp_init(&config);
 
     if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(10000)) != ESP_OK) 

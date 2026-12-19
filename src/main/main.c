@@ -1,5 +1,6 @@
 #include "main.h"
 #include "board_reset.h"
+#include "clock_source.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -25,6 +26,11 @@ void app_main(void)
 
     /* Arms the rollback guard first: it covers everything that follows. */
     ota_validation_init();
+
+    /* The lock of the clock and where its time comes from (fw#68). The line says what a restart kept: the time survives a
+     * software restart or an update, not a power cut. */
+    clock_source_init();
+    clock_source_log("boot");
 
     /* LittleFS is mounted once, here, before any task can use it: the screen scheduler loads its
      * schedule as soon as it starts. setup_persistent_state() calls mount_lfs() again, which then

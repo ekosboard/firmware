@@ -1,6 +1,7 @@
 #include "UI.h"
 #include "battery_monitor.h"
 #include "battery_policy.h"
+#include "clock_source.h"
 #include "driver/gpio.h"
 #include "esp_bit_defs.h"
 #include "esp_log.h"
@@ -247,6 +248,7 @@ void power_manager_task(void *pvParameters)
             if (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) // ISR
             {
                 ESP_LOGW("POWER MANAGER: ", "awake: GPIO");
+                clock_source_log("button");
                 clean_start_wifi();
                 s_wifi_needed_to_stop = true;
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
@@ -255,6 +257,7 @@ void power_manager_task(void *pvParameters)
             else if (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_TIMER))
             {
                 ESP_LOGW("POWER MANAGER: ", "awake: TIMER");
+                clock_source_log("timer");
                 if (wifi_needed_to_start == true)
                 {
                     clean_start_wifi();
