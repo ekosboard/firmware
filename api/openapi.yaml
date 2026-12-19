@@ -103,6 +103,19 @@ info:
     as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is `>= 0.8.0` exactly
     when the route exists, and the `404` says the same for the older ones.
 
+    ## Time format
+    Since 0.9.0 the user can choose how the board writes the time of day, for the whole device
+    (`GET`/`POST /api/system/config/time-format`): `24h` (the default, and what every firmware older than 0.9.0
+    does, for example `14:05`) or `12h` (`2:05 PM`). The setting changes **only what the board draws**: every
+    widget and screen that shows a time of day follows it. It changes nothing in the API and in the files of
+    the board: the time windows of `update_schedule` and of `POST /api/ui/screens/schedule` are always
+    `HH:MM` on 24 hours, whatever the format, and the client must keep sending and showing them as it likes
+    (the board does not convert them). The route is **optional** for a client: a firmware older than 0.9.0
+    answers `404` on it, and the app treats that as "the option does not exist on this board" (it does not show
+    it), never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is
+    `>= 0.9.0` exactly when the route exists. This is NOT the date or the language of the day and month names,
+    which this setting does not touch.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -115,7 +128,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.8.0
+  version: 0.9.0
   contact:
     url: https://ekosboard.com
   license:
@@ -545,6 +558,124 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Firmware older than 0.8.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          description: The value could not be written to the NVS (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
+
+  /api/system/config/time-format:
+    get:
+      tags: [config]
+      summary: Get how the board writes the time of day
+      operationId: getTimeFormat
+      description: |
+        Since 0.9.0; a firmware older than 0.9.0 answers `404`, which a client reads as "this board has no such
+        option". Needs the Bearer token while authentication is enabled (like every route that is not listed as
+        open, `timezone` included). Returns the stored value; a board where the user never chose answers the
+        default, `24h`.
+      responses:
+        "200":
+          description: The time format in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeFormat"
+              examples:
+                default:
+                  value: { time_format: "24h" }
+                twelve:
+                  value: { time_format: "12h" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.9.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Choose how the board writes the time of day
+      operationId: setTimeFormat
+      description: |
+        Since 0.9.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is
+        disabled (a board in setup, through its access point, or just reset) no token is needed. Allowed during
+        setup, like `timezone`: the app sends it after the Wi-Fi join with the other settings.
+
+        **What it changes.** The way the board draws a time of day, on every widget and screen that shows one
+        (the clock, the calendars, the other widgets that print an hour): `24h` writes `14:05` and `00:30`;
+        `12h` writes `2:05 PM` and `12:30 AM` (midnight is `12:00 AM`, noon is `12:00 PM`, never `0:00`).
+        The exact look (leading zero, the size at which `AM`/`PM` is shown) is the firmware's choice, not part
+        of this contract.
+
+        **What it does not change.** The time itself and the timezone. The `HH:MM` windows of
+        `update_schedule` and of `POST /api/ui/screens/schedule` stay on 24 hours in the API and in what the
+        board stores, whatever the format. The language of the day and month names. Any other route.
+
+        The value is checked, then stored in the NVS, then applied at once: the widgets that show a time of
+        day are redrawn while the configuration session is open (the same way as for `timezone`), no reboot.
+        It survives a reboot, an OTA update and a Wi-Fi network change, and is put back to `24h` by the
+        factory reset (15 s two-switch gesture), not by the network reset (5 s).
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time_format]
+              properties:
+                time_format:
+                  $ref: "#/components/schemas/TimeFormatValue"
+            examples:
+              twelve:
+                summary: 12-hour clock with AM and PM
+                value: { time_format: "12h" }
+              twenty_four:
+                summary: Back to the 24-hour clock (the default)
+                value: { time_format: "24h" }
+      responses:
+        "200":
+          description: Stored and applied. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeFormat"
+              example: { time_format: "12h" }
+        "400":
+          description: |
+            Invalid JSON, `time_format` missing or not a string, or a string that is not one of the values above
+            (the board does not guess: a value a later firmware may add is refused by this one, and `12H` or
+            `12` are not `12h`). Keys it does not know are ignored. Nothing is stored. The body is plain text on
+            the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: time_format must be "24h" or "12h"
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: time_format must be "24h" or "12h"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.9.0 (no such route). Not an error for the app, the option is absent.
         "500":
           description: The value could not be written to the NVS (nothing changed)
           content:
@@ -1707,6 +1838,22 @@ components:
       properties:
         display:
           $ref: "#/components/schemas/ConfigSessionDisplay"
+
+    TimeFormatValue:
+      type: string
+      enum: ["24h", "12h"]
+      default: "24h"
+      description: |
+        How the board writes a time of day. `24h`: `14:05` (what every firmware does before 0.9.0). `12h`: `2:05 PM`.
+        The set may grow in a later minor version: a client must read an unknown value as `24h`.
+      example: "12h"
+
+    TimeFormat:
+      type: object
+      required: [time_format]
+      properties:
+        time_format:
+          $ref: "#/components/schemas/TimeFormatValue"
 
     Diagnostic:
       type: object
