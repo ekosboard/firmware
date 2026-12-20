@@ -10,6 +10,8 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Time without Internet: the app can now give the board the time when it has no route to the Internet, so the clock, the date and the schedules work. The Internet time wins when the board can reach it. HTTP API 0.10.0: a new setting for it (older firmware does not have it, the app then hides it).
+- Wi-Fi: after a failed time synchronization, the next ones no longer fail, and a late answer is used.
 - Wi-Fi: a board that is open for configuration now joins your network again by itself when the router comes back, instead of staying offline until the session ends.
 - Indoor climate: a new "Units" setting shows the temperature in degrees Fahrenheit and the pressure in inHg. Metric stays the default.
 - New option in the app: show the time as 12-hour (2:05 PM) or 24-hour (14:05) on the whole board: clock, calendars, weather, indoor climate, side bar. 24-hour by default. HTTP API 0.9.0: a new setting for it (older firmware does not have it, the app then hides it).

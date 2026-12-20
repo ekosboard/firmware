@@ -547,6 +547,54 @@ On `fix/wifi-rejoin` (from `dev` `77c79da`), API unchanged. *read* = in the code
   variant on a board, the energy of an hour of rounds (about 2.4 s of scan every 2 minutes at the cap), and a rejoin with `esp_wifi_connect()` failing
   with something other than `ESP_ERR_WIFI_CONN` (host only).
 
+## Clock source and the time given by the app (fw#68)
+
+On `feat/time-offline` (from `dev` `cf8fe3f`), API 0.10.0 (additive). *read* = in the code, *host* = host test, *journal* = the permanent serial logs of
+2026-12-06 to 12-19, *seen* = on a board. **Nothing of the new route and of the SNTP change was seen on a board yet**: the night on a LAN with no route to the
+Internet (a phone hotspot with mobile data off) and its protocol are in `~/ekos-recovery/time-offline/PLAN.md`; replace this paragraph with what they show.
+
+- **A valid time** is `gettimeofday() >= 1 000 000 s` (`widget_schedule_time_is_synced()`, `CLOCK_VALID_MIN_S`): a test of the clock, not of a source, and it stays true
+  until the clock is lost (read). A software restart keeps the time (journal: reset reason 3, 2026-12-09); a power-on or an EN/RTS reset loses it (journal: reason 1,
+  "no time yet"). Opening the serial port resets the board, so `POST config/reboot`, an OTA and a flash through the port do not test "a board with no time".
+  Light sleep keeps it (`CONFIG_ESP_TIME_FUNCS_USE_RTC_TIMER=y`; the FreeRTOS ticks do not run in it, `esp_timer_get_time()` does).
+- **Who sets the clock**: SNTP, at every `IP_EVENT_STA_GOT_IP` (boot, the timer wakes whose widget needs the network, a press, the window after an OTA), and
+  `POST /api/system/config/time`. Nothing else calls `settimeofday()` (read). A board whose widgets need no network is resynced at boot and presses only.
+  Without a valid time the update manager asks for a Wi-Fi attempt after 5, 10, 20, 40, then every 60 minutes, without end (`TIME_RETRY_*` in `main.h`, unchanged:
+  Raphaël, 2026-12-20, to be decided after the night test).
+- **`components/clock_source/`**: `clock_source_core.c` (pure C, no ESP-IDF call: range, the SNTP guard, the state, what the board says) and `clock_source.c` (the clock, a
+  mutex, `RTC_NOINIT_ATTR` state `{magic, source, set_epoch, seal}` that survives a software restart, an OTA and light sleep and is ignored after a power cut, which also loses the
+  clock). `clock_view()`: no valid clock = `none`; a valid clock and a valid state = its source and its age (`now - set_epoch`, 0 when the clock was moved back); a valid
+  clock with no valid state (set by a firmware that did not know sources, or the state was lost) = `sntp` with no age, and the POST is then accepted. The layout and the seal of the state are
+  pinned by the test (an image keeps it across an OTA). The range is 2026-01-01 .. 2100-01-01 (excluded), the guard `CLOCK_SNTP_GUARD_S` is 24 h: a POST is ignored (`applied:false`)
+  while SNTP set the clock less than 24 h ago. Nothing is written to flash.
+- **`GET`/`POST /api/system/config/time`** (`cfg_time.c`, `cfg_time_body.c/h`): `{"source","epoch","age_s"[,"applied"]}`, `epoch` and `age_s` absent when the board cannot say; the
+  body of the POST is one flat JSON object with a numeric `epoch` (a string, milliseconds, an infinity or a nested body are 400, plain text like the other settings). Token needed while
+  authentication is enabled, none while it is disabled, so it works through the setup access point: default deny, nothing added to the table (the host test of the table lists the route).
+  Read-only check on a board in a config session: `curl -sS -m 10 http://<device-ip>/api/system/config/time` (with the token header when authentication is enabled), `{"source":"none"}` or
+  `{"source":"sntp","epoch":...,"age_s":...}`; a firmware older than 0.10.0 answers 404.
+  After a set, `widget_manager_clock_changed()` redraws the widgets that show the time of day like a timezone change does, and remembers the request when a refresh is running (the
+  `all_due` job of the end of a session waits up to 20 s per widget for a connected station, which a board in setup mode never has) to do it when that job ends (read, not seen).
+- **SNTP (defect D1, `SNTP.c`)**: `init_sntp()` used to wait up to 10 s in the system event task and, after a failure, left its client alive: the following sessions logged
+  `esp_netif_sntp already initialized` (journal: 3 times) and a late answer set the clock without the timezone, the log line and the timestamp. Now it starts the client and returns; every
+  success, a late one too, goes through `sync_cb` (`clock_source_note_sntp()` in the tcpip task, the rest in the system event task), a one-shot timer logs
+  `Failed to update system time within 10 s timeout` once, and `clean_stop_wifi()` ends the client (`stop_sntp()`). `esp_netif_sntp_deinit()` runs a function in the tcpip task: never call it from `sync_cb`.
+  `CONFIG_LWIP_SNTP_STARTUP_DELAY` adds up to 5 s before the first request, and the lwIP retries (15 s doubling) count FreeRTOS ticks, which stop in light sleep.
+- **Log lines** (INFO, tag `CLOCK`): one at each start and each wake-up, `CLOCK: epoch=<s.ms|-> source=<none|sntp|app> age_s=<n|-> (boot|timer|button)`, and `CLOCK: set by SNTP: epoch=<s>` /
+  `CLOCK: set by the app: epoch=<s.ms> (was <source>)`. `~/ekos-recovery/time-offline/clock-drift.py` reads them from the permanent log and gives the offset to the machine and the drift per
+  stretch between two settings. Whether the line stays in a shipped version was left open (Raphaël, 2026-12-20).
+- **Drift**: the 32 kHz crystal is present on the delivered boards (**confirmed by Raphaël on 2026-12-20, not measured here**; `CONFIG_RTC_CLK_SRC_EXT_CRYS=y`), so about +-2 s/day (the
+  datasheet order of magnitude for +-20 ppm, not measured). The app giving the time again is a comfort, not a necessity; the board does not correct its own drift. The `PLAN.md` protocol measures it.
+- **Host tests**: `sh src/components/clock_source/tests/host/run.sh` (533 checks, ASan + UBSan; `... run.sh mutate`: 27 mutations of the rule, each caught),
+  `sh src/components/HTTP_server/tests/host/run.sh` (the body and the answers of the route: 142 checks in the third of its three test programs, 5 mutations of the body spot-checked),
+  `sh src/components/ota/tests/host/run.sh` (the route needs the token), `sh src/components/wifi/tests/host/run.sh` (SNTP.c against stand-ins of `esp_netif_sntp`, the event loop and
+  `esp_timer`: 65 checks, 12 mutations of the file spot-checked). Every host test script of the tree passes (29 scripts, 2026-12-20).
+- **Built** on 2026-12-20 (IDF 6.0.1, fresh build dirs `final-gt911` and `final-std`, the standard one with `sdkconfig` alone, which has no `CONFIG_USE_GT911`): both compile, 18 distinct warnings
+  each (the base, none in the files of the change), `ekos.bin` 2 977 952 bytes (0x2d70a0, GT911, 53% of the 6 MB slot free) and 2 958 160 bytes (0x2d2350, standard); `src/sdkconfig` is not rewritten.
+  The test image of the night (`~/ekos-recovery/time-offline/images/`) is `dev` plus the `CLOCK:` lines only, GT911, 2 975 296 bytes.
+- **Not checked**: everything on a board for the route and for D1 (a board with no route to the Internet, a hotspot with mobile data off, the real drift, the log lines under load); a POST
+  while a refresh is running (read only); the standard variant on a board; a POST through the setup access point (read: allowed while authentication is disabled); the energy of the retries
+  with no time (estimated 20 to 45 s of radio per cycle, the median of a normal session being 9 s in the journal).
+
 ## Commits
 
 Conventional Commits, in English: `type(scope): imperative subject`, lowercase, about 100
