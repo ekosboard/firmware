@@ -200,7 +200,8 @@ extern "C" {
     //  UTILS
     ////////////////////////////////////////////////////////////////////////////////
     void        start_mdns_service(void);
-    esp_err_t   init_sntp(void);
+    esp_err_t   init_sntp(void);        /* the session has an address: starts SNTP and returns at once (SNTP.c) */
+    void        stop_sntp(void);        /* the client of the session ends; clean_stop_wifi() calls it */
     esp_err_t   wifi_scan_ap(uint16_t *ap_max, uint16_t *ap_count, wifi_ap_record_t *ap_info);
 
 #ifdef __cplusplus

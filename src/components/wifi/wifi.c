@@ -37,6 +37,7 @@ void init_wifi(void)
 
 void clean_stop_wifi(void)
 {
+    stop_sntp();    /* the client of this session (SNTP.c): before the interface goes */
     mdns_free();
     esp_wifi_stop();
     wifi_link_stopped();    /* the STA_STOP event may reach the handler after the driver is gone */
