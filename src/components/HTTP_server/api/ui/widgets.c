@@ -62,7 +62,7 @@ esp_err_t widgets_put_handler(httpd_req_t *req)
     }
 
     cJSON *root = NULL;
-    root = cJSON_Parse(content);
+    root = json_parse_limited(content);
     free(content);
     if (root == NULL)
     {

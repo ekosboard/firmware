@@ -1,7 +1,7 @@
 #!/bin/sh
-# Host tests of the bodies of POST /api/system/config/session, /time-format and /time (cfg_*_body.c with config_session.c,
-# time_format.c and clock_source_core.c; no ESP-IDF, only
-# cJSON). From anywhere: sh run.sh. Needs gcc (or cc) and cJSON.c: the managed component of the build
+# Host tests of the HTTP server: the bodies of POST /api/system/config/session, /time-format and /time (cfg_*_body.c with
+# config_session.c, time_format.c and clock_source_core.c), the depth bound of the JSON bodies (json_limits.c), and nothing else
+# yet. No ESP-IDF, only cJSON. From anywhere: sh run.sh. Needs gcc (or cc) and cJSON.c: the managed component of the build
 # (src/managed_components/espressif__cjson/cJSON, there once the project was configured), the copy of the IDF component
 # manager cache, or CJSON_DIR. Exit status 0 = every check passed.
 set -e
@@ -17,7 +17,7 @@ if [ ! -f "$cj/cJSON.c" ]; then
     exit 2
 fi
 out=${TMPDIR:-/tmp}/test_cfg_session_body.$$
-trap 'rm -f "$out" "$out.tf" "$out.tm"' EXIT
+trap 'rm -f "$out" "$out.tf" "$out.tm" "$out.jl" "$out.jd"; rm -rf "$out.cj"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$http/api/system/config" -I"$fs/include" -I"$cj" "$here/test_cfg_session_body.c" \
     "$http/api/system/config/cfg_session_body.c" "$fs/config_session.c" "$cj/cJSON.c" -lm -o "$out"
@@ -31,3 +31,11 @@ ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined 
     -I"$http/api/system/config" -I"$clock/include" -I"$cj" "$here/test_cfg_time_body.c" \
     "$http/api/system/config/cfg_time_body.c" "$clock/clock_source_core.c" "$cj/cJSON.c" -lm -o "$out.tm"
 "$out.tm"
+
+# json_limits.c: the scan and json_parse_limited() with the default cJSON, then the scan against a cJSON whose nesting limit is 6
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -I"$http/include" -I"$cj" \
+    "$here/test_json_limits.c" "$http/utils/json_limits.c" "$cj/cJSON.c" -lm -o "$out.jl"
+"$out.jl"
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -DTEST_DIFFERENTIAL -DTEST_LIMIT=6 -DCJSON_NESTING_LIMIT=6 \
+    -I"$http/include" -I"$cj" "$here/test_json_limits.c" "$http/utils/json_limits.c" "$cj/cJSON.c" -lm -o "$out.jd"
+"$out.jd"

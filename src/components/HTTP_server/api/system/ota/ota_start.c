@@ -23,7 +23,15 @@ esp_err_t ota_start_post_handler(httpd_req_t *req)
 
     if (content != NULL)
     {
-        cJSON *json = cJSON_Parse(content);
+        /* A body nested too deep is refused. A body that is not JSON is still read as "no parameters" (an update of unknown
+         * size), as it always was. */
+        if (!json_depth_within(content, JSON_DEPTH_MAX))
+        {
+            free(content);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+            return ESP_FAIL;
+        }
+        cJSON *json = json_parse_limited(content);
         if (json != NULL)
         {
             cJSON *jsize = cJSON_GetObjectItem(json, "size");

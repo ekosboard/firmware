@@ -64,7 +64,7 @@ esp_err_t post_screen_schedule_handler(httpd_req_t *req)
     }
     buf[ret] = '\0';
 
-    cJSON *array = cJSON_Parse(buf);
+    cJSON *array = json_parse_limited(buf);
     if (array == NULL || !cJSON_IsArray(array))
     {
         cJSON_Delete(array);

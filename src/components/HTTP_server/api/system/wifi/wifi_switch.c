@@ -11,7 +11,7 @@ esp_err_t wifi_switch_post_handler(httpd_req_t *req)
     if (read_http_request_content(req, &content) != ESP_OK)
         return ESP_FAIL;
 
-    cJSON *root = cJSON_Parse(content);
+    cJSON *root = json_parse_limited(content);
     if (!root)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
@@ -23,6 +23,13 @@ esp_err_t wifi_switch_post_handler(httpd_req_t *req)
     if (!ssid_json || !pass_json)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing ssid/password");
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+    /* Present but not a string: its valuestring is NULL and strncpy() below panicked the board. */
+    if (json_get_string(ssid_json) == NULL || json_get_string(pass_json) == NULL)
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ssid and password must be strings");
         cJSON_Delete(root);
         return ESP_FAIL;
     }

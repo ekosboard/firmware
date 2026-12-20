@@ -16,6 +16,7 @@
 #include "esp_check.h"
 #include "nvs.h"
 #include "cJSON.h"
+#include "json_limits.h"
 #include <esp_system.h>
 #include "esp_err.h"
 
@@ -58,6 +59,7 @@ extern "C" {
     esp_err_t   get_json_object_item(cJSON *json, const char *key, cJSON **item);
     esp_err_t   get_json_string_item(cJSON *json, const char *key, cJSON **item, const char **string_value);
     esp_err_t   get_json_number_item(cJSON *json, const char *key, cJSON **item, int *number_value);
+    /* Every body that comes from a client is parsed with json_parse_limited() (json_limits.h), never cJSON_Parse(). */
     esp_err_t   read_http_request_content(httpd_req_t *req, char **content);
 
 #ifdef __cplusplus

@@ -24,7 +24,7 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     cJSON *root = NULL;
     cJSON *ssid_json = NULL;
     cJSON *password_json = NULL;
-    root = cJSON_Parse(content);
+    root = json_parse_limited(content);
     if (root == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "/api/system/wifi/credentials invalid data");
@@ -32,7 +32,9 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     }
     ssid_json = cJSON_GetObjectItem(root, "ssid");
     password_json = cJSON_GetObjectItem(root, "password");
-    if (ssid_json == NULL || password_json == NULL)
+    /* A value that is not a string (a number, null, an object) has no valuestring: it used to reach nvs_set_str() as NULL
+     * and panic the board. */
+    if (json_get_string(ssid_json) == NULL || json_get_string(password_json) == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "/api/system/wifi/credentials invalid data");
         cJSON_Delete(root);

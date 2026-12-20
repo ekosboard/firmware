@@ -49,6 +49,7 @@ idf_component_register(
     "api/ui/widgets/{name}.c"
     "queue/widget_update.c"
     "utils/json.c"
+    "utils/json_limits.c"
     "utils/read_http_request_content.c"
     "utils/config_timeout_ctx.c"
     "utils/http_auth.c"

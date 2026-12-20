@@ -1004,6 +1004,24 @@ and 195 295 at 9 wakes, to the byte, `~/ekos-recovery/lvgl-pool/raw/{A,B}-soak.l
   mbedtls in the same way); the `malloc` failure of the one block in `ekos_crt_own_in_one_block()` (the candidate then stays
   as the IDF built it, so it leaks as before: not injected).
 
+## Hardening of the HTTP requests (fw#32, fw#33, fw#35)
+
+On `fix/api-hardening` (from `dev` `66c697c`), API 0.10.0, **no contract change**. *host* = host test, *read* = in the code or in
+the Xtensa ELF, *seen* = on a board. **Nothing here was seen on a board**: the test is the hostile suite and the protocol in
+`~/ekos-recovery/api-hardening/PLAN.md`; replace this paragraph with what they show. Every change turns a request that crashed the
+board, or that was accepted by mistake, into a 400 (408 for a stalled body); a success keeps its code, its fields and its route.
+
+- **JSON depth (fw#32).** `json_parse_limited()` (`utils/json_limits.c`) refuses a body with more than `JSON_DEPTH_MAX` = 16 arrays and
+  objects open at once, BEFORE `cJSON_Parse()` (400 `Invalid JSON`, the answer of a body that is not JSON; `ota/start` still reads a body that is not JSON as no parameters, an update of unknown size, as it always did, but refuses a deep one). cJSON recurses once per level in parse
+  and in delete, whatever `CONFIG_CJSON_NESTING_LIMIT`, on the stack of the HTTP task: 4096 bytes, about 3 KB left at the parse
+  (read from `ekos.elf`: `parse_value` + `parse_array`/`parse_object` 64 B per level, `cJSON_Delete` 32 B, the deepest handler
+  frame 336 B for `screens/schedule`). 16 levels cost 1 KB: computed, not measured on the board. The deepest real body is 3
+  (`PUT /api/ui/widgets`: array, widget, `config`). All ten sites that parse a request body use it (`cfg_auth_mode`, `cfg_auth_token`,
+  `cfg_device_info`, `wifi_credentials`, `wifi_switch`, `ota_start`, `widgets`, `scr_active`, `scr_refresh`, `scr_schedule`); the other
+  routes refuse a body that is not flat before parsing. A property that must be a string is read with `json_get_string()`
+  (NULL unless `cJSON_IsString`): `wifi/credentials` and `wifi/switch` took `valuestring` of a number (NULL) and panicked.
+  `unregister_widget()` already had its `lv_obj != NULL` guard on `dev` (fw#67): nothing to do.
+
 ## Known issues
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
