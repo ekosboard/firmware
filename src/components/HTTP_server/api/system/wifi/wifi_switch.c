@@ -35,6 +35,15 @@ esp_err_t wifi_switch_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    /* Never cut: strncpy() below used to keep the first 32 bytes of a longer SSID and connect to another network, or to none. */
+    const char *why = NULL;
+    if (!http_wifi_credentials_check(ssid_json->valuestring, pass_json->valuestring, &why))
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+
     wifi_switch_request_t req_data = {0};
     strncpy(req_data.ssid, ssid_json->valuestring, sizeof(req_data.ssid)-1);
     strncpy(req_data.pass, pass_json->valuestring, sizeof(req_data.pass)-1);

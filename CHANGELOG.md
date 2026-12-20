@@ -12,6 +12,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 ## [Unreleased]
 - Security: the board no longer restarts when it receives a broken or deeply nested request. It answers with an error instead.
 - Security: a client that stays connected without finishing its request can no longer block the board for ever, a request that is too big is refused, and the Wi-Fi requests no longer waste memory.
+- Security: screen numbers that do not exist (257, 1.5), Wi-Fi names longer than 32 characters and passwords longer than 64 are refused instead of being cut or taken for another value. A Wi-Fi name of exactly 32 characters now reconnects after a restart. A request with a "?" part (for example /ping?x=1) is understood like the same request without it.
 - Time without Internet: the app can now give the board the time when it has no route to the Internet, so the clock, the date and the schedules work. The Internet time wins when the board can reach it. HTTP API 0.10.0: a new setting for it (older firmware does not have it, the app then hides it).
 - Wi-Fi: after a failed time synchronization, the next ones no longer fail, and a late answer is used.
 - Wi-Fi: a board that is open for configuration now joins your network again by itself when the router comes back, instead of staying offline until the session ends.

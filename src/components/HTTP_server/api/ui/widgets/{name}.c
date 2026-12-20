@@ -9,14 +9,19 @@ esp_err_t get_widget_template_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "GET");
 
-    /* The name is a file name under template/: refuse anything else ('/', "..", a query string, nothing at
-     * all) before it is put in a path. */
-    if (strncmp(req->uri, WIDGETS_URI_PREFIX, strlen(WIDGETS_URI_PREFIX)) != 0)
+    /* The name is a file name under template/: refuse anything else ('/', "..", nothing at all) before it is put in
+     * a path. */
+    const size_t prefix_len = strlen(WIDGETS_URI_PREFIX);
+    const size_t path_len = http_uri_path_len(req->uri);
+    if (!http_uri_has_prefix(req->uri, WIDGETS_URI_PREFIX) || path_len - prefix_len > WIDGET_TEMPLATE_NAME_MAX_LEN)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid widget name");
         return ESP_FAIL;
     }
-    const char *name = req->uri + strlen(WIDGETS_URI_PREFIX);
+    /* the name is the path after the prefix: a query string (`?x=1`) is not part of it */
+    char name[WIDGET_TEMPLATE_NAME_MAX_LEN + 1];
+    memcpy(name, req->uri + prefix_len, path_len - prefix_len);
+    name[path_len - prefix_len] = '\0';
     if (!widget_template_name_is_valid(name))
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid widget name");

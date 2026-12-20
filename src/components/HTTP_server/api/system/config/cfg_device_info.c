@@ -145,6 +145,15 @@ esp_err_t device_info_patch_handler(httpd_req_t *req)
 
     esp_err_t err = ESP_OK;
 
+    // hostname: 31 bytes at most (device_info_t holds 32 with the terminator), checked before anything is written, like the name
+    cJSON *hostname = cJSON_GetObjectItem(root, "hostname");
+    if (cJSON_IsString(hostname) && !http_hostname_check(hostname->valuestring))
+    {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "hostname must be at most 31 bytes");
+        return ESP_FAIL;
+    }
+
     // device_name: 1 to 31 bytes (device_info_t holds 32 with the terminator), checked before anything
     // is written; a longer name used to be stored and then read back as the default one.
     cJSON *device_name = cJSON_GetObjectItem(root, "device_name");
@@ -163,7 +172,6 @@ esp_err_t device_info_patch_handler(httpd_req_t *req)
     }
 
     // hostname
-    cJSON *hostname = cJSON_GetObjectItem(root, "hostname");
     if (cJSON_IsString(hostname)) {
         err = device_info_set_hostname(hostname->valuestring);
         if (err != ESP_OK) 

@@ -266,6 +266,70 @@ static void switch_deep(void)
     free(body);
 }
 
+/* ---- #35: the length of the SSID and of the password -------------------------------------------------------------------- */
+static char *wifi_body(size_t ssid_len, size_t pass_len)
+{
+    char *b = malloc(ssid_len + pass_len + 64);
+    int n = sprintf(b, "{\"ssid\":\"");
+    memset(b + n, 's', ssid_len); n += (int)ssid_len;
+    n += sprintf(b + n, "\",\"password\":\"");
+    memset(b + n, 'p', pass_len); n += (int)pass_len;
+    sprintf(b + n, "\"}");
+    return b;
+}
+static void cred_longest_valid(void)
+{
+    char *b = wifi_body(32, 64);
+    run(wifi_credentials_post_handler, CRED, b, 0, SIZE_MAX);
+    CHECK(resp.status == 200 && nvs_calls == 1, "32 + 64 bytes: status %d, stored %d", resp.status, nvs_calls);
+    CHECK(strlen(nvs_ssid) == 32 && strlen(nvs_pass) == 64, "stored whole: %zu + %zu", strlen(nvs_ssid), strlen(nvs_pass));
+    free(b);
+}
+static void cred_ssid_33(void)
+{
+    char *b = wifi_body(33, 8);
+    run(wifi_credentials_post_handler, CRED, b, 0, SIZE_MAX);
+    CHECK(resp.status == 400 && nvs_calls == 0, "33 byte ssid: status %d, stored %d", resp.status, nvs_calls);
+    CHECK(strstr(resp.msg, "ssid") != NULL, "the answer names the ssid: '%s'", resp.msg);
+    free(b);
+}
+static void cred_pass_65(void)
+{
+    char *b = wifi_body(5, 65);
+    run(wifi_credentials_post_handler, CRED, b, 0, SIZE_MAX);
+    CHECK(resp.status == 400 && nvs_calls == 0, "65 byte password: status %d, stored %d", resp.status, nvs_calls);
+    CHECK(strstr(resp.msg, "password") != NULL, "the answer names the password: '%s'", resp.msg);
+    free(b);
+}
+static void cred_empty_still_accepted(void)
+{
+    /* not part of this change: an empty ssid or password was accepted before and still is */
+    run(wifi_credentials_post_handler, CRED, "{\"ssid\":\"\",\"password\":\"\"}", 0, SIZE_MAX);
+    CHECK(resp.status == 200 && nvs_calls == 1, "empty values: status %d, stored %d", resp.status, nvs_calls);
+}
+static void switch_longest_valid(void)
+{
+    char *b = wifi_body(32, 64);
+    run(wifi_switch_post_handler, SWITCH, b, 0, SIZE_MAX);
+    CHECK(resp.status == 202 && queue_pushes == 1, "32 + 64 bytes: status %d, queued %d", resp.status, queue_pushes);
+    CHECK(strlen(queued.ssid) == 32 && strlen(queued.pass) == 64, "queued whole: %zu + %zu", strlen(queued.ssid), strlen(queued.pass));
+    free(b);
+}
+static void switch_ssid_33(void)
+{
+    char *b = wifi_body(33, 8);
+    run(wifi_switch_post_handler, SWITCH, b, 0, SIZE_MAX);
+    CHECK(resp.status == 400 && queue_pushes == 0, "33 byte ssid: status %d, queued %d (it was cut to 32 and queued)", resp.status, queue_pushes);
+    free(b);
+}
+static void switch_pass_65(void)
+{
+    char *b = wifi_body(5, 65);
+    run(wifi_switch_post_handler, SWITCH, b, 0, SIZE_MAX);
+    CHECK(resp.status == 400 && queue_pushes == 0, "65 byte password: status %d, queued %d (it was cut to 64 and queued)", resp.status, queue_pushes);
+    free(b);
+}
+
 /* ---- #33: the body: its size, a client that stalls, memory ----------------------------------------------------------------- */
 static void body_too_large(void)
 {
@@ -398,6 +462,9 @@ static const struct { const char *name; void (*fn)(void); } cases[] = {
     { "cred_deep", cred_deep },
     { "switch_ok", switch_ok }, { "switch_ssid_number", switch_ssid_number }, { "switch_pass_array", switch_pass_array },
     { "switch_missing", switch_missing }, { "switch_deep", switch_deep },
+    { "cred_longest_valid", cred_longest_valid }, { "cred_ssid_33", cred_ssid_33 }, { "cred_pass_65", cred_pass_65 },
+    { "cred_empty_still_accepted", cred_empty_still_accepted }, { "switch_longest_valid", switch_longest_valid },
+    { "switch_ssid_33", switch_ssid_33 }, { "switch_pass_65", switch_pass_65 },
     { "body_too_large", body_too_large }, { "body_huge_announce", body_huge_announce }, { "body_at_cap", body_at_cap },
     { "body_empty", body_empty }, { "body_stall", body_stall }, { "body_slow_but_alive", body_slow_but_alive },
     { "body_deadline", body_deadline }, { "body_broken", body_broken }, { "body_no_leak", body_no_leak },

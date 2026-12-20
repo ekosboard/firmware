@@ -16,6 +16,7 @@
 #ifndef OLD_TREE            /* -DOLD_TREE: the handlers of `dev` before the hardening (replay-old.sh) */
 #include "json_limits.h"
 #include "http_body.h"
+#include "http_validate.h"
 #endif
 
 #define BUF_SIZE            1024
@@ -25,6 +26,7 @@ esp_err_t   read_http_request_content(httpd_req_t *req, char **content);
 #else
 esp_err_t   read_http_request_content(httpd_req_t *req, char **content, size_t max_len);
 esp_err_t   http_body_recv_all(httpd_req_t *req, char *buf, size_t len);
+esp_err_t   http_query_screen_id(httpd_req_t *req, uint8_t *screen_id);
 #endif
 
 /* what filesystem_interface.h declares for the Wi-Fi handlers */

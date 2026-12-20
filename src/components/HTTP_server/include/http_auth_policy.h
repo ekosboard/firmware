@@ -29,8 +29,8 @@ typedef enum
     HTTP_AUTH_OPEN,             /* never needs the token, whatever the auth mode */
 } http_auth_policy_t;
 
-/* Policy of one operation. `uri` is req->uri (query string included: the routes are matched on the exact
- * string, so a query string makes the route unknown and the default applies). NULL gives the default. */
+/* Policy of one operation. `uri` is req->uri: the route is its path, the query string is ignored (http_route.h), like the
+ * dispatchers do, so that both read the same route. NULL gives the default. */
 http_auth_policy_t http_auth_policy_for(const char *uri, http_auth_method_t method);
 
 #ifdef __cplusplus

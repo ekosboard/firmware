@@ -1028,8 +1028,36 @@ board, or that was accepted by mistake, into a 400 (408 for a stalled body); a s
   timeout is 5 s: 15 s) or `HTTP_BODY_DEADLINE_MS` = 30 s for an incomplete body, and answers 408; a body that arrived is never
   refused for its age. The same bound is in the small readers (`cfg_session`, `cfg_time_format`, `cfg_time`, `cfg_timezone`) and in
   `ota/upload` (timeouts only: one request may carry the whole image). `wifi/credentials` and `wifi/switch` free the body.
+- **Values (fw#35).** A screen number is a whole number in `[0, MAX_SCREEN)` (`http_validate.c`), checked before any cast:
+  `screen_id` 257, 256, -255, 1.5, 3 and -1 answer 400 on `screens/active` and `screens/refresh`; in `screens/schedule` such
+  an entry is skipped (the route always skipped bad entries, so its answer is unchanged). The query `screen=` of `GET screens/layout`
+  and `PUT widgets` is 1 to 3 digits below `MAX_SCREEN` (`http_query.c`): `256`, `-254`, `+1`, `0x1`, an empty or non-numeric value, a
+  value of 16 characters or more and a query string of 64 bytes or more (the `screen` may be in the cut part) answer 400; no
+  `screen`, or another key, still means screen 0. SSID at most 32 bytes and password at most 64 (400, `ssid must be at most 32 bytes`,
+  `password must be at most 64 bytes`; empty values and short passwords still pass), hostname at most 31 bytes. Before, a longer
+  SSID of `wifi/switch` was cut and connected to another network, and a longer one of `wifi/credentials` was stored and never read back.
+  A 32-byte SSID or a 64-byte password now reconnects at boot: `wifi_init_sta()` read the NVS into the 32 and 64 byte arrays of
+  `wifi_config_t`, which `nvs_get_str()` refuses (it needs the NUL), and `wifi_switch_task.c` copied with `strcpy()` (1 byte over).
+  The routes compare the PATH of `req->uri` (`http_uri_is()`, `http_uri_has_prefix()` in `http_route.c`): `ping?x=1` was 404 and, with
+  authentication on, 401. The access table uses the same function, so a query never opens a route that is protected: the three open
+  `GET`s only (`test_http_route.c`).
+- **Not changed, on purpose.** Errors stay plain text with `Content-Type: text/html` (`httpd_resp_send_err()` of the IDF, about 100
+  call sites, the app reads the text): JSON errors would be a contract change. `ota/upload` still has no total deadline.
+- **Tests.** `sh src/components/HTTP_server/tests/host/run.sh` (gcc, ASan + UBSan + LSan, no ESP-IDF; the Wi-Fi and screen handlers are the
+  firmware files compiled against `tests/host/shim/`) and `sh src/components/ota/tests/host/run.sh`. Against the handlers of
+  `dev` 17 of the 28 cases of `test_handlers.c` that apply and 23 checks of `test_screens.c` fail (a crash on a NULL string, an endless wait,
+  a leak, 200 on 257 and on a 33-byte SSID).
+- **Not covered / not checked.** Everything on a board (stack margin at 16 levels, a client that stalls, the 100-boot series, the standard
+  variant); the app side (the repo is not on the build machine: the 400 texts that are new are `screen_id out of range`, `Body too
+  large`, `Request body timeout`, `Invalid screen query...`, `ssid/password must be ...`); an allocation failure in the widget list
+  (`widget_config_list_create_node` does not test `NULL`), a password under 8 characters or an empty SSID (accepted as before), the
+  characters of a hostname, `screen_schedule.c` casting the ids of its own file, `PUT /api/ui/widgets` dropping a widget when the
+  queue of 4 stays full.
 
 ## Known issues
+
+Several items below (the nesting panics, the non-string Wi-Fi panics, the unfreed bodies, the stalled client, `screen_id` 257, the SSID
+length, the query strings) are fixed on `fix/api-hardening`, host-tested and not seen on a board: see "Hardening of the HTTP requests".
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
 the spec merges), ESP-IDF 6.0.1, GT911 variant, both without and with a battery. Items below marked

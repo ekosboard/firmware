@@ -93,10 +93,11 @@ esp_err_t post_screen_schedule_handler(httpd_req_t *req)
             continue;
         }
 
-        uint8_t screen_id = (uint8_t)id_json->valueint;
-        if (screen_id >= MAX_SCREEN)
+        /* a whole number in [0, MAX_SCREEN): 257 used to be cast to uint8_t first and set the schedule of screen 1 */
+        uint8_t screen_id = 0;
+        if (!http_screen_id_from_number(id_json->valuedouble, MAX_SCREEN, &screen_id))
         {
-            ESP_LOGW(TAG, "screen_id %d out of range, skipping", screen_id);
+            ESP_LOGW(TAG, "screen_id %g out of range, skipping", id_json->valuedouble);
             continue;
         }
 

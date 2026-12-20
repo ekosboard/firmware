@@ -4,6 +4,13 @@
 
 static const char *TAG = "wifi STA_mode";
 
+/* The SSID the driver holds, as a C string. A 32 byte SSID fills sta.ssid with no zero after it. */
+static void sta_ssid_text(const wifi_config_t *config, char *out)
+{
+    memcpy(out, config->sta.ssid, sizeof(config->sta.ssid));
+    out[sizeof(config->sta.ssid)] = '\0';
+}
+
 /* Checks if the ESP32 is already connected to the network specified by the given SSID. */
 /* @Parameters: */
 /* - A pointer to a string containing the SSID of the network to check. */
@@ -45,13 +52,22 @@ esp_err_t wifi_init_sta(void)
             .password = {0}
         },
     };
-    err = nvs_wifi_read_credential((char*)wifi_config.sta.ssid, sizeof(wifi_config.sta.ssid), (char*)wifi_config.sta.password, sizeof(wifi_config.sta.password));
+    /* nvs_get_str() needs room for the terminating zero: a 32 byte SSID (or a 64 byte password), which
+     * the API accepts, does not fit the driver's own arrays (sta.ssid[32], sta.password[64], no zero
+     * at the end), so it is read into a buffer one byte longer and copied without it. */
+    char ssid[sizeof(wifi_config.sta.ssid) + 1] = {0};
+    char pass[sizeof(wifi_config.sta.password) + 1] = {0};
+    err = nvs_wifi_read_credential(ssid, sizeof(ssid), pass, sizeof(pass));
     if (err != ESP_OK)
     {
+        memset(pass, 0, sizeof(pass));
         ESP_LOGI(TAG, "ERREUR: %s", esp_err_to_name(err));
         return ESP_FAIL;
     }
-    ESP_LOGI(TAG, "READ: SSID: %s", wifi_config.sta.ssid);
+    memcpy(wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
+    memcpy(wifi_config.sta.password, pass, sizeof(wifi_config.sta.password));
+    memset(pass, 0, sizeof(pass));
+    ESP_LOGI(TAG, "READ: SSID: %s", ssid);
     /* No ESP_ERROR_CHECK: a stored value the driver refuses (a password it finds too short, say) must
      * not make the board abort at every boot. */
     err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
@@ -83,7 +99,9 @@ esp_err_t wifi_start_sta(void)
     if (err != ESP_OK)
         return ESP_FAIL;
 
-    err = wifi_connected_to((char*)wifi_config.sta.ssid);
+    char ssid[sizeof(wifi_config.sta.ssid) + 1];
+    sta_ssid_text(&wifi_config, ssid);
+    err = wifi_connected_to(ssid);
     if (err != ESP_OK)
         return ESP_FAIL;
 
@@ -103,13 +121,13 @@ esp_err_t wifi_start_sta(void)
 
     if (bits & WIFI_STA_CONNECTED_BIT)
     {
-        ESP_LOGI(TAG, "Connected to ap SSID:%s", wifi_config.sta.ssid);
+        ESP_LOGI(TAG, "Connected to ap SSID:%s", ssid);
         nvs_setup_state_write_network_status(STA_CONNECTED);
         return ESP_OK;
     }
     else if (bits & WIFI_STA_FAIL_BIT)
     {
-        ESP_LOGI(TAG, "Failed to connect to SSID:%s", wifi_config.sta.ssid);
+        ESP_LOGI(TAG, "Failed to connect to SSID:%s", ssid);
         /* network_status is left alone: a failure does not make the board open its setup access point
          * by itself at the next boot (see api_connect_done() in wifi_link.c). */
         return ESP_FAIL;
@@ -145,7 +163,9 @@ esp_err_t wifi_connect_begin(void)
     if (err != ESP_OK)
         return err;
 
-    if (wifi_connected_to((char*)wifi_config.sta.ssid) != ESP_OK)
+    char ssid[sizeof(wifi_config.sta.ssid) + 1];
+    sta_ssid_text(&wifi_config, ssid);
+    if (wifi_connected_to(ssid) != ESP_OK)
     {
         wifi_link_api_connect_already_connected();
         return ESP_OK;

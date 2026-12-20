@@ -12,11 +12,11 @@ esp_err_t wifi_dispatcher_handler(httpd_req_t *req)
     // Vérifier la méthode HTTP et router en interne
     if (req->method == HTTP_GET)
     {
-        if (strcmp(req->uri, "/api/system/wifi/scan") == 0)
+        if (http_uri_is(req->uri, "/api/system/wifi/scan"))
         {
             return wifi_scan_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/wifi/status") == 0)
+        else if (http_uri_is(req->uri, "/api/system/wifi/status"))
         {
             return wifi_status_get_handler(req);
         }
@@ -28,11 +28,11 @@ esp_err_t wifi_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_POST)
     {
-        if (strcmp(req->uri, "/api/system/wifi/credentials") == 0)
+        if (http_uri_is(req->uri, "/api/system/wifi/credentials"))
         {
             return wifi_credentials_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/wifi/switch") == 0)
+        else if (http_uri_is(req->uri, "/api/system/wifi/switch"))
         {
             return wifi_switch_post_handler(req);
         }
@@ -44,7 +44,7 @@ esp_err_t wifi_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_PUT)
     {
-        if (strcmp(req->uri, "/api/system/wifi/connect") == 0)
+        if (http_uri_is(req->uri, "/api/system/wifi/connect"))
         {
             return wifi_connect_put_handler(req);
         }
@@ -56,7 +56,7 @@ esp_err_t wifi_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_DELETE)
     {
-        if (strcmp(req->uri, "/api/system/wifi/credentials/delete") == 0)
+        if (http_uri_is(req->uri, "/api/system/wifi/credentials/delete"))
         {
             return wifi_credentials_delete_handler(req);
         }

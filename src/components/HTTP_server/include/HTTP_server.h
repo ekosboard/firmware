@@ -18,6 +18,8 @@
 #include "cJSON.h"
 #include "json_limits.h"
 #include "http_body.h"
+#include "http_route.h"
+#include "http_validate.h"
 #include <esp_system.h>
 #include "esp_err.h"
 
@@ -66,6 +68,8 @@ extern "C" {
      * error answer themselves. */
     esp_err_t   read_http_request_content(httpd_req_t *req, char **content, size_t max_len);
     esp_err_t   http_body_recv_all(httpd_req_t *req, char *buf, size_t len);
+    /* The `?screen=N` of the query string, 0 when absent; a bad one answers 400 and returns ESP_FAIL (see http_query.c). */
+    esp_err_t   http_query_screen_id(httpd_req_t *req, uint8_t *screen_id);
 
 #ifdef __cplusplus
 } /*extern "C"*/

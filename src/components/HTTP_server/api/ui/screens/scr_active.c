@@ -61,11 +61,13 @@ esp_err_t post_active_screen_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    uint8_t screen_id = (uint8_t)screen_id_json->valueint;
+    /* A whole number in [0, MAX_SCREEN): it used to be cast to uint8_t first, so 257 was screen 1 and 1.5 was 1. */
+    uint8_t screen_id = 0;
+    const bool screen_ok = http_screen_id_from_number(screen_id_json->valuedouble, MAX_SCREEN, &screen_id);
     cJSON_Delete(body);
 
     // Validation
-    if (screen_id >= MAX_SCREEN)
+    if (!screen_ok)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "screen_id out of range");
         return ESP_FAIL;

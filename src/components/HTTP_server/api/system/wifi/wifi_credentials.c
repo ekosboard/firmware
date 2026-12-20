@@ -2,7 +2,6 @@
 #include "HTTP_server.h"
 #include "http_parser.h"
 
-//FIXME: check len of ssid/password
 static const char *TAG = "/api/system/wifi/credentials";
 
 
@@ -38,6 +37,16 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     if (json_get_string(ssid_json) == NULL || json_get_string(password_json) == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "/api/system/wifi/credentials invalid data");
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+
+    /* An SSID has 32 bytes at most and a password 64: a longer one used to be stored and never read back (the boot reads them
+     * into the 32 and 64 bytes of wifi_config_t). */
+    const char *why = NULL;
+    if (!http_wifi_credentials_check(ssid_json->valuestring, password_json->valuestring, &why))
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
         cJSON_Delete(root);
         return ESP_FAIL;
     }

@@ -9,5 +9,5 @@ out=${TMPDIR:-/tmp}/test_ota_session.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$comp/include" -I"$http/include" "$here/test_ota_session.c" "$comp/ota_session.c" \
-    "$http/utils/http_auth_policy.c" -o "$out"
+    "$http/utils/http_auth_policy.c" "$http/utils/http_route.c" -o "$out"
 "$out"

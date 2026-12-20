@@ -17,7 +17,7 @@ if [ ! -f "$cj/cJSON.c" ]; then
     exit 2
 fi
 out=${TMPDIR:-/tmp}/test_cfg_session_body.$$
-trap 'rm -f "$out" "$out.tf" "$out.tm" "$out.jl" "$out.jd" "$out.hb" "$out.bc" "$out.h"; rm -rf "$out.cj"' EXIT
+trap 'rm -f "$out" "$out.tf" "$out.tm" "$out.jl" "$out.jd" "$out.hb" "$out.bc" "$out.h" "$out.hr" "$out.hv"; rm -rf "$out.cj"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$http/api/system/config" -I"$fs/include" -I"$cj" "$here/test_cfg_session_body.c" \
     "$http/api/system/config/cfg_session_body.c" "$fs/config_session.c" "$cj/cJSON.c" -lm -o "$out"
@@ -50,10 +50,27 @@ ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined 
     "$here/test_http_body.c" "$http/utils/http_body.c" -o "$out.hb"
 "$out.hb"
 
+# http_route.c and the access table (the route is the path, the query string is not part of it), http_validate.c (screen number, lengths)
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -I"$http/include" \
+    "$here/test_http_route.c" "$http/utils/http_route.c" "$http/utils/http_auth_policy.c" -o "$out.hr"
+"$out.hr"
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -I"$http/include" \
+    "$here/test_http_validate.c" "$http/utils/http_validate.c" -lm -o "$out.hv"
+"$out.hv"
+
 # the Wi-Fi handlers as they are, with the HTTP server and the NVS replaced by shim/ and the test (the files are the firmware's:
 # an unused static of wifi_switch.c and a sign comparison of the old code are not what this build is for)
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -Wno-unused-variable -Wno-sign-compare -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -I"$here/shim" -I"$http/include" -I"$http/../wifi/include" -I"$cj" "$here/test_handlers.c" \
     "$http/api/system/wifi/wifi_credentials.c" "$http/api/system/wifi/wifi_switch.c" \
-    "$http/utils/read_http_request_content.c" "$http/utils/http_body.c" "$http/utils/json_limits.c" "$cj/cJSON.c" -lm -o "$out.h"
+    "$http/utils/read_http_request_content.c" "$http/utils/http_body.c" "$http/utils/json_limits.c" "$http/utils/http_validate.c" "$cj/cJSON.c" -lm -o "$out.h"
 "$out.h"
+
+# the screen handlers (a screen number is a whole number below MAX_SCREEN, from a body and from a query string), as they are
+out2=${out}.sc
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -Wno-unused-variable -Wno-sign-compare -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -I"$here/shim" -I"$http/include" -I"$cj" "$here/test_screens.c" \
+    "$http/api/ui/screens/scr_active.c" "$http/api/ui/screens/scr_refresh.c" "$http/api/ui/screens/scr_schedule.c" \
+    "$http/utils/http_query.c" "$http/utils/http_validate.c" "$http/utils/json_limits.c" "$cj/cJSON.c" -lm -o "$out2"
+"$out2"
+rm -f "$out2"

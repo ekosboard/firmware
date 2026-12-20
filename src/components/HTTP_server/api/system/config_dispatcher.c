@@ -11,39 +11,39 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
 
     if (req->method == HTTP_GET)
     {
-        if (strcmp(req->uri, "/api/system/config/device-info") == 0)
+        if (http_uri_is(req->uri, "/api/system/config/device-info"))
         {
             return device_info_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/ping") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/ping"))
         {
             return ping_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/diagnostic") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/diagnostic"))
         {
             return diagnostic_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/timeout") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/timeout"))
         {
             return config_timeout_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/auth") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/auth"))
         {
             return auth_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/timezone") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/timezone"))
         {
             return timezone_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/session") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/session"))
         {
             return config_session_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/time-format") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/time-format"))
         {
             return time_format_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/time") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/time"))
         {
             return time_get_handler(req);
         }
@@ -55,39 +55,39 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_POST)
     {
-        if (strcmp(req->uri, "/api/system/config/complete") == 0)
+        if (http_uri_is(req->uri, "/api/system/config/complete"))
         {
             return config_complete_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/reboot") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/reboot"))
         {
             return reboot_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/timeout/extend") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/timeout/extend"))
         {
             return config_timeout_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/auth") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/auth"))
         {
             return auth_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/timezone") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/timezone"))
         {
             return timezone_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/session") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/session"))
         {
             return config_session_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/time-format") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/time-format"))
         {
             return time_format_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/time") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/time"))
         {
             return time_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/config/auth/token/regenerate") == 0)
+        else if (http_uri_is(req->uri, "/api/system/config/auth/token/regenerate"))
         {
             return auth_token_regenerate_post_handler(req);
         }
@@ -99,7 +99,7 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_PATCH)
     {
-        if (strcmp(req->uri, "/api/system/config/device-info") == 0)
+        if (http_uri_is(req->uri, "/api/system/config/device-info"))
         {
             return device_info_patch_handler(req);
         }
@@ -111,7 +111,7 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_PUT)
     {
-        if (strcmp(req->uri, "/api/system/config/auth/token") == 0)
+        if (http_uri_is(req->uri, "/api/system/config/auth/token"))
         {
             return auth_token_put_handler(req);
         }
