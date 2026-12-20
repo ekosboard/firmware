@@ -14,16 +14,6 @@
 extern "C" {
 #endif
 
-    /* What the board says about its clock now. `epoch_s` and `epoch_ms` are the clock itself, valid when source is not NONE. */
-    typedef struct
-    {
-        clock_source_t source;
-        bool           has_age;
-        int64_t        age_s;
-        int64_t        epoch_s;
-        int32_t        epoch_ms;
-    } clock_info_t;
-
     /* Creates the lock. First thing in app_main(), before any task that reads the clock; calling it again does nothing. */
     void clock_source_init(void);
 

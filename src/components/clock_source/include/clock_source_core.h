@@ -77,6 +77,17 @@ extern "C" {
     /* The rule of POST /api/system/config/time, on what clock_view() said before the request. */
     clock_set_decision_t clock_decide_app_set(const clock_view_t *now, double epoch);
 
+    /* What the board says about its clock now: clock_view() plus the clock itself (epoch_s and epoch_ms, valid when the
+     * source is not NONE). Built by clock_source_get(); the body of GET /api/system/config/time is written from it. */
+    typedef struct
+    {
+        clock_source_t source;
+        bool           has_age;
+        int64_t        age_s;
+        int64_t        epoch_s;
+        int32_t        epoch_ms;
+    } clock_info_t;
+
     /* The name of the source in the JSON ("none", "sntp", "app") and in the log. */
     const char *clock_source_name(clock_source_t source);
 

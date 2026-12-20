@@ -7,6 +7,7 @@
 #include "main.h"
 #include "screen_manager.h"
 #include "widget.h"
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -167,7 +168,12 @@ typedef struct {
 /* How long a refresh started by widget_manager_refresh_data() waits for the station and the SNTP time. */
 #define DATA_REFRESH_LINK_WAIT_MS  20000
 
+static void refresh_widget_data_ex(bool all_due, bool time_of_day, bool from_memory);
+
 static volatile bool s_data_refresh_running = false;
+/* The app gave the board the time while a refresh was running (widget_manager_clock_changed()): redo the "time of day" refresh
+ * when that one ends, the widgets it left on "--:--" show the time then. */
+static atomic_bool s_clock_redo = false;
 
 static void data_refresh_task(void *arg)
 {
@@ -236,6 +242,8 @@ static void data_refresh_task(void *arg)
 
     free(job);
     s_data_refresh_running = false;
+    if (atomic_exchange(&s_clock_redo, false))
+        refresh_widget_data_ex(false, true, false);
     vTaskDelete(NULL);
 }
 
@@ -332,6 +340,23 @@ void widget_manager_timezone_changed(void)
     /* all_due false: no wait for the link (the user is talking to the board, the time is what it is); the clock
      * shows "no data" when the time was never set. If another refresh is running, this one is skipped: the update
      * manager redoes the cycle when the session ends and the next boundary is computed in the new zone anyway. */
+    refresh_widget_data_ex(false, true, false);
+}
+
+void widget_manager_clock_changed(void)
+{
+    /* The time came from the app (POST /api/system/config/time): the clock, the date and the other widgets that write the time
+     * of day leave "--:--", in a refresh of their own like the timezone's. Unlike the timezone, the refresh that is running
+     * may be the one that waits (up to 20 s per widget) for a time and a network that a board in setup mode never gets: the
+     * request is kept and done when it ends. A job that ends between the test and the store takes the request itself. */
+    if (s_data_refresh_running)
+    {
+        atomic_store(&s_clock_redo, true);
+        if (s_data_refresh_running)
+            return;
+        if (!atomic_exchange(&s_clock_redo, false))
+            return;     /* the job that just ended took it */
+    }
     refresh_widget_data_ex(false, true, false);
 }
 

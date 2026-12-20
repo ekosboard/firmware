@@ -43,6 +43,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         {
             return time_format_get_handler(req);
         }
+        else if (strcmp(req->uri, "/api/system/config/time") == 0)
+        {
+            return time_get_handler(req);
+        }
         else
         {
             httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
@@ -78,6 +82,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         else if (strcmp(req->uri, "/api/system/config/time-format") == 0)
         {
             return time_format_post_handler(req);
+        }
+        else if (strcmp(req->uri, "/api/system/config/time") == 0)
+        {
+            return time_post_handler(req);
         }
         else if (strcmp(req->uri, "/api/system/config/auth/token/regenerate") == 0)
         {

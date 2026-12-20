@@ -20,6 +20,8 @@ idf_component_register(
     "api/system/config/cfg_session_body.c"
     "api/system/config/cfg_time_format.c"
     "api/system/config/cfg_time_format_body.c"
+    "api/system/config/cfg_time.c"
+    "api/system/config/cfg_time_body.c"
     "api/system/config/cfg_timeout.c"
     "api/system/ota_dispatcher.c"
     "api/system/ota/ota_abort.c"
@@ -66,6 +68,7 @@ idf_component_register(
     ota
     data_providers
     screen_scheduler
+    clock_source
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EKOS_API_VERSION="${EKOS_API_VERSION}")

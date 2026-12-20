@@ -47,6 +47,9 @@ void app_main(void)
     timezone_config_apply();
     timezone_config_set_changed_cb(widget_manager_timezone_changed);
 
+    /* The time the app gives (POST /api/system/config/time, fw#68): the widgets that show the time of day are redrawn. */
+    clock_source_set_changed_cb(widget_manager_clock_changed);
+
     /* The way the board writes a time of day (24 h or 12 h), in force from here on: every widget reads it when it draws. */
     time_format_store_load();
     time_format_store_set_changed_cb(widget_manager_time_format_changed);
