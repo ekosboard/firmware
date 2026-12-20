@@ -10,6 +10,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Battery widget: a battery icon before the percentage, a small size (114x44) that works alone without the side bar, a "Show voltage" setting (on by default), the whole widget in white on black under 15 %, and a refresh every hour between 06:00 and 22:00 instead of once at night.
 - Security: the board no longer restarts when it receives a broken or deeply nested request. It answers with an error instead.
 - Security: a client that stays connected without finishing its request can no longer block the board for ever, a request that is too big is refused, and the Wi-Fi requests no longer waste memory.
 - Security: screen numbers that do not exist (257, 1.5), Wi-Fi names longer than 32 characters and passwords longer than 64 are refused instead of being cut or taken for another value. A Wi-Fi name of exactly 32 characters now reconnects after a restart. A request with a "?" part (for example /ping?x=1) is understood like the same request without it.

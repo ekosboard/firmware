@@ -4,12 +4,13 @@
     "label": "Battery",
     "description": "Shows battery charge percentage and voltage. Reads directly from the on-board ADC, no network required.",
     "iconType": "󰂁",
-    "size": { "width": 150, "height": 100 },
-    "position": { "x": 0, "y": 0 },
+    "size": { "width": 150, "height": 100, "min": { "width": 114, "height": 44 } },
+    "position": { "x": 8, "y": 8 },
     "update_interval": "1h",
-    "update_schedule": { "start": "00:00", "end": "01:00" },
+    "update_schedule": { "start": "06:00", "end": "22:00" },
     "requires": { "wifi": false },
     "settings": [
+        { "key": "show_voltage", "type": "boolean", "label": "Show voltage", "help": "Voltage under the percentage. Ignored in the smallest size.", "default": "true" },
         { "key": "data_source", "type": "string", "internal": true, "default": "battery" },
         { "key": "data_key", "type": "string", "internal": true, "default": "battery_pct" }
     ]
