@@ -1021,6 +1021,13 @@ board, or that was accepted by mistake, into a 400 (408 for a stalled body); a s
   routes refuse a body that is not flat before parsing. A property that must be a string is read with `json_get_string()`
   (NULL unless `cJSON_IsString`): `wifi/credentials` and `wifi/switch` took `valuestring` of a number (NULL) and panicked.
   `unregister_widget()` already had its `lv_obj != NULL` guard on `dev` (fw#67): nothing to do.
+- **Bodies (fw#33).** `read_http_request_content(req, &content, max_len)` refuses `Content-Length` above `max_len` (400, before any
+  allocation: `HTTP_BODY_MAX_SMALL` 1024 for the Wi-Fi, `ota/start` and `device-info` bodies, `HTTP_BODY_MAX_WIDGETS` 32 KiB for
+  `PUT /api/ui/widgets`; 4 widgets as big as the biggest `json_value` are 12.7 KB, `test_body_caps.c` rebuilds them from the limits of
+  the widgets). The read (`http_body_read()`, pure) gives up after `HTTP_BODY_TIMEOUTS_MAX` = 3 timeouts in a row (the socket
+  timeout is 5 s: 15 s) or `HTTP_BODY_DEADLINE_MS` = 30 s for an incomplete body, and answers 408; a body that arrived is never
+  refused for its age. The same bound is in the small readers (`cfg_session`, `cfg_time_format`, `cfg_time`, `cfg_timezone`) and in
+  `ota/upload` (timeouts only: one request may carry the whole image). `wifi/credentials` and `wifi/switch` free the body.
 
 ## Known issues
 

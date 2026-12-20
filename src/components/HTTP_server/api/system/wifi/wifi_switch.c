@@ -8,10 +8,11 @@ static QueueHandle_t wifi_switch_queue;
 esp_err_t wifi_switch_post_handler(httpd_req_t *req)
 {
     char *content = NULL;
-    if (read_http_request_content(req, &content) != ESP_OK)
+    if (read_http_request_content(req, &content, HTTP_BODY_MAX_SMALL) != ESP_OK)
         return ESP_FAIL;
 
     cJSON *root = json_parse_limited(content);
+    free(content);      /* the body was never freed, on any path */
     if (!root)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");

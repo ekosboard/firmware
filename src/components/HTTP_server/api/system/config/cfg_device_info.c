@@ -129,7 +129,7 @@ esp_err_t device_info_patch_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "Method: PATCH");
 
     char *content = NULL;
-    if (read_http_request_content(req, &content) != ESP_OK)
+    if (read_http_request_content(req, &content, HTTP_BODY_MAX_SMALL) != ESP_OK)
     {
         return ESP_FAIL;
     }

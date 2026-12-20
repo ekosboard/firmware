@@ -56,19 +56,10 @@ esp_err_t config_session_post_handler(httpd_req_t *req)
     }
 
     char buf[SESSION_BODY_MAX + 1];
-    size_t received = 0;
-    while (received < req->content_len)
-    {
-        int ret = httpd_req_recv(req, buf + received, req->content_len - received);
-        if (ret == HTTPD_SOCK_ERR_TIMEOUT)
-            continue;
-        if (ret <= 0)
-        {
-            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, NULL);
-            return ESP_FAIL;
-        }
-        received += (size_t)ret;
-    }
+    /* the whole body, at most 15 s without a byte and 30 s in all (http_body.h): a client that stalls no longer holds the server */
+    if (http_body_recv_all(req, buf, req->content_len) != ESP_OK)
+        return ESP_FAIL;
+    size_t received = req->content_len;
     buf[received] = '\0';
 
     config_session_display_t display;

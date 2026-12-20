@@ -56,7 +56,7 @@ esp_err_t widgets_put_handler(httpd_req_t *req)
     }
 
     char *content = NULL;
-    if (read_http_request_content(req, &content) != ESP_OK)
+    if (read_http_request_content(req, &content, HTTP_BODY_MAX_WIDGETS) != ESP_OK)
     {
         return ESP_FAIL;
     }

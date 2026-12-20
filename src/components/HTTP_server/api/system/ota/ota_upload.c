@@ -5,6 +5,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
 #include "ota_context.h"
+#include "http_body.h"
 #include "cJSON.h"
 
 static const char *TAG = "/api/system/ota/upload";
@@ -41,16 +42,22 @@ esp_err_t ota_upload_post_handler(httpd_req_t *req)
     esp_err_t err = ESP_OK;
 
     // If server doesn't provide content_len, read until 0 or until recv returns <=0
+    /* A client that stops sending no longer holds the server for ever: HTTP_BODY_TIMEOUTS_MAX timeouts in a row (15 s) end the
+     * request like a closed connection (http_body.h). There is no deadline on the whole body here: a single request may carry the
+     * whole image and take a minute. */
+    int timeouts = 0;
     while (remaining > 0)
     {
         int to_read = remaining > CHUNK_BUF_SIZE ? CHUNK_BUF_SIZE : remaining;
         int r = httpd_req_recv(req, (char*)buf, to_read);
         if (r <= 0)
         {
-            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < HTTP_BODY_TIMEOUTS_MAX)
+                continue;
             ESP_LOGW(TAG, "recv returned %d", r);
             break;
         }
+        timeouts = 0;
 
         size_t written = 0;
         err = ota_context_write(offset + total_written, buf, r, &written);
