@@ -2,7 +2,7 @@
     "schema": 1,
     "widget_type": "stock_chart",
     "label": "Stock chart",
-    "description": "Renders a price chart for any stock or crypto ticker.",
+    "description": "Shows the price of gold or silver as a curve of the last 50 daily prices (AlphaVantage, needs an API key).",
     "iconType": "",
     "size": { "width": 400, "height": 200, "min": { "width": 300, "height": 140 } },
     "position": { "x": 200, "y": 0 },
@@ -10,7 +10,7 @@
     "update_schedule": { "start": "06:00", "end": "20:00" },
     "requires": { "wifi": true },
     "settings": [
-        { "key": "symbol", "type": "string", "label": "Symbol", "help": "Ticker, for example XAU.", "required": true, "default": "XAU" },
+        { "key": "symbol", "type": "string", "label": "Symbol", "help": "XAU for gold or XAG for silver.", "required": true, "default": "XAU" },
         { "key": "interval", "type": "string", "label": "Interval", "default": "daily" },
         { "key": "apikey", "type": "string", "label": "API key", "secret": true, "required": true, "default": "" },
         { "key": "function", "type": "string", "internal": true, "default": "GOLD_SILVER_HISTORY" }
