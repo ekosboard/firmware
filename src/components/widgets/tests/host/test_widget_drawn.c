@@ -2,13 +2,16 @@
  *
  * A widget stored on a screen that is not shown has never been drawn: lv_obj and child are NULL, because only the
  * draw function sets them. The update manager called the data update function of such a widget all the same, and
- * widget_simple_date_update_data() writes to child->day_of_week_label: LoadProhibited at the first update cycle
- * (board, 2026-12-01: simple_date on screen 0, active screen 1). simple_date, day_weather and stock_chart do not
- * check their child.
+ * widget_simple_date_update_data() wrote to child->day_of_week_label: LoadProhibited at the first update cycle
+ * (board, 2026-12-01: simple_date on screen 0, active screen 1). simple_date, day_weather and stock_chart did not
+ * check their child. Since the rework of simple_date (design SPEC 8.5, 2026-12-22) the real simple_date.c checks it
+ * (like battery_display and stock_chart): the defect is now reproduced with a stand-in that dereferences its child
+ * the way the widgets that still do not check it (day_weather) do, and the real simple_date.c is checked to refuse.
  *
  *   test_widget_drawn            the checks (exit status 0 = all passed)
- *   test_widget_drawn reproduce  calls the data update of a never drawn simple_date the way the update manager did,
- *                                in a child process: it must die with SIGSEGV (this is the defect)
+ *   test_widget_drawn reproduce  calls the data update of a never drawn widget that does not check its child the
+ *                                way the update manager did, in a child process: it must die with SIGSEGV (this is
+ *                                the defect); and that of the real simple_date, which must come back with ESP_FAIL
  * Usage: sh run-drawn.sh */
 #include "widget.h"
 #include "widget/simple_date.h"
@@ -94,6 +97,10 @@ static void test_real_simple_date(void)
     CHECK(widget_run_update_data(&g_simple_date) == ESP_ERR_INVALID_STATE, "undrawn simple_date: refused");
     CHECK(g_simple_date.lv_obj == NULL && g_simple_date.child == NULL, "undrawn simple_date: still undrawn");
 
+    /* The real function, called with no gate at all (what the update manager did before the fix): it checks its child. */
+    CHECK(widget_simple_date_update_data() == ESP_FAIL, "undrawn simple_date: the update function itself refuses");
+    CHECK(widget_simple_date_update() == ESP_FAIL, "undrawn simple_date: the layout update itself refuses");
+
     /* Drawn by its draw function (as the screen manager does when the screen becomes active): the data update runs
      * and shows the date, as it did before. */
     CHECK(widget_simple_date_draw((lv_obj_t *)&g_simple_date) == ESP_OK, "draw");   /* the screen object is not used by the stub */
@@ -113,6 +120,17 @@ static void test_real_simple_date(void)
             stub_label_text(c->day_of_month_label), num);
 }
 
+/* A widget that does not check its child (day_weather, in the tree): the update function the manager used to call with no gate. */
+static esp_err_t unchecked_update_data(void)
+{
+    widget_t *w = NULL;
+
+    get_widget_by_type(WIDGET_TYPE_SIMPLE_DATE, &w);
+    const simple_date_t *c = w->child;                 /* NULL: never drawn */
+    lv_label_set_text(c->day_of_week_label, "--");     /* the fault */
+    return ESP_OK;
+}
+
 /* The defect itself: what the update manager did before (the function pointer, no check) on a never drawn widget. */
 static int reproduce(void)
 {
@@ -121,6 +139,7 @@ static int reproduce(void)
     {
         freopen("/dev/null", "w", stderr);
         new_simple_date();
+        g_simple_date.update_data_function = unchecked_update_data;
         g_simple_date.update_data_function();       /* run_update_data() before the fix */
         _exit(0);                                   /* reached = no crash */
     }
@@ -128,7 +147,7 @@ static int reproduce(void)
     waitpid(pid, &status, 0);
     if (WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV)
     {
-        printf("reproduced: the data update of a never drawn simple_date died with SIGSEGV (NULL child)\n");
+        printf("reproduced: the data update of a never drawn widget that does not check its child died with SIGSEGV (NULL child)\n");
         return 0;
     }
     printf("NOT reproduced: status 0x%x\n", status);

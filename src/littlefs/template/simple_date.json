@@ -2,7 +2,7 @@
     "schema": 1,
     "widget_type": "simple_date",
     "label": "Simple Date",
-    "description": "Displays the current date and time. Fully local, no network required.",
+    "description": "The day of the week and the day of the month, in large digits. Fully local, no network required.",
     "iconType": "󰃶",
     "size": { "width": 250, "height": 200, "min": { "width": 170, "height": 170 } },
     "position": { "x": 10, "y": 10 },

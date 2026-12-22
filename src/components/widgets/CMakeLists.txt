@@ -62,6 +62,7 @@ idf_component_register(
     "widget_utils/side_bar_model.c"
     "widget_utils/side_bar_status.c"
     "widget_utils/battery_display_model.c"
+    "widget_utils/simple_date_model.c"
     "widget_utils/stock_chart_model.c"
     "widget_utils/stock_chart_source.c"
     "widget_utils/air_quality.c"

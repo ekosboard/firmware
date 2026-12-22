@@ -285,8 +285,8 @@ static uint64_t run_update_data(widget_t **batch, size_t count)
     widget_schedule_batch_begin();
     for (size_t i = 0; i < count; i++)
     {
-        /* Not called at all for a widget that was never drawn: simple_date, day_weather and stock_chart
-         * dereference their child, which only the draw function sets (ekos-firmware#67). */
+        /* Not called at all for a widget that was never drawn: day_weather dereferences its child, which only
+         * the draw function sets (ekos-firmware#67). */
         drawn[i] = widget_is_drawn(batch[i]);
         err[i] = widget_run_update_data(batch[i]);
     }

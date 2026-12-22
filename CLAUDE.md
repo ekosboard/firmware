@@ -679,7 +679,8 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
   frame is the box style, not a child object: `lv_obj_clean(box)` does not remove it. Black and opaque: on the 1-bit
   panel any opacity above zero is solid black anyway (the 30 % of the old border was black). `side_bar` has none.
   A box that had its own padding or border says so before the call (`border_width 0` and its padding, as
-  `simple_date.c` does: 8 px, and 8 + `WIDGET_FRAME_WIDTH` on the right and at the bottom), because the LVGL theme
+  `day_weather.c` does: 8 px, and 8 + `WIDGET_FRAME_WIDTH` on the right and at the bottom; `simple_date.c` sets both to 0 and places
+  everything from the corner), because the LVGL theme
   adds a 2 px border to a fresh `lv_obj_create` and the helper keeps what it finds.
   Tests: `sh components/widgets/tests/host/run-frame.sh` (real LVGL, I1 display; 175 checks).
 

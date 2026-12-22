@@ -17,7 +17,7 @@
  *     drawn in the last WIDGET_FRAME_WIDTH px of the right and bottom edges: the design keeps 8 px at least.
  *     "The content area it had" is what the box has when the helper is called, and a fresh lv_obj_create() carries the
  *     theme's 2 px border: a box that had its own padding or border sets border_width 0 and its padding first
- *     (simple_date.c: 8 px, and 8 + WIDGET_FRAME_WIDTH on the right and at the bottom, what its old border took).
+ *     (a box that kept the room of its old border sets 8 px, and 8 + WIDGET_FRAME_WIDTH on the right and at the bottom: day_weather.c).
  *   - A box that is big in both directions (WIDGET_FRAME_BIG_W x WIDGET_FRAME_BIG_H or more) has no frame: it
  *     is a block of its own. A box that grows past the limit loses its frame, one that shrinks under it gets it
  *     back, the next time widget_frame_apply() is called.

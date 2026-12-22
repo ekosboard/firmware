@@ -11,6 +11,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 
 ## [Unreleased]
 - Stock chart widget (gold and silver): a new look in two sizes (300x140 and 400x200), with the last price in large type, an arrow up or down, the variation, and a curve of the last 50 prices with hatching under it. Prices with decimals now give a real curve. When an update fails, the prices already shown stay on the screen; before the first answer the widget says "No data" instead of made-up numbers.
+- Simple date widget: a new look. The day of the week and the day of the month in large bold type with a thin line between them, in two sizes (170x170 and 250x200, chosen from the size of the box), and "--" until the board knows the time. The day of the month still has two digits (03). The widget now shows the right date as soon as it is drawn, not only after the nightly update.
 - Battery widget: a battery icon before the percentage, a small size (114x44) that works alone without the side bar, a "Show voltage" setting (on by default), the whole widget in white on black under 15 %, and a refresh every hour between 06:00 and 22:00 instead of once at night.
 - Security: the board no longer restarts when it receives a broken or deeply nested request. It answers with an error instead.
 - Security: a client that stays connected without finishing its request can no longer block the board for ever, a request that is too big is refused, and the Wi-Fi requests no longer waste memory.
