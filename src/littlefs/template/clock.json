@@ -11,6 +11,7 @@
     "requires": { "wifi": false },
     "settings": [
         { "key": "style", "type": "string", "label": "Style", "help": "paper (black on white) or block (white on black). Any other value gives paper.", "default": "paper" },
+        { "key": "show_date", "type": "boolean", "label": "Show date", "help": "The day and the date above the time. Off: the time alone.", "default": "true" },
         { "key": "align_to_clock", "type": "string", "internal": true, "default": "true" }
     ]
 }

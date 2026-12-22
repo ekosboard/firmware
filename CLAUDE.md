@@ -683,6 +683,11 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
   everything from the corner), because the LVGL theme
   adds a 2 px border to a fresh `lv_obj_create` and the helper keeps what it finds.
   Tests: `sh components/widgets/tests/host/run-frame.sh` (real LVGL, I1 display; 175 checks).
+- Widget header (2026-12-22, Raphaël's decision): the header (title, day or date) comes first, then the 2 px rule,
+  then the main content, so that widgets read alike. `clock` follows it since that date: the date is its header, and
+  its setting `show_date` (default `"true"`) removes header and rule and centres the time alone
+  (`widget_utils/clock_model.c` holds every position; `sh components/widgets/tests/host/run-clock.sh`, real LVGL).
+  Not changed: `battery_display` M with its voltage still has the percentage above its rule.
 
 ## HTTP API contract
 

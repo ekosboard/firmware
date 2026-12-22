@@ -11,8 +11,8 @@ typedef struct clock_widget_s {
     lv_obj_t    *time_label;
     lv_obj_t    *weekday_label;
     lv_obj_t    *date_label;
-    lv_obj_t    *ampm_label;        /* "AM" / "PM" on the bottom line, 12 h only (hidden in 24 h and without a time) */
-    lv_obj_t    *rule;              /* the 2 px line under the time (classes M and L) */
+    lv_obj_t    *ampm_label;        /* "AM" / "PM", 12 h only (hidden in 24 h and without a time) */
+    lv_obj_t    *rule;              /* the 2 px line between the header and the time (hidden without date) */
 } clock_widget_t;
 
 #ifdef __cplusplus
