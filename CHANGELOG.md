@@ -10,6 +10,7 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+- Touch wake-up (boards with a touch screen): the board now keeps the hours during which a touch on the screen should wake it, up to 8 ranges with optional days. HTTP API 0.11.0: a new setting for it (older firmware does not have it, the app then hides it). The wake-up itself comes in a following update.
 - Clock widget: the day and date now come first, above a thin line, with the time below, like the other widgets. A new "Show date" setting (on by default) leaves only the time, centred in the widget.
 - Stock chart widget (gold and silver): a new look in two sizes (300x140 and 400x200), with the last price in large type, an arrow up or down, the variation, and a curve of the last 50 prices with hatching under it. Prices with decimals now give a real curve. When an update fails, the prices already shown stay on the screen; before the first answer the widget says "No data" instead of made-up numbers.
 - Simple date widget: a new look. The day of the week and the day of the month in large bold type with a thin line between them, in two sizes (170x170 and 250x200, chosen from the size of the box), and "--" until the board knows the time. The day of the month still has two digits (03). The widget now shows the right date as soon as it is drawn, not only after the nightly update.

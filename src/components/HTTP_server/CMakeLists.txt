@@ -22,6 +22,8 @@ idf_component_register(
     "api/system/config/cfg_time_format_body.c"
     "api/system/config/cfg_time.c"
     "api/system/config/cfg_time_body.c"
+    "api/system/config/cfg_touch_wake.c"
+    "api/system/config/cfg_touch_wake_body.c"
     "api/system/config/cfg_timeout.c"
     "api/system/ota_dispatcher.c"
     "api/system/ota/ota_abort.c"
@@ -74,6 +76,7 @@ idf_component_register(
     data_providers
     screen_scheduler
     clock_source
+    touch_wake
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EKOS_API_VERSION="${EKOS_API_VERSION}")

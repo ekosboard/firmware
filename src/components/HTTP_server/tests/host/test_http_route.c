@@ -86,6 +86,20 @@ static void test_policy(void)
     };
     for (size_t i = 0; i < sizeof(protected_uri) / sizeof(protected_uri[0]); i++)
         CHECK(http_auth_policy_for(protected_uri[i], HTTP_AUTH_METHOD_GET) == HTTP_AUTH_TOKEN_REQUIRED, "GET '%s' needs the token", protected_uri[i]);
+    /* touch-wake (API 0.11.0): default deny, nothing in the table, a query string or a slash does not open it, whatever the method */
+    static const char *const touch_wake_uri[] = {
+        "/api/system/config/touch-wake", "/api/system/config/touch-wake?x=1", "/api/system/config/touch-wake#x",
+        "/api/system/config/touch-wake/", "/api/system/config/touch-wake?/api/system/config/ping",
+    };
+    for (size_t i = 0; i < sizeof(touch_wake_uri) / sizeof(touch_wake_uri[0]); i++)
+    {
+        CHECK(http_auth_policy_for(touch_wake_uri[i], HTTP_AUTH_METHOD_GET) == HTTP_AUTH_TOKEN_REQUIRED, "GET '%s' needs the token", touch_wake_uri[i]);
+        CHECK(http_auth_policy_for(touch_wake_uri[i], HTTP_AUTH_METHOD_POST) == HTTP_AUTH_TOKEN_REQUIRED, "POST '%s' needs the token", touch_wake_uri[i]);
+        CHECK(http_auth_policy_for(touch_wake_uri[i], HTTP_AUTH_METHOD_PUT) == HTTP_AUTH_TOKEN_REQUIRED, "PUT '%s' needs the token", touch_wake_uri[i]);
+        CHECK(http_auth_policy_for(touch_wake_uri[i], HTTP_AUTH_METHOD_OTHER) == HTTP_AUTH_TOKEN_REQUIRED, "PATCH '%s' needs the token", touch_wake_uri[i]);
+    }
+    CHECK(http_uri_is("/api/system/config/touch-wake?x=1", "/api/system/config/touch-wake"), "the route is the path");
+    CHECK(!http_uri_is("/api/system/config/touch-wake/", "/api/system/config/touch-wake") && !http_uri_is("/api/system/config/touch-wakes", "/api/system/config/touch-wake"), "no other path is the route");
     CHECK(http_auth_policy_for(NULL, HTTP_AUTH_METHOD_GET) == HTTP_AUTH_TOKEN_REQUIRED, "NULL");
 }
 

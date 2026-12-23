@@ -42,6 +42,10 @@ extern "C" {
  *    small blocks of internal RAM: more would only starve the board. */
 #define HTTP_BODY_MAX_SMALL         1024
 #define HTTP_BODY_MAX_WIDGETS       (32 * 1024)
+/*  - POST touch-wake: 8 ranges {"start":"22:00","end":"02:00","days":["mon","tue","wed","thu","fri","sat","sun"]} are 691 bytes written
+ *    compact (what the app sends), 1535 with an indentation of 2 spaces; with 4 spaces the same list is 2245 bytes and is refused
+ *    (seen on the board, 2026-12-23). */
+#define HTTP_BODY_MAX_TOUCH_WAKE    2048
 
 typedef enum
 {

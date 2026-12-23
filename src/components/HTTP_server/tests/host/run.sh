@@ -1,6 +1,6 @@
 #!/bin/sh
-# Host tests of the HTTP server: the bodies of POST /api/system/config/session, /time-format and /time (cfg_*_body.c with
-# config_session.c, time_format.c and clock_source_core.c), the depth bound of the JSON bodies (json_limits.c), and the Wi-Fi
+# Host tests of the HTTP server: the bodies of POST /api/system/config/session, /time-format, /time and /touch-wake (cfg_*_body.c with
+# config_session.c, time_format.c, clock_source_core.c and touch_wake_core.c), the depth bound of the JSON bodies (json_limits.c), and the Wi-Fi
 # handlers compiled as they are against shim/ (test_handlers.c). No ESP-IDF, only cJSON. From anywhere: sh run.sh. Needs gcc (or cc) and cJSON.c: the managed component of the build
 # (src/managed_components/espressif__cjson/cJSON, there once the project was configured), the copy of the IDF component
 # manager cache, or CJSON_DIR. Exit status 0 = every check passed.
@@ -17,7 +17,7 @@ if [ ! -f "$cj/cJSON.c" ]; then
     exit 2
 fi
 out=${TMPDIR:-/tmp}/test_cfg_session_body.$$
-trap 'rm -f "$out" "$out.tf" "$out.tm" "$out.jl" "$out.jd" "$out.hb" "$out.bc" "$out.h" "$out.hr" "$out.hv"; rm -rf "$out.cj"' EXIT
+trap 'rm -f "$out" "$out.tf" "$out.tm" "$out.tw" "$out.jl" "$out.jd" "$out.hb" "$out.bc" "$out.h" "$out.hr" "$out.hv"; rm -rf "$out.cj"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$http/api/system/config" -I"$fs/include" -I"$cj" "$here/test_cfg_session_body.c" \
     "$http/api/system/config/cfg_session_body.c" "$fs/config_session.c" "$cj/cJSON.c" -lm -o "$out"
@@ -30,6 +30,10 @@ clock=$http/../clock_source
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
     -I"$http/api/system/config" -I"$clock/include" -I"$cj" "$here/test_cfg_time_body.c" \
     "$http/api/system/config/cfg_time_body.c" "$clock/clock_source_core.c" "$cj/cJSON.c" -lm -o "$out.tm"
+tw=$http/../touch_wake
+${CC:-gcc} -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -I"$http/api/system/config" -I"$http/include" -I"$tw/include" -I"$cj" \
+    "$here/test_cfg_touch_wake_body.c" "$http/api/system/config/cfg_touch_wake_body.c" "$http/utils/json_limits.c" "$tw/touch_wake_core.c" "$cj/cJSON.c" -lm -o "$out.tw"
+"$out.tw"
 "$out.tm"
 
 # json_limits.c: the scan and json_parse_limited() with the default cJSON, then the scan against a cJSON whose nesting limit is 6

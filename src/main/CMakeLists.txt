@@ -42,6 +42,7 @@ idf_component_register(
     spi_manager
     sd_card
     clock_source
+    touch_wake
 )
 
 #littlefs_create_partition_image(littlefs ../littlefs FLASH_IN_PROJECT)

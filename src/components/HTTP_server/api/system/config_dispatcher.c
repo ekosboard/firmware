@@ -47,6 +47,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         {
             return time_get_handler(req);
         }
+        else if (http_uri_is(req->uri, "/api/system/config/touch-wake"))
+        {
+            return touch_wake_get_handler(req);
+        }
         else
         {
             httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Endpoint not found");
@@ -86,6 +90,10 @@ esp_err_t config_dispatcher_handler(httpd_req_t *req)
         else if (http_uri_is(req->uri, "/api/system/config/time"))
         {
             return time_post_handler(req);
+        }
+        else if (http_uri_is(req->uri, "/api/system/config/touch-wake"))
+        {
+            return touch_wake_post_handler(req);
         }
         else if (http_uri_is(req->uri, "/api/system/config/auth/token/regenerate"))
         {
