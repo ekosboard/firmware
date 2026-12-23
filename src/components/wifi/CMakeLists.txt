@@ -10,6 +10,7 @@ idf_component_register(
     "wifi_link.c"
     "wifi_rejoin.c"
     "wifi_rejoin_policy.c"
+    "wifi_on_demand.c"
     "SNTP.c"
     "scan.c"
     "wifi_switch_task.c"
