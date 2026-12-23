@@ -1,0 +1,17 @@
+menu "EKOS -- Touch wake-up"
+
+config EKOS_TOUCH_WAKE
+    bool "Wake the board by a touch on the screen, in the hours the user chose (needs the GT911)"
+    depends on USE_GT911
+    default n
+    help
+        Keeps the touch controller awake in its low-power scan (about 5 mA measured on the desk board, 3.3 mA in the datasheet)
+        during the ranges of /api/system/config/touch-wake, and uses its INT line (GPIO48, active low) as a wake source of the
+        light sleep. A touch wakes the board, which checks it (a finger, not a palm, in a range, on a good battery) and sleeps
+        again for the rest of its timer. The controller stops listening on a touch that does not end (a lock), outside the
+        ranges, on a low battery and while the board has no time of day.
+
+        Off by default: the board then behaves as before (the controller sleeps at the end of every session) and the route
+        answers "available": false. What a touch DOES after it wakes the board (the touch window) is a later step: do not
+        ship an image with this on before it exists.
+endmenu

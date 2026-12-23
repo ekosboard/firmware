@@ -17,8 +17,9 @@ void touch_wake_env_set_touch_ok(bool ok)
 void touch_wake_env_get(touch_wake_env_t *env)
 {
     env->available = false;
-#ifdef CONFIG_USE_GT911
-    /* gt911_init() adds the device to the I2C bus: the handle is set only when the controller was started. */
+#if defined(CONFIG_USE_GT911) && defined(CONFIG_EKOS_TOUCH_WAKE)
+    /* gt911_init() adds the device to the I2C bus: the handle is set only when the controller was started. Without CONFIG_EKOS_TOUCH_WAKE the
+     * image cannot wake by touch, so it says so (the app shows nothing) even if the board has a controller. */
     env->available = gt911_get() != NULL && gt911_get()->dev != NULL;
 #endif
     env->touch_ok = s_touch_ok;

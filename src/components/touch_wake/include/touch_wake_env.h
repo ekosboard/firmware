@@ -11,8 +11,8 @@
 extern "C" {
 #endif
 
-/* Fills `env`: available = this image has a touch controller (CONFIG_USE_GT911) and it was started (gt911_init() succeeded in adding it
- * to the bus), battery_ok = the battery tier is NORMAL (USB plugged counts), time_valid = the clock holds a time of day,
+/* Fills `env`: available = this image can wake by touch (CONFIG_EKOS_TOUCH_WAKE, which needs CONFIG_USE_GT911) and the controller was started
+ * (gt911_init() succeeded in adding it to the bus), battery_ok = the battery tier is NORMAL (USB plugged counts), time_valid = the clock holds a time of day,
  * touch_ok = no failure was reported. */
 void touch_wake_env_get(touch_wake_env_t *env);
 

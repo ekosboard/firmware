@@ -6,6 +6,7 @@
 #include "esp_bit_defs.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
+#include "esp_timer.h"
 #include "freertos/idf_additions.h"
 #include "freertos/projdefs.h"
 #include "input_chord.h"
@@ -17,6 +18,7 @@
 #include "sleep_wake.h"
 #include "soc/gpio_num.h"
 #include "state_manager.h"
+#include "touch_wake_power.h"
 #include "wifi.h"
 #include "wifi_cycle.h"
 #include <stdint.h>
@@ -166,6 +168,15 @@ void power_manager_task(void *pvParameters)
             battery_wake_t bw;
             bool lay_down = false;      /* the board lay down on an empty cell at least once in this round */
             bool refused = false;       /* the last light sleep did not happen (fw#78) */
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+            /* The touch wake-up (touch_wake_sleep.h): a touch on the screen, or the bound of a range, cuts the sleep short; the board looks
+             * at it and goes on sleeping for the REST of the timer that was asked for, with no display, no Wi-Fi and no battery reading.
+             * `tw_total_ms` and `tw_t0_us` are that timer and the moment it began (esp_timer counts the sleep, the FreeRTOS ticks do not). */
+            touch_wake_sleep_t tws = { .timer_ms = timer_value };
+            uint32_t tw_total_ms = timer_value;
+            int64_t tw_t0_us = esp_timer_get_time();
+            bool tw_resleep = false;    /* this sleep goes on with the rest of the one a touch or a bound cut short */
+#endif
 
             for (;;)
             {
@@ -175,10 +186,25 @@ void power_manager_task(void *pvParameters)
                     vTaskDelay(pdMS_TO_TICKS(SLEEP_WAKE_RETRY_PAUSE_MS));
                 }
 
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+                if (!tw_resleep)
+                {
+                    tw_total_ms = timer_value;
+                    tw_t0_us = esp_timer_get_time();
+                }
+                tw_resleep = false;
+                /* The controller listens or sleeps, and the timer may end at the next bound of the ranges (up to 300 ms with a finger down) */
+                touch_wake_sleep_begin(timer_value, &tws);
+                esp_sleep_enable_timer_wakeup((uint64_t)tws.timer_ms * 1000ULL);
+#else
                 esp_sleep_enable_timer_wakeup(timer_value * 1000ULL);
+#endif
                 enable_gpio_wakeup();
 
                 esp_err_t slept = esp_light_sleep_start();
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+                const bool tw_button_low = wake_button_low();       /* first: a button is a button, whatever else woke the board */
+#endif
 
                 /* esp_light_sleep_start() refuses to sleep when a wake source is already due (a timer of 0 ms, a
                  * button low): the cause then stays "undefined", and waiting for it to change never ended (fw#78,
@@ -192,6 +218,32 @@ void power_manager_task(void *pvParameters)
                     ESP_LOGW("POWER MANAGER", "light sleep refused (%s, timer %" PRIu32 " ms): taken as a wake-up (%s)",
                             esp_err_to_name(slept), timer_value, (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) ? "button" : "timer");
                 ESP_LOGW("POWER MANAGER", "Wakeup reason: %d", wakeup_reason);
+
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+                {
+                    touch_wake_pre_t tw_verdict;
+                    const touch_wake_wake_t tw_kind = touch_wake_sleep_end(&tws, refused, (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0,
+                                                                          (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0, tw_button_low, &tw_verdict);
+                    if (tw_kind != TOUCH_WAKE_WAKE_OTHER)
+                    {
+                        /* A touch (accepted or not: nothing acts on it before the touch window) or the bound of a range. No button is low:
+                         * this only takes the button wake-up off the sleep, and goes on for what is left of the timer. */
+                        disable_gpio_wakeup();
+                        uint32_t tw_rest_ms;
+                        if (touch_wake_rest(tw_total_ms, (esp_timer_get_time() - tw_t0_us) / 1000, &tw_rest_ms))
+                        {
+                            timer_value = tw_rest_ms;
+                            tw_resleep = true;
+                            refused = false;
+                            continue;
+                        }
+                        /* The timer was about to ring: this is the timer wake-up */
+                        ESP_LOGW("POWER MANAGER", "touch wake-up: the timer has ended, taken as a timer wake-up");
+                        wakeup_reason = BIT(ESP_SLEEP_WAKEUP_TIMER);
+                        touch_wake_real_wake();
+                    }
+                }
+#endif
 
                 /* The cell is read AT REST: first thing after the wake-up, before the e-paper restore (about 8 s of
                  * current), the Wi-Fi and the draws. One reading per wake-up feeds the battery tiers. */

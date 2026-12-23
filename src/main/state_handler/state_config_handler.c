@@ -338,7 +338,13 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             suspend_input_manager_task();
 #ifdef CONFIG_USE_GT911
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+            /* The controller stays as it is, with no touch read: the power manager decides before each sleep whether it listens (awake, INT
+             * armed) or sleeps (touch_wake_sleep_begin()), so that it is not put to sleep here only to be reset at once. */
+            gt911_hold(gt911_get());
+#else
             gt911_enter_sleep(gt911_get());
+#endif
 #endif
 
             xTaskNotifyGive(setup_task_handle[SCREEN_SCHEDULER_TASK]);
