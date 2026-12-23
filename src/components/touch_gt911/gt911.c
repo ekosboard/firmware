@@ -35,6 +35,7 @@ static TaskHandle_t         gt911_task_handle;
  * when the session is over): no lock. */
 static bool s_asleep;           /* gt911_enter_sleep() sent 0x05 and no reset has woken the controller since */
 static bool s_wake_armed;       /* INT (GPIO48) is a light-sleep wake source (gt911_wake_arm()) */
+static volatile uint32_t s_touch_count;     /* reads that found a point (gt911_touch_count()); written by the touch task only */
 
 #define GT911_ARM_DRAIN_US      300000      /* how long INT may stay active (a finger down) before the arming is given up */
 
@@ -265,6 +266,7 @@ esp_err_t gt911_read_touch_data(gt911_t *dev)
 
     portENTER_CRITICAL(&dev->lock);
     dev->data.points = touch_cnt;
+    s_touch_count++;
 
     for (uint8_t i = 0; i < touch_cnt; i++) {
         uint8_t *p = &buf[i * 8];
@@ -432,6 +434,40 @@ void gt911_wake_disarm(gt911_t *gt911)
     gpio_wakeup_disable(gt911->int_pin);
     gpio_pullup_dis(gt911->int_pin);
     s_wake_armed = false;
+}
+
+
+uint32_t gt911_touch_count(void)
+{
+    return s_touch_count;
+}
+
+
+bool gt911_wait_rest(gt911_t *gt911, uint32_t timeout_ms)
+{
+    if (gt911->dev == NULL || gt911->int_pin == GPIO_NUM_NC)
+        return false;
+    const int64_t t0 = esp_timer_get_time();
+    unsigned quiet = 0;
+    for (;;)
+    {
+        gt911_peek_t p;
+        if (gt911_peek(gt911, &p) != ESP_OK)
+            return false;
+        /* A finger that stays is reported at every period, so INT alone (high between two pulses) does not say it is up: the reads in a row
+         * must also hold no point */
+        const bool point = (p.status & 0x80) && (p.status & 0x0F) > 0;
+        if (!point && gpio_get_level(gt911->int_pin) == 1)
+        {
+            if (++quiet >= GT911_REST_QUIET_POLLS)
+                return true;
+        }
+        else
+            quiet = 0;
+        if ((esp_timer_get_time() - t0) / 1000 >= (int64_t)timeout_ms)
+            return false;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 }
 
 

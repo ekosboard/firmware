@@ -41,6 +41,9 @@ typedef struct {
     uint16_t size;          /* size of the first point when the data was ready, else 0 */
 } gt911_peek_t;
 
+/* gt911_wait_rest(): reads in a row (10 ms apart) with no point and INT high before the finger is taken as up */
+#define GT911_REST_QUIET_POLLS 5
+
 typedef enum {
     GT911_ARM_OK = 0,       /* INT is at rest (high) and is a light-sleep wake source (low level) */
     GT911_ARM_INT_ACTIVE,   /* INT stayed active for 300 ms: a touch that goes on. Nothing is armed. */
@@ -140,6 +143,19 @@ extern "C" {
     /* Leaves the controller as it is (awake or asleep) and stops reading touches: the board is awake for a cycle. A session that wants the
      * touch panel calls gt911_exit_sleep(). */
     void        gt911_hold(gt911_t *gt911);
+
+    /* ---- Touch window (lot 3) ---- */
+
+    /* How many reads of the touch task found at least one point since the start (it moves while a finger is down: a poll that sees it change
+     * knows the screen was touched since its last look). Wraps; compare for inequality only. */
+    uint32_t    gt911_touch_count(void);
+
+    /* Reads and clears the status until the controller has reported no point and INT has been at rest (high) for GT911_REST_QUIET_POLLS reads in
+     * a row (10 ms apart), at most `timeout_ms`. True: the finger is up (not measured on the board: a controller in Green mode reports less often).
+     * False: it is still down, or the bus failed. The window waits for it before
+     * it gives the touch panel back, so that the touch that woke the board (its finger may still be down while the display is restored) is not
+     * taken as a press of the screen that has just come up. */
+    bool        gt911_wait_rest(gt911_t *gt911, uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }
