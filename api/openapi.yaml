@@ -135,6 +135,23 @@ info:
     time", never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is
     `>= 0.10.0` exactly when the route exists.
 
+    ## Touch wake-up
+    Since 0.11.0 the user can let a touch on the screen wake the board during chosen hours of the day
+    (`GET`/`POST /api/system/config/touch-wake`). Without it a sleeping board wakes on a press of a switch or on its
+    timer only. A touch wake-up does **not** open a configuration session: the board stays awake a short while for
+    the touch screen, and the HTTP server is not started, so the app cannot reach the board that way (a press on a
+    switch still does). What the board offers while it is awake after a touch may grow in a later minor version: a
+    client must not rely on the board being unreachable after a touch.
+
+    Listening for touches costs battery for as long as a range of hours is open: the touch controller draws about
+    5 mA more than when it sleeps (measured on one board), which is about 5 mAh per hour of range, 0.16 % of a
+    3200 mAh cell per hour, and about 120 mAh (3.8 %) a day for a range that covers the whole day. The hours are the
+    local time of the board (`/api/system/config/timezone`). The route is **optional** for a client: a firmware older
+    than 0.11.0 answers `404` on it, and the app treats that as "the option does not exist on this board" (it does
+    not show it), never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later)
+    is `>= 0.11.0` exactly when the route exists. A board without a touch screen (the standard variant) answers
+    `available: false`.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -147,7 +164,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.10.0
+  version: 0.11.0
   contact:
     url: https://ekosboard.com
   license:
@@ -832,6 +849,180 @@ paths:
           description: Firmware older than 0.10.0 (no such route). Not an error for the app, the option is absent.
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /api/system/config/touch-wake:
+    get:
+      tags: [config]
+      summary: Get the touch wake-up setting
+      operationId: getTouchWake
+      description: |
+        Since 0.11.0; a firmware older than 0.11.0 answers `404`, which a client reads as "this board has no such
+        option". Needs the Bearer token while authentication is enabled (like every route that is not listed as
+        open, `timezone` included). A board where the user never chose answers `enabled: false` and an empty list.
+
+        `available` is `false` on a board that cannot do it: the standard variant (no touch screen,
+        `device-info.touch` is `false`), or a board whose touch controller did not start. `enabled`, `ranges` and
+        `max_ranges` are always sent, `ranges` as they were sent to `POST` (`days` in week order, absent when the
+        range has none). `active` is sent when `available` is `true`; `inactive_reason` only when `enabled` is `true`,
+        `available` is `true` and `active` is `false`.
+
+        The board answers while it is awake for a configuration session (a press on a switch, or just after an
+        update): `active` says what it will do when it sleeps again, not what it does now.
+      responses:
+        "200":
+          description: The setting, and whether the touch screen would wake the board if it went to sleep now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TouchWake"
+              examples:
+                default:
+                  summary: Never set
+                  value: { available: true, enabled: false, ranges: [], max_ranges: 8, active: false }
+                two_ranges:
+                  summary: On, morning and evening on weekdays, outside both now
+                  value:
+                    available: true
+                    enabled: true
+                    max_ranges: 8
+                    ranges:
+                      - { start: "06:00", end: "08:00" }
+                      - { start: "19:00", end: "20:30", days: [mon, tue, wed, thu, fri] }
+                    active: false
+                    inactive_reason: outside_range
+                listening:
+                  summary: On, inside a range
+                  value:
+                    available: true
+                    enabled: true
+                    max_ranges: 8
+                    ranges:
+                      - { start: "00:00", end: "24:00" }
+                    active: true
+                no_touch_screen:
+                  summary: Standard variant
+                  value: { available: false, enabled: false, ranges: [], max_ranges: 8 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.11.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Turn the touch wake-up on or off and set its hours
+      operationId: setTouchWake
+      description: |
+        Since 0.11.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is disabled
+        (a board in setup, through its access point, or just reset) no token is needed.
+
+        Send `enabled`, `ranges`, or both (at least one). `ranges` **replaces** the whole list (an empty list clears
+        it); without `ranges` the stored list is kept, so the app can switch the option on and off without sending
+        the hours again.
+
+        **What it does.** While the option is on and the local time is inside a range, a touch on the screen wakes
+        the board when it is asleep. The board then stays awake a short while for the touch screen only (on this
+        version about 30 seconds after the last touch and 5 minutes at the most; not settable here), with no
+        configuration session: the HTTP server is not started. A press on a switch still opens the configuration
+        session as always. The touch that wakes the board is not used: the screen answers a moment later and the
+        user touches again, and a very brief touch may not wake the board at all. A screen that stays touched
+        (an object lying on it) does not keep the board awake: it stops listening for a while.
+
+        **Battery.** Listening costs about 5 mA for as long as a range is open (the touch controller draws 5.1 mA
+        more than when it sleeps, measured on one board; its datasheet says 3.3 mA): about 5 mAh per hour, 0.16 %
+        of a 3200 mAh cell. A range that covers the whole day (`00:00` to `24:00`) costs about 120 mAh, 3.8 % of
+        the cell, a day. The board does not listen when its battery is low, unless USB power is plugged in.
+
+        **Time.** `start` and `end` are the local time of the board. `start` after `end` is a range that passes
+        midnight (`22:00` to `02:00`). `end` may be `24:00` (the end of the day); `00:00` is not accepted as an `end`.
+        `days` are the days on which the range **starts**; absent, every day. Ranges may overlap: the board listens
+        when any of them is open. Without a valid time the board does not listen (`inactive_reason: no_time`): see
+        `/api/system/config/time`.
+
+        **When it applies.** Stored in the flash (one write, all or nothing) and read each time the board goes to
+        sleep: a `POST` is necessarily sent during a configuration session, so it applies from the end of that
+        session. The `200` body is what `GET` now answers. The value survives a reboot, an OTA update and a Wi-Fi
+        network change; the factory reset (15 s two-switch gesture) puts it back to off with no range, the network
+        reset (5 s) leaves it.
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TouchWakeSet"
+            examples:
+              morning_and_evening:
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "06:00", end: "08:00" }
+                    - { start: "19:00", end: "20:30" }
+              all_day:
+                summary: Whole day
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "00:00", end: "24:00" }
+              passes_midnight:
+                summary: Friday and Saturday evenings until 02:00 the next morning
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "22:00", end: "02:00", days: [fri, sat] }
+              off:
+                summary: Switch it off and keep the hours
+                value: { enabled: false }
+      responses:
+        "200":
+          description: Stored. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TouchWake"
+        "400":
+          description: |
+            Invalid JSON (or nested too deeply); a body larger than 2048 bytes; neither `enabled` nor `ranges` sent;
+            `enabled` not a boolean; `ranges` not an array, or with more than `max_ranges` entries; an entry that is
+            not an object, with a `start` that is not `HH:MM`, an `end` that is not `HH:MM` (not `00:00`) or `24:00`,
+            `start` equal to `end`, or `days` that is empty, repeats a day or holds an unknown name; a result that
+            would be on with no range (`enabled: true` with an empty list, or with no list sent while none is stored,
+            or `ranges: []` sent while the option is on); `enabled: true` on a board where `available` is `false`. Keys it does not know are ignored. Nothing is stored. The body is plain text on the current
+            firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: range 2 end must be HH:MM or 24:00
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: range 2 end must be HH:MM or 24:00
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.11.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          description: The value could not be written to the flash (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
 
   /api/system/config/complete:
     post:
@@ -2040,6 +2231,87 @@ components:
               description: |
                 `true`: the time of the request is now the board's (`source` is `app`). `false`: the board kept its
                 own, because SNTP set the clock less than 24 hours ago.
+
+    TouchWakeDay:
+      type: string
+      enum: [mon, tue, wed, thu, fri, sat, sun]
+
+    TouchWakeRange:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Start of the range, `HH:MM` on 24 hours, local time of the board
+          example: "06:00"
+        end:
+          type: string
+          pattern: '^(00:(0[1-9]|[1-5][0-9])|(0[1-9]|1[0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: |
+            End of the range (excluded), `HH:MM` on 24 hours from `00:01`, or `24:00` for the end of the day
+            (`00:00` is refused). Before `start`: the range passes midnight. Never equal to `start`.
+          example: "08:00"
+        days:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/TouchWakeDay"
+          description: Days on which the range starts. Absent, every day.
+
+    TouchWakeInactiveReason:
+      type: string
+      enum: [outside_range, no_time, battery, touch_error]
+      description: |
+        Why the touch screen would not wake the board now although the option is on: no range is open
+        (`outside_range`), the board has no valid time (`no_time`), the battery is low (`battery`), the touch
+        controller does not answer (`touch_error`). The set may grow in a later minor version: a client reads an
+        unknown value as "not listening now".
+      example: outside_range
+
+    TouchWake:
+      type: object
+      required: [available, enabled, ranges, max_ranges]
+      properties:
+        available:
+          type: boolean
+          description: "`false` on a board that cannot wake on a touch (no touch screen, or the touch controller did not start)."
+        enabled:
+          type: boolean
+        ranges:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/TouchWakeRange"
+          description: The hours, as they were sent. Empty when never set.
+        max_ranges:
+          type: integer
+          example: 8
+          description: How many ranges the board accepts. 8 on this version; a client reads the value.
+        active:
+          type: boolean
+          description: |
+            `true` when, if the board went to sleep now, a touch would wake it. Absent when `available` is
+            `false`.
+        inactive_reason:
+          $ref: "#/components/schemas/TouchWakeInactiveReason"
+
+    TouchWakeSet:
+      type: object
+      anyOf:
+        - required: [enabled]
+        - required: [ranges]
+      properties:
+        enabled:
+          type: boolean
+        ranges:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/TouchWakeRange"
+          description: Replaces the whole list; `[]` clears it. Not sent, the stored list is kept.
 
     Diagnostic:
       type: object
