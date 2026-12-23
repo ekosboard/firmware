@@ -11,7 +11,30 @@ config EKOS_TOUCH_WAKE
         again for the rest of its timer. The controller stops listening on a touch that does not end (a lock), outside the
         ranges, on a low battery and while the board has no time of day.
 
+        A touch that passes these checks opens the touch window: the screen is restored and the touch panel works, so that the
+        user can change the screen with the side bar or press a widget (http_button asks for the Wi-Fi when it needs it, and the
+        Wi-Fi is stopped when the window ends). No HTTP server, no "Config mode" screen: that stays the job of the switches. The
+        window ends after a while with no touch, or at a maximum duration, and the board sleeps again for the rest of its timer.
+
         Off by default: the board then behaves as before (the controller sleeps at the end of every session) and the route
-        answers "available": false. What a touch DOES after it wakes the board (the touch window) is a later step: do not
-        ship an image with this on before it exists.
+        answers "available": false. Do not ship an image with this on before the soak of lot 4 (the current, the parasitic
+        wake-ups, the noise of the e-paper refresh on the touch controller) has been done.
+
+config EKOS_TOUCH_WINDOW_IDLE_S
+    int "Touch window: seconds without a touch before the board goes back to sleep"
+    depends on EKOS_TOUCH_WAKE
+    range 2 600
+    default 30
+    help
+        Every touch that counts starts this delay again. A touch seen while the e-paper is being refreshed does not count
+        (the high voltage of a refresh makes the controller report touches that are not there).
+
+config EKOS_TOUCH_WINDOW_MAX_S
+    int "Touch window: longest time the board stays awake for a touch, in seconds"
+    depends on EKOS_TOUCH_WAKE
+    range 5 3600
+    default 300
+    help
+        The cap, from the opening of the window, touches or not: what bounds the energy of a hand that rests on the screen
+        or of a noisy line. At 135 mA, 300 s cost 11 mAh.
 endmenu

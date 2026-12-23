@@ -19,6 +19,7 @@
 #include "soc/gpio_num.h"
 #include "state_manager.h"
 #include "touch_wake_power.h"
+#include "touch_window_run.h"
 #include "wifi.h"
 #include "wifi_cycle.h"
 #include <stdint.h>
@@ -41,6 +42,34 @@ void power_manager_start_wifi_now(void)
     s_wifi_needed_to_stop = true;
 }
 
+/* The GPIO wake source of the two switches is on: taken away once, whoever asks (esp_sleep_disable_wakeup_source() logs an error for a source
+ * that is not on, and the touch window takes it away before the code that follows the loop does). */
+static bool s_gpio_wake_on;
+
+/* What the touch window may reach in the power manager (touch_window_run.h). Defined after the functions it points to. */
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+static bool wake_button_low(void);
+static void disable_gpio_wakeup(void);
+static void stop_wifi_station(void);
+static const touch_window_env_t s_window_env = {
+    .button_low = wake_button_low,
+    .prepare_buttons = disable_gpio_wakeup,
+    .wifi_is_up = power_manager_wifi_is_up,
+    .wifi_start = power_manager_start_wifi_now,
+    .wifi_stop = stop_wifi_station,
+};
+#endif
+
+/* The station goes down and the connection bits are cleared. The same steps before every sleep and at the end of a touch window. */
+static void stop_wifi_station(void)
+{
+    clean_stop_wifi();
+    xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
+    //FIXME: utiliser WIFI_EVENT_STA_STOP
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    s_wifi_needed_to_stop = false;
+}
+
 static void enable_gpio_wakeup()
 {
     gpio_config_t io_conf = {
@@ -58,6 +87,7 @@ static void enable_gpio_wakeup()
     gpio_wakeup_enable(GPIO_NUM_3, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(GPIO_NUM_4, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
+    s_gpio_wake_on = true;
 }
 
 static bool wake_button_low(void)
@@ -67,7 +97,11 @@ static bool wake_button_low(void)
 
 static void disable_gpio_wakeup()
 {
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    if (s_gpio_wake_on)
+    {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        s_gpio_wake_on = false;
+    }
 
     gpio_wakeup_disable(GPIO_NUM_3);
     gpio_wakeup_disable(GPIO_NUM_4);
@@ -152,11 +186,7 @@ void power_manager_task(void *pvParameters)
                  * last answer as it is. */
                 side_bar_status_set_sync_failed(wifi_cycle_attempt(true, (xEventGroupGetBits(s_wifi_event_group) &
                         WIFI_STA_CONNECTED_BIT) != 0) == WIFI_ATTEMPT_FAILED);
-                clean_stop_wifi();
-                xEventGroupClearBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT | WIFI_STA_FAIL_BIT);
-                //FIXME: utiliser WIFI_EVENT_STA_STOP
-                vTaskDelay(pdMS_TO_TICKS(2000));
-                s_wifi_needed_to_stop = false;
+                stop_wifi_station();
             }
 
             // Programmer le sleep
@@ -229,21 +259,45 @@ void power_manager_task(void *pvParameters)
                                                                           (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0, tw_button_low, tw_source_active, &tw_verdict);
                     if (tw_kind != TOUCH_WAKE_WAKE_OTHER)
                     {
-                        /* A touch (accepted or not: nothing acts on it before the touch window) or the bound of a range. No button is low:
-                         * this only takes the button wake-up off the sleep, and goes on for what is left of the timer. */
-                        uint32_t tw_rest_ms;
-                        if (touch_wake_rest(tw_total_ms, (esp_timer_get_time() - tw_t0_us) / 1000, &tw_rest_ms))
+                        /* A touch or the bound of a range. No button is low: the wake-up is not the one of a button. */
+                        bool tw_button = false;
+                        if (tw_kind == TOUCH_WAKE_WAKE_TOUCH && tw_verdict == TOUCH_WAKE_PRE_ACCEPT)
                         {
-                            disable_gpio_wakeup();
-                            timer_value = tw_rest_ms;
-                            tw_resleep = true;
-                            refused = false;
-                            continue;
+                            /* A touch that passed the pre-filter opens the touch window (touch_window.h): the user can change the screen or press a
+                             * widget; when it ends the display, LVGL and the Wi-Fi are down again, as before a sleep. A finger that does not leave
+                             * (opened false) is no touch to act on: the switches' wake source is taken away and nothing else was done. */
+                            touch_window_result_t wr;
+                            touch_window_run(&s_window_env, &wr);
+                            if (wr.opened)
+                            {
+                                ota_validation_validate_now("after the touch window", OTA_VALIDATION_MIN_STABLE_BEFORE_SLEEP_MS);
+                                tw_button = wr.button;
+                            }
                         }
-                        /* The timer was about to ring: this is the timer wake-up (the GPIO wake-up is taken away below, once) */
-                        ESP_LOGW("POWER MANAGER", "touch wake-up: the timer has ended, taken as a timer wake-up");
-                        wakeup_reason = BIT(ESP_SLEEP_WAKEUP_TIMER);
-                        touch_wake_real_wake();
+                        if (tw_button)
+                        {
+                            /* A switch was pressed in the window: the wake-up of a button, with the display asleep as at any other wake-up */
+                            ESP_LOGW("POWER MANAGER", "touch window: a switch was pressed, taken as a button wake-up");
+                            wakeup_reason = BIT(ESP_SLEEP_WAKEUP_GPIO);
+                            touch_wake_real_wake();
+                        }
+                        else
+                        {
+                            /* This only takes the button wake-up off the sleep, and goes on for what is left of the timer */
+                            uint32_t tw_rest_ms;
+                            if (touch_wake_rest(tw_total_ms, (esp_timer_get_time() - tw_t0_us) / 1000, &tw_rest_ms))
+                            {
+                                disable_gpio_wakeup();
+                                timer_value = tw_rest_ms;
+                                tw_resleep = true;
+                                refused = false;
+                                continue;
+                            }
+                            /* The timer was about to ring (or rang during the window): this is the timer wake-up (the GPIO wake-up is taken away below, once) */
+                            ESP_LOGW("POWER MANAGER", "touch wake-up: the timer has ended, taken as a timer wake-up");
+                            wakeup_reason = BIT(ESP_SLEEP_WAKEUP_TIMER);
+                            touch_wake_real_wake();
+                        }
                     }
                 }
 #endif

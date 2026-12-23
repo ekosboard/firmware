@@ -42,6 +42,9 @@ extern "C" {
      *  @return true when the task is idle, false on the timeout. */
     bool        screen_manager_wait_idle(uint32_t timeout_ms);
 
+    /* True when nothing waits and nothing is being served (the e-paper is not being refreshed on its behalf). No wait, no log. */
+    bool        screen_manager_is_idle(void);
+
 #ifdef __cplusplus
 }
 #endif

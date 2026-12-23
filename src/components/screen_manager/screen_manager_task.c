@@ -172,6 +172,16 @@ void notify_screen_manager(uint8_t action, uint8_t screen_id)
     xTaskNotifyGive(screen_manager_task_handle);
 }
 
+bool screen_manager_is_idle(void)
+{
+    bool idle;
+
+    portENTER_CRITICAL(&s_lock);
+    idle = screen_requests_idle(&s_requests);
+    portEXIT_CRITICAL(&s_lock);
+    return idle;
+}
+
 /* Waits (bounded) until the task has served every request made so far: nothing waits and nothing is being served.
  * For the update manager: the widgets it updates must have been drawn by the draw that was asked before it. */
 bool screen_manager_wait_idle(uint32_t timeout_ms)
