@@ -1,7 +1,8 @@
 #!/bin/sh
-# Host test of touch_wake_core.c and touch_wake_store.c (the setting of the touch wake-up, API 0.11.0). From anywhere:
+# Host test of touch_wake_core.c, touch_wake_store.c (the setting of the touch wake-up, API 0.11.0) and touch_wake_sleep.c (what a light
+# sleep does with it: the plan, the cut timer, the pre-filter, the lock). From anywhere:
 #   sh run.sh            the tests, gcc + ASan + UBSan
-#   sh run.sh mutate     the core test against mutated copies of the rule: every mutation must make it fail
+#   sh run.sh mutate     the tests against mutated copies of the rules: every mutation must make them fail
 # Needs only gcc (or cc) and sed; the timezones are POSIX strings, no tzdata. Exit status 0 = every check passed (mutate: every
 # mutation was caught).
 set -e
@@ -20,6 +21,8 @@ if [ "$1" != "mutate" ]; then
     "$tmp/core"
     ${CC:-gcc} $cc_opts -I"$here/shim" -I"$comp/include" "$here/test_touch_wake_store.c" "$comp/touch_wake_store.c" "$comp/touch_wake_core.c" -o "$tmp/store"
     "$tmp/store"
+    ${CC:-gcc} $cc_opts -I"$comp/include" "$here/test_touch_wake_sleep.c" "$comp/touch_wake_sleep.c" "$comp/touch_wake_core.c" -o "$tmp/sleep"
+    "$tmp/sleep"
     exit 0
 fi
 
@@ -92,5 +95,80 @@ mutate 's/else if (!env->battery_ok)/else if (0)/'
 mutate 's/    if (!env->time_valid)$/    if (0)/'
 mutate 's/else if (!touch_wake_ranges_open(cfg, now))/else if (0)/'
 mutate 's/case TOUCH_WAKE_REASON_BATTERY:         return "battery";/case TOUCH_WAKE_REASON_BATTERY:         return "no_time";/'
+
+# ---- touch_wake_sleep.c: the same, against its own test
+build_sleep() {    # build_sleep <sleep.c> <out>
+    ${CC:-gcc} $cc_opts -I"$comp/include" "$here/test_touch_wake_sleep.c" "$1" "$comp/touch_wake_core.c" -o "$2"
+}
+build_sleep "$comp/touch_wake_sleep.c" "$tmp/sref"
+"$tmp/sref" > /dev/null
+mutate_sleep() {
+    n=$((n + 1))
+    sed -e "$1" "$comp/touch_wake_sleep.c" > "$tmp/s.c"
+    if cmp -s "$tmp/s.c" "$comp/touch_wake_sleep.c"; then
+        echo "sleep mutation $n changes nothing: $1"; missed=$((missed + 1)); return
+    fi
+    if build_sleep "$tmp/s.c" "$tmp/sm" 2> "$tmp/s.err" && "$tmp/sm" > /dev/null 2>&1; then
+        echo "sleep mutation $n NOT caught: $1"; missed=$((missed + 1))
+    fi
+}
+# plan
+mutate_sleep 's/e.touch_ok = true;/e.touch_ok = env->touch_ok;/'
+mutate_sleep 's/out->locked = d.active;/out->locked = false;/'
+mutate_sleep 's/out->locked = d.active;/out->locked = true;/'
+mutate_sleep 's/    out->arm = d.active;/    out->arm = true;/'
+mutate_sleep 's/if (!d.active \&\& d.reason != TOUCH_WAKE_REASON_OUTSIDE_RANGE)/if (!d.active)/'
+mutate_sleep 's/if (!d.active \&\& d.reason != TOUCH_WAKE_REASON_OUTSIDE_RANGE)/if (0)/'
+mutate_sleep 's/\* 1000u + TOUCH_WAKE_BOUND_MARGIN_MS;/* 1000u;/'
+mutate_sleep 's/cap_ms + TOUCH_WAKE_BOUND_SLACK_MS < timer_ms/cap_ms < timer_ms/'
+mutate_sleep 's/cap_ms + TOUCH_WAKE_BOUND_SLACK_MS < timer_ms/cap_ms + TOUCH_WAKE_BOUND_SLACK_MS <= timer_ms/'
+mutate_sleep 's/cap_ms + TOUCH_WAKE_BOUND_SLACK_MS < timer_ms/1/'
+mutate_sleep 's/out->capped = true;/out->capped = false;/'
+mutate_sleep 's/out->timer_ms = (uint32_t)cap_ms;/out->timer_ms = timer_ms;/'
+mutate_sleep 's/    if (locked)$/    if (0)/'
+mutate_sleep 's/(uint64_t)(when - now) \* 1000u/(uint64_t)(when - now) * 100u/'
+# classify
+mutate_sleep 's/    if (button_low)$/    if (0)/'
+mutate_sleep 's/if (armed \&\& (cause_gpio || (refused \&\& int_low)))/if (cause_gpio || (refused \&\& int_low))/'
+mutate_sleep 's/if (armed \&\& (cause_gpio || (refused \&\& int_low)))/if (armed \&\& cause_gpio)/'
+mutate_sleep 's/if (armed \&\& (cause_gpio || (refused \&\& int_low)))/if (armed \&\& (cause_gpio || refused))/'
+mutate_sleep 's/if (capped \&\& cause_timer \&\& !cause_gpio \&\& !refused)/if (capped \&\& cause_timer \&\& !cause_gpio)/'
+mutate_sleep 's/if (capped \&\& cause_timer \&\& !cause_gpio \&\& !refused)/if (cause_timer \&\& !cause_gpio \&\& !refused)/'
+mutate_sleep 's/if (capped \&\& cause_timer \&\& !cause_gpio \&\& !refused)/if (capped \&\& !refused)/'
+# retry
+mutate_sleep 's/plan->arm = false;/plan->arm = true;/'
+mutate_sleep 's/if (plan->timer_ms > TOUCH_WAKE_ARM_RETRY_MS)/if (plan->timer_ms >= TOUCH_WAKE_ARM_RETRY_MS)/'
+mutate_sleep 's/        plan->timer_ms = TOUCH_WAKE_ARM_RETRY_MS;/        plan->timer_ms = TOUCH_WAKE_ARM_RETRY_MS * 2;/'
+mutate_sleep 's/        plan->capped = true;/        plan->capped = false;/'
+# rest
+mutate_sleep 's/if (elapsed_ms < 0)/if (0)/'
+# not mutated, because the mutation changes nothing (equivalent): `elapsed_ms >= total_ms` in touch_wake_rest() against `>` (a rest of 0 is below the
+# minimum anyway; the test is there to keep the subtraction from going under zero)
+mutate_sleep 's/rest < TOUCH_WAKE_MIN_REST_MS/rest <= TOUCH_WAKE_MIN_REST_MS/'
+mutate_sleep 's/rest < TOUCH_WAKE_MIN_REST_MS/0/'
+# pre-filter
+mutate_sleep 's/ || !t->read_ok)/)/'
+mutate_sleep 's/    if (!d->active)$/    if (0)/'
+mutate_sleep 's/case TOUCH_WAKE_REASON_OUTSIDE_RANGE:   return TOUCH_WAKE_PRE_OUTSIDE_RANGE;/case TOUCH_WAKE_REASON_OUTSIDE_RANGE:   return TOUCH_WAKE_PRE_NO_TIME;/'
+mutate_sleep 's/case TOUCH_WAKE_REASON_BATTERY:         return TOUCH_WAKE_PRE_BATTERY;/case TOUCH_WAKE_REASON_BATTERY:         return TOUCH_WAKE_PRE_NOT_LISTENING;/'
+mutate_sleep 's/default:                                return TOUCH_WAKE_PRE_NOT_LISTENING;/default:                                return TOUCH_WAKE_PRE_ACCEPT;/'
+mutate_sleep 's/if ((t->status \& TOUCH_WAKE_STATUS_READY) == 0)/if (0)/'
+mutate_sleep 's/if (points == 0)/if (0)/'
+mutate_sleep 's/if (points > TOUCH_WAKE_MAX_POINTS)/if (points >= TOUCH_WAKE_MAX_POINTS)/'
+mutate_sleep 's/if (points > TOUCH_WAKE_MAX_POINTS)/if (points > TOUCH_WAKE_MAX_POINTS + 1)/'
+mutate_sleep 's/(t->status \& TOUCH_WAKE_STATUS_LARGE) != 0 || //'
+mutate_sleep 's/t->size > TOUCH_WAKE_MAX_SIZE/t->size >= TOUCH_WAKE_MAX_SIZE/'
+mutate_sleep 's/ || t->size > TOUCH_WAKE_MAX_SIZE//'
+# lock
+mutate_sleep '/touch_wake_lock_note_wake(touch_wake_lock_t/,/^}/s/    if (l->locked)$/    if (0)/'
+mutate_sleep '/touch_wake_lock_note_arm_failure(touch_wake_lock_t/,/^}/s/    if (l->locked)$/    if (0)/'
+mutate_sleep 's/if (l->n == TOUCH_WAKE_LOCK_WAKES)$/if (0)/'
+mutate_sleep 's/if (l->n == TOUCH_WAKE_LOCK_WAKES \&\& now_ms/if (l->n >= 1 \&\& now_ms/'
+mutate_sleep 's/now_ms - l->t_ms\[0\] <= TOUCH_WAKE_LOCK_WINDOW_MS/now_ms - l->t_ms[0] < TOUCH_WAKE_LOCK_WINDOW_MS/'
+mutate_sleep 's/now_ms - l->t_ms\[0\] <= TOUCH_WAKE_LOCK_WINDOW_MS/now_ms - l->t_ms[0] <= TOUCH_WAKE_LOCK_WINDOW_MS + 1/'
+mutate_sleep 's/l->arm_fails >= TOUCH_WAKE_LOCK_ARM_FAILS/l->arm_fails > TOUCH_WAKE_LOCK_ARM_FAILS/'
+mutate_sleep 's/    l->arm_fails = 0;/    ;/'
+mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/memset(l, 0, sizeof(\*l));/l->locked = false;/'
+mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/memset(l, 0, sizeof(\*l));/l->n = 0;/'
 echo "$n mutations, $missed not caught"
 [ "$missed" -eq 0 ]
