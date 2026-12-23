@@ -1,6 +1,8 @@
 #ifndef GT911_H
 #define GT911_H
 
+#include <stdbool.h>
+#include <stdint.h>
 #include "driver/i2c_types.h"
 #include "esp_err.h"
 #include "portmacro.h"
@@ -31,6 +33,19 @@ typedef struct gt911_s {
         } coords[GT911_MAX_POINTS];
     } data;
 } gt911_t;
+
+/* What the controller said at a wake-up (gt911_peek()). */
+typedef struct {
+    bool     read_ok;       /* the read of 0x814E worked */
+    uint8_t  status;        /* 0x814E as read: bit 7 data ready, bit 6 large-area touch, bits 3..0 number of points */
+    uint16_t size;          /* size of the first point when the data was ready, else 0 */
+} gt911_peek_t;
+
+typedef enum {
+    GT911_ARM_OK = 0,       /* INT is at rest (high) and is a light-sleep wake source (low level) */
+    GT911_ARM_INT_ACTIVE,   /* INT stayed active for 300 ms: a touch that goes on. Nothing is armed. */
+    GT911_ARM_BUS_ERROR,    /* the controller did not answer (or is not there). Nothing is armed. */
+} gt911_arm_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,7 +86,7 @@ extern "C" {
      *
      * Sends the GT911 sleep command over I2C to reduce power consumption.
      * The device will stop generating interrupts until it is explicitly
-     * woken up using `gt911_exit_sleep()`.
+     * woken up using `gt911_exit_sleep()`. Does nothing when it sleeps already.
      *
      * @param[in] gt911 Pointer to the GT911 context.
      * @return ESP_OK on success, or an I2C error code otherwise.
@@ -83,7 +98,9 @@ extern "C" {
      *
      * Toggles the INT line as required by the GT911 wake-up sequence.
      * This function should be called after the ESP32 exits light sleep
-     * or before reinitializing touch readings.
+     * or before reinitializing touch readings. A controller that is awake
+     * (the touch wake-up kept it so) is not reset: it only gets its touch
+     * interrupt back.
      *
      * @param[in] gt911 Pointer to the GT911 context.
      * @return ESP_OK on success.
@@ -100,6 +117,29 @@ extern "C" {
      * @return Pointer to the internal GT911 context (`gt911_t *`).
      */
     gt911_t     *gt911_get(void);
+
+    /* ---- Touch wake-up (CONFIG_EKOS_TOUCH_WAKE). The controller stays awake in its low-power scan (Green, about 5 mA measured), INT (GPIO48,
+     * active LOW) is a wake source of the light sleep. Every call below can be made twice: only what is not done yet is done. ---- */
+
+    /* Reads 0x814E (and the first point when the data is ready) and clears the flag so that INT goes back to rest. */
+    esp_err_t   gt911_peek(gt911_t *gt911, gt911_peek_t *out);
+
+    /* The level of INT now: 1 at rest, 0 while the controller reports a touch. */
+    int         gt911_int_level(const gt911_t *gt911);
+
+    /* True between gt911_enter_sleep() and the reset that wakes the controller. */
+    bool        gt911_is_asleep(void);
+
+    /* Makes the controller listen for the next light sleep: wakes it if it sleeps (a reset), clears the flag until INT is at rest (300 ms at the
+     * most), then arms GPIO48 as a low-level wake source with a weak pull-up. The GPIO interrupt of the touch task is off from here. */
+    gt911_arm_t gt911_wake_arm(gt911_t *gt911);
+
+    /* Takes the wake source away (after any wake-up, or before the controller is put to sleep). The controller stays awake. */
+    void        gt911_wake_disarm(gt911_t *gt911);
+
+    /* Leaves the controller as it is (awake or asleep) and stops reading touches: the board is awake for a cycle. A session that wants the
+     * touch panel calls gt911_exit_sleep(). */
+    void        gt911_hold(gt911_t *gt911);
 
 #ifdef __cplusplus
 }
