@@ -26,6 +26,7 @@
 #include "UI.h"
 #include "widget.h"
 #include "wifi.h"
+#include "wifi_on_demand.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -378,6 +379,7 @@ static void populate(widget_t *widget)
 typedef struct {
     uint32_t    generation;
     uint8_t     slot;
+    bool        wifi_held;                      /* the touch window offered the network and this press holds it (wifi_on_demand.h) */
     char        url[HTTPS_URL_MAX_LEN + 1];
 } hb_job_t;
 
@@ -408,7 +410,8 @@ static void send_task(void *arg)
     https_url_host(job->url, host, sizeof(host));
 
     /* Station not connected (a board woken for this press, a link that dropped): the connection is started by the
-     * Wi-Fi code, this only waits for it. */
+     * Wi-Fi code, this only waits for it. In a touch window (the board was woken by a touch) the press asked for it
+     * in on_click(): the window brings the station up in its own task, and takes it down once this has let go. */
     EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group, WIFI_STA_CONNECTED_BIT, pdFALSE, pdFALSE,
             pdMS_TO_TICKS(HB_WIFI_WAIT_MS));
     if ((bits & WIFI_STA_CONNECTED_BIT) == 0)
@@ -433,6 +436,8 @@ static void send_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(wait_ms));
 
     send_finish(job, ok);
+    if (job->wifi_held)
+        wifi_on_demand_release();       /* after the result is drawn: the touch window waits for it before it puts the display to sleep */
     free(job);
     vTaskDelete(NULL);
 }
@@ -466,6 +471,9 @@ static void on_click(lv_event_t *e)
     }
     job->generation = s_hb.generation;
     job->slot = slot;
+    /* Here, in the press, and not in the sending task: a touch window that ends in between must find this press and wait for it. False
+     * outside a touch window (nobody offers the network): everything goes as it did. */
+    job->wifi_held = wifi_on_demand_acquire();
     strlcpy(job->url, b->url, sizeof(job->url));
 
     s_hb.busy = true;
@@ -475,6 +483,8 @@ static void on_click(lv_event_t *e)
     if (xTaskCreate(send_task, "http_button", HB_SEND_STACK, job, HB_SEND_PRIORITY, NULL) != pdPASS)
     {
         ESP_LOGE(TAG, "button %u: no memory for the sending task", (unsigned)slot + 1);
+        if (job->wifi_held)
+            wifi_on_demand_release();
         free(job);
         s_hb.busy = false;
         b->state = HB_STATE_FAILED;
