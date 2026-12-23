@@ -595,6 +595,68 @@ Internet (a phone hotspot with mobile data off) and its protocol are in `~/ekos-
   while a refresh is running (read only); the standard variant on a board; a POST through the setup access point (read: allowed while authentication is disabled); the energy of the retries
   with no time (estimated 20 to 45 s of radio per cycle, the median of a normal session being 9 s in the journal).
 
+## Touch wake-up and touch window (`CONFIG_EKOS_TOUCH_WAKE`, API 0.11.0)
+
+On `feat/touch-wake` (merged into `dev`, last commit `f15da15`), GT911 boards only, **option off by default**. *host* = host test, *read* = in the code,
+*seen* = on the desk GT911 board, 2026-12-22 and 23. The evaluation, the measures and the reports of each lot are in `~/ekos-recovery/touch-wake/` on m2
+(`PLAN.md`, `MESURES.md`, `lot1` to `lot4`: `REPORT.md`, `BOARD.md`), in French.
+
+- **What the user gets.** In the hours chosen in the app (`GET`/`POST /api/system/config/touch-wake`, up to 8 ranges `HH:MM` to `HH:MM` or `24:00`, optional `days`,
+  a range may pass midnight, in the board's local time), a touch on the screen wakes the board from its light sleep. An accepted touch opens the **touch window**:
+  the screen is restored, the touch panel works (side bar, `http_button`), there is no Wi-Fi, no HTTP server and no "Config mode" screen (that stays the job of the
+  switches). The window ends 30 s after the last counted touch or after 5 minutes, the Wi-Fi is stopped if a widget started it, and the board sleeps again for the
+  REST of the timer it was in (a timer that fell due meanwhile is taken as a timer wake-up, a switch pressed meanwhile as a button wake-up: a normal config session).
+- **Option.** `CONFIG_EKOS_TOUCH_WAKE` (`components/touch_wake/Kconfig.projbuild`, depends on `USE_GT911`, `default n`) with `CONFIG_EKOS_TOUCH_WINDOW_IDLE_S` (30, 2 to 600)
+  and `CONFIG_EKOS_TOUCH_WINDOW_MAX_S` (300, 5 to 3600); the durations are not in the API. Off: the board behaves as before and the route answers
+  `available: false` (`touch_wake_sleep_begin` is not in the library, checked with `nm`). Still compiled in, whatever the option: the driver's idempotent
+  `gt911_enter_sleep()` and `gt911_exit_sleep()` and the RST pad kept as it is awake (high) in light sleep (`gpio_sleep_sel_dis()`, GT911 builds), the
+  on-demand hook of `http_button` (never offered without a window), `stop_wifi_station()` of the power manager, the route and its NVS store. The committed `src/sdkconfig` does not hold it: build with an overlay file
+  holding the single line `CONFIG_EKOS_TOUCH_WAKE=y`, in a new `-B` dir (`-DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911;/abs/path/touch-wake.defaults"`).
+- **Route and storage** (`components/touch_wake/`, `HTTP_server/api/system/config/cfg_touch_wake*.c`). Pure core `touch_wake_core.c` (validation, `in_range`,
+  `next_change` in epoch seconds over 8 days, DST), store `touch_wake_store.c`: NVS namespace `touch_wake`, key `cfg`, one versioned blob of `3 + 5 n` bytes (43 at most);
+  absent, damaged or of an unknown version is "off, no range", never an error that stops the board. The factory reset erases it, the network reset keeps it. The body is read
+  on the heap, 2048 bytes at most (`HTTP_BODY_MAX_TOUCH_WAKE`, Raphaël 2026-12-23: a full list of 8 ranges x 7 days is 691 bytes compact and 1535 with 2 spaces of indentation,
+  2245 with 4 is refused). The token is needed while authentication is enabled (default deny, nothing in `http_auth_policy.c`). `active` and `inactive_reason` come from
+  `touch_wake_decide()`: on, a range open now, a valid time (`no_time`), a controller that works (`touch_error`), battery level NORMAL, USB included (`battery`), else `outside_range`.
+- **Listening** (`touch_wake_sleep.c` pure, `touch_wake_power.c` glue, `main/power_manager_task.c`). Before each light sleep `touch_wake_sleep_begin()` arms the GT911 (or puts it
+  to sleep) and cuts the timer at the next bound of the ranges. A touch or a bound is a **mini-wake**, not a cycle: no screen, no Wi-Fi, no battery read, the board sleeps again for
+  the rest of the timer (a bound less than `TOUCH_WAKE_BOUND_SLACK_MS` = 60 s before the end is left to the timer itself). A switch beats everything. At each touch wake-up
+  a pre-filter reads `0x814E` (`gt911_peek()`): no point (`no point`), more than 2 points, bit 6 "large detect" (a palm) or a size of `TOUCH_WAKE_MAX_SIZE` = 80 or more are refused
+  (`too many points`, `large contact`). A **lock** stops the listening until the next timer wake-up or switch: 16 touch wake-ups in 10 s, or 3 refusals to arm in 60 s. Two values
+  that rest on little data and are Raphaël's to confirm: the size 80 (fingers read 9 to 78, a palm without bit 6 read 73, 88, 90 and 94) and the two limits of the lock.
+- **Driver** (`touch_gt911/gt911.c`). INT is GPIO48, active low, a pulse of 15 ms every 15 ms while a finger is down (*seen*, logic analyzer); the wake source is the low level
+  with the GPIO interrupt off (a storm otherwise); `gt911_wake_arm()` drains `0x814E` until INT is high (300 ms at most: a light sleep refuses to start when its source is already due).
+  `gt911_enter_sleep()` and `gt911_exit_sleep()` are idempotent (a reset makes the controller recalibrate: never on one that is awake). The controller stays in its low-power
+  scan (Green): **+5.12 mA** against asleep (6.52 against 1.40 mA, PPK2, one board; datasheet 3.3 mA), about 5 mAh per hour of range, 120 mAh a day for a range of 24 h.
+  `gt911_touch_count()` counts the reads that found a point (a tap gives about 3), `gt911_wait_rest()` returns once 5 reads in a row, 10 ms apart, report no point with INT high.
+- **Window** (`main/touch_window_run.c`, rules in `touch_wake/touch_window.c`, pure). The finger that woke the board must leave within 1.5 s (`gt911_wait_rest()`), else no window
+  (`the finger that woke the board is still on the screen after 1500 ms: no window`): its release would click the widget below. A touch seen while the screen manager is busy
+  (`screen_manager_is_idle()`) does not count: the high voltage of a refresh may make the controller report touches that are not there (not measured, see below). One low sample
+  of a switch ends the window. The end waits for the widgets that hold the network (45 s at most), stops the Wi-Fi (`stop_wifi_station()`, shared with the sleep prelude), waits for
+  the screen manager and the e-paper, then holds the controller and sleeps the e-paper. **`touch_window_offers(cause)` is the one extension point** for what a window offers
+  (a new wake cause, a wake-up sign, the HTTP server): nothing else should decide it. `http_button` asks for the network at the click (`wifi_on_demand`, `components/wifi`: one atomic
+  word, an offer and a number of holds; `start()` only asks, the window task starts the station) and still waits 15 s for the connection itself.
+- **Log** (tags `TOUCH_WAKE`, `TOUCH_WINDOW`): `sleep N ms (asked M): listening`, `touch wake-up #N: accepted (status 0x81, 1 point(s), size S, INT low)` or `rejected: <reason>`,
+  `window open: 30 s without a touch, 300 s at most, offers 0x1`, `touch #N at +S s` (one line a second at most), `a widget asked for the network: starting the Wi-Fi`,
+  `window over: <reason>, N touch(es), M seen while the e-paper refreshed`, `Wi-Fi stopped`, `window closed after N s`.
+  `~/ekos-recovery/touch-wake/lot3/analyse-window.py LOG "FROM" "TO"` lists the windows of the permanent log.
+- **Host tests**: `sh src/components/touch_wake/tests/host/run.sh` (core 570 553, store 70, sleep 39 562 and window 18 478 checks, ASan + UBSan; `run.sh mutate`: 126 mutations,
+  each caught), `sh src/components/wifi/tests/host/run-on-demand.sh` (90 checks, 12 mutations), `sh src/components/HTTP_server/tests/host/run.sh` (the body and the access of the route).
+  All 35 host scripts of the tree pass (2026-12-23). The sleep test replays the power manager's loop over a week (several cycle lengths, UTC, Kolkata, Paris).
+- **Built** on `dev` `f15da15` on 2026-12-23 (IDF 6.0.1, fresh build dirs, the tracked `sdkconfig` read as it is, `src/sdkconfig` not rewritten, 38 to 40 s each): GT911 `ekos.bin` 2 959 584 bytes
+  (0x2d28e0, 53.0% of the 6 MB slot free), standard 2 939 392 (0x2cda00, 53.3%), GT911 with the option 2 967 056 (0x2d4610, 52.8%, +7 472 bytes); 17 distinct warnings each
+  (the base: with the tracked `sdkconfig` and not Raphaël's modified one, which gives 18), none in a file of the feature.
+- **Seen on the board** (GT911, 2026-12-23, authentication disabled): the route, 275 checks, 0 failure; the arming and the wake by GPIO48 (13 of 13 short touches accepted, two
+  fingers accepted, three refused, a palm refused 3 times out of 3, a finger that stays stopped by the lock in 1.7 s and 9 s, the timer on time, the timer cut at 03:00:01 to the
+  second); after a touch the window of 30 s without Wi-Fi (a), a tap on the side bar that changes the screen (b), `http_button` through the Wi-Fi started and stopped by the window,
+  the request received by a server of the LAN (c), a switch pressed in the window that opens a normal config session in 12 s (f). 0 panic and no `E (` line apart from
+  the connection refused in the first try of c (a firewall).
+- **Not seen / not checked**: the soak (stray wake-ups and current over 24 to 72 h, USB and battery alone), the current of a window (about 135 mA estimated, from 30 s to 5 min),
+  the noise of the e-paper refresh on the controller (the rule counts the touches ignored so that it can be measured), the 300 s cap and a touch while a timer falls due (host only),
+  a palm or an object left on the screen after the opening, 20 touches in a row, the standard variant on a board (the option does not exist there), a gesture of reset during a window,
+  the DST on a board (host tests with glibc: newlib may choose the missing or doubled hour differently, an error of an hour at most on the day, recomputed at each wake-up).
+  A first-touch replay does not exist (the touch that wakes the board is lost, decision D4); the app side is not done.
+
 ## Commits
 
 Conventional Commits, in English: `type(scope): imperative subject`, lowercase, about 100
