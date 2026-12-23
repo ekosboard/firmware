@@ -1,6 +1,6 @@
 #!/bin/sh
-# Host test of touch_wake_core.c, touch_wake_store.c (the setting of the touch wake-up, API 0.11.0) and touch_wake_sleep.c (what a light
-# sleep does with it: the plan, the cut timer, the pre-filter, the lock). From anywhere:
+# Host test of touch_wake_core.c, touch_wake_store.c (the setting of the touch wake-up, API 0.11.0), touch_wake_sleep.c (what a light
+# sleep does with it: the plan, the cut timer, the pre-filter, the lock) and touch_window.c (lot 3: the delays and the cap of the touch window). From anywhere:
 #   sh run.sh            the tests, gcc + ASan + UBSan
 #   sh run.sh mutate     the tests against mutated copies of the rules: every mutation must make them fail
 # Needs only gcc (or cc) and sed; the timezones are POSIX strings, no tzdata. Exit status 0 = every check passed (mutate: every
@@ -23,6 +23,8 @@ if [ "$1" != "mutate" ]; then
     "$tmp/store"
     ${CC:-gcc} $cc_opts -I"$comp/include" "$here/test_touch_wake_sleep.c" "$comp/touch_wake_sleep.c" "$comp/touch_wake_core.c" -o "$tmp/sleep"
     "$tmp/sleep"
+    ${CC:-gcc} $cc_opts -I"$comp/include" "$here/test_touch_window.c" "$comp/touch_window.c" -o "$tmp/window"
+    "$tmp/window"
     exit 0
 fi
 
@@ -174,6 +176,52 @@ mutate_sleep 's/now_ms - l->f_ms\[0\] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS/1/'
 mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->locked = false;/    ;/'
 mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->n = 0;/    ;/'
 mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->n = 0;/    l->n = 0; l->nf = 0;/'
+
+# ---- touch_window.c (lot 3): the delays, the cap, the noise of a refresh, what the window offers
+build_window() {    # build_window <window.c> <out>
+    ${CC:-gcc} $cc_opts -I"$comp/include" "$here/test_touch_window.c" "$1" -o "$2"
+}
+build_window "$comp/touch_window.c" "$tmp/wref"
+"$tmp/wref" > /dev/null
+mutate_window() {
+    n=$((n + 1))
+    sed -e "$1" "$comp/touch_window.c" > "$tmp/w.c"
+    if cmp -s "$tmp/w.c" "$comp/touch_window.c"; then
+        echo "window mutation $n changes nothing: $1"; missed=$((missed + 1)); return
+    fi
+    if build_window "$tmp/w.c" "$tmp/wm" 2> "$tmp/w.err" && "$tmp/wm" > /dev/null 2>&1; then
+        echo "window mutation $n NOT caught: $1"; missed=$((missed + 1))
+    fi
+}
+# what it offers
+mutate_window 's/            return TOUCH_WINDOW_OFFER_WIFI_ON_DEMAND;/            return TOUCH_WINDOW_OFFER_WIFI_ON_DEMAND | 0x02u;/'
+mutate_window 's/            return TOUCH_WINDOW_OFFER_WIFI_ON_DEMAND;/            return 0;/'
+mutate_window 's/            return 0;$/            return TOUCH_WINDOW_OFFER_WIFI_ON_DEMAND;/'
+# open
+mutate_window 's/if (idle_ms < TOUCH_WINDOW_IDLE_MS_MIN)/if (0)/'
+mutate_window 's/if (idle_ms < TOUCH_WINDOW_IDLE_MS_MIN)/if (idle_ms <= TOUCH_WINDOW_IDLE_MS_MIN)/'
+mutate_window 's/if (max_ms < idle_ms)/if (0)/'
+mutate_window 's/if (max_ms < idle_ms)/if (max_ms <= idle_ms)/'
+mutate_window 's/max_ms = idle_ms > TOUCH_WINDOW_MAX_MS_DEFAULT ? idle_ms : TOUCH_WINDOW_MAX_MS_DEFAULT;/max_ms = TOUCH_WINDOW_MAX_MS_DEFAULT;/'
+mutate_window 's/    w->last_touch_ms = now_ms;$/    w->last_touch_ms = 0;/'
+mutate_window 's/    w->start_ms = now_ms;/    w->start_ms = 0;/'
+mutate_window 's/    w->touches = 0;/    ;/'
+mutate_window 's/    w->ignored = 0;/    ;/'
+# touch
+mutate_window 's/    if (refreshing)$/    if (0)/'
+mutate_window 's/        w->ignored++;/        ;/'
+mutate_window 's/    if (now_ms > w->last_touch_ms)/    if (1)/'
+mutate_window 's/    w->touches++;/    ;/'
+# state
+mutate_window 's/now_ms - w->start_ms >= (int64_t)w->max_ms)/now_ms - w->start_ms > (int64_t)w->max_ms)/'
+mutate_window 's/now_ms - w->last_touch_ms >= (int64_t)w->idle_ms)/now_ms - w->last_touch_ms > (int64_t)w->idle_ms)/'
+mutate_window 's/        return TOUCH_WINDOW_END_MAX;/        return TOUCH_WINDOW_END_IDLE;/'
+mutate_window 's/    if (now_ms - w->start_ms >= (int64_t)w->max_ms)/    if (0)/'
+mutate_window 's/    if (now_ms < w->start_ms)$/    if (0)/'
+# remaining
+mutate_window 's/until_idle < until_max ? until_idle : until_max/until_idle > until_max ? until_idle : until_max/'
+mutate_window 's/(int64_t)w->max_ms - (now_ms - w->start_ms)/(int64_t)w->max_ms/'
+mutate_window 's/(int64_t)w->idle_ms - (now_ms - w->last_touch_ms)/(int64_t)w->idle_ms/'
 
 echo "$n mutations, $missed not caught"
 [ "$missed" -eq 0 ]
