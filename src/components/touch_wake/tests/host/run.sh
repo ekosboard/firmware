@@ -166,9 +166,14 @@ mutate_sleep 's/if (l->n == TOUCH_WAKE_LOCK_WAKES)$/if (0)/'
 mutate_sleep 's/if (l->n == TOUCH_WAKE_LOCK_WAKES \&\& now_ms/if (l->n >= 1 \&\& now_ms/'
 mutate_sleep 's/now_ms - l->t_ms\[0\] <= TOUCH_WAKE_LOCK_WINDOW_MS/now_ms - l->t_ms[0] < TOUCH_WAKE_LOCK_WINDOW_MS/'
 mutate_sleep 's/now_ms - l->t_ms\[0\] <= TOUCH_WAKE_LOCK_WINDOW_MS/now_ms - l->t_ms[0] <= TOUCH_WAKE_LOCK_WINDOW_MS + 1/'
-mutate_sleep 's/l->arm_fails >= TOUCH_WAKE_LOCK_ARM_FAILS/l->arm_fails > TOUCH_WAKE_LOCK_ARM_FAILS/'
-mutate_sleep 's/    l->arm_fails = 0;/    ;/'
-mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/memset(l, 0, sizeof(\*l));/l->locked = false;/'
-mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/memset(l, 0, sizeof(\*l));/l->n = 0;/'
+mutate_sleep 's/if (l->nf == TOUCH_WAKE_LOCK_ARM_FAILS)$/if (0)/'
+mutate_sleep 's/if (l->nf == TOUCH_WAKE_LOCK_ARM_FAILS \&\& now_ms/if (l->nf >= 1 \&\& now_ms/'
+mutate_sleep 's/now_ms - l->f_ms\[0\] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS/now_ms - l->f_ms[0] < TOUCH_WAKE_LOCK_ARM_WINDOW_MS/'
+mutate_sleep 's/now_ms - l->f_ms\[0\] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS/now_ms - l->f_ms[0] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS + 1/'
+mutate_sleep 's/now_ms - l->f_ms\[0\] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS/1/'
+mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->locked = false;/    ;/'
+mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->n = 0;/    ;/'
+mutate_sleep '/touch_wake_lock_release(touch_wake_lock_t/,/^}/s/    l->n = 0;/    l->n = 0; l->nf = 0;/'
+
 echo "$n mutations, $missed not caught"
 [ "$missed" -eq 0 ]

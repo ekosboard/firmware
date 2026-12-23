@@ -161,17 +161,17 @@ bool touch_wake_lock_note_wake(touch_wake_lock_t *l, int64_t now_ms)
     return false;
 }
 
-void touch_wake_lock_note_arm_ok(touch_wake_lock_t *l)
-{
-    l->arm_fails = 0;
-}
-
-bool touch_wake_lock_note_arm_failure(touch_wake_lock_t *l)
+bool touch_wake_lock_note_arm_failure(touch_wake_lock_t *l, int64_t now_ms)
 {
     if (l->locked)
         return false;
-    l->arm_fails++;                                 /* never above ARM_FAILS: the lock holds from there */
-    if (l->arm_fails >= TOUCH_WAKE_LOCK_ARM_FAILS)
+    if (l->nf == TOUCH_WAKE_LOCK_ARM_FAILS)
+    {
+        memmove(&l->f_ms[0], &l->f_ms[1], (TOUCH_WAKE_LOCK_ARM_FAILS - 1) * sizeof(l->f_ms[0]));
+        l->nf--;
+    }
+    l->f_ms[l->nf++] = now_ms;
+    if (l->nf == TOUCH_WAKE_LOCK_ARM_FAILS && now_ms - l->f_ms[0] <= TOUCH_WAKE_LOCK_ARM_WINDOW_MS)
     {
         l->locked = true;
         return true;
@@ -181,5 +181,6 @@ bool touch_wake_lock_note_arm_failure(touch_wake_lock_t *l)
 
 void touch_wake_lock_release(touch_wake_lock_t *l)
 {
-    memset(l, 0, sizeof(*l));
+    l->locked = false;
+    l->n = 0;
 }

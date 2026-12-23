@@ -28,11 +28,12 @@ typedef struct {
 void touch_wake_sleep_begin(uint32_t timer_ms, touch_wake_sleep_t *s);
 
 /* Right after esp_light_sleep_start(): `refused` = the sleep did not happen, cause_timer / cause_gpio = the causes the power manager
- * resolved, button_low = one of the two buttons is low now (read it first). Takes the wake source away. When the wake-up is a touch, reads
+ * resolved, button_low = one of the two buttons is low now (read it first), source_active = the sleep was refused because a wake source was already active
+ * (ESP_ERR_SLEEP_REJECT: with INT armed, a touch that goes on). Takes the wake source away. When the wake-up is a touch, reads
  * the controller and runs the pre-filter (`*verdict` when not NULL: TOUCH_WAKE_PRE_ACCEPT is a touch to act on; in lot 2 nothing acts on it).
  * Returns what woke the board: OTHER is the normal path (the lock is released), TOUCH and BOUND mean "sleep again for the rest". */
 touch_wake_wake_t touch_wake_sleep_end(const touch_wake_sleep_t *s, bool refused, bool cause_timer, bool cause_gpio, bool button_low,
-                                       touch_wake_pre_t *verdict);
+                                       bool source_active, touch_wake_pre_t *verdict);
 
 /* The board takes a wake-up as the end of its timer or as a button although touch_wake_sleep_end() said TOUCH or BOUND (the timer was about to
  * ring): the lock is released, as for any other timer wake-up. */

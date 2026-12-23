@@ -83,7 +83,7 @@ typedef struct {
 #define TOUCH_WAKE_STATUS_READY     0x80u
 #define TOUCH_WAKE_STATUS_LARGE     0x40u   /* "large detect" of the controller: a palm. Never set by a finger in the 89 touches of lot 0 */
 #define TOUCH_WAKE_MAX_POINTS       2u      /* a third point is a hand, not a tap */
-#define TOUCH_WAKE_MAX_SIZE         300u    /* fingers read 15..78 (lot 0, 89 touches); a palm was not measured: to tune at lot 4 */
+#define TOUCH_WAKE_MAX_SIZE         80u     /* fingers read 15..78 (lot 0, 89 touches) and 16..49 (2026-12-23); a flat palm 73..188, with the large-area flag (0x40) on the bigger ones */
 
 typedef enum {
     TOUCH_WAKE_PRE_ACCEPT = 0,      /* a real touch, in a range, on a battery that allows it */
@@ -107,18 +107,23 @@ const char *touch_wake_pre_str(touch_wake_pre_t v);     /* "accepted", "i2c erro
 
 /* A touch that does not stop must not keep the board awake or wake it again and again. Two things hold the listening back until the next
  * timer or button wake-up (and put the controller to sleep):
- *  - TOUCH_WAKE_LOCK_ARM_FAILS refusals to arm in a row (INT stays active: a finger or an object resting on the screen; each refusal is
- *    followed by a new try after TOUCH_WAKE_ARM_RETRY_MS);
+ *  - TOUCH_WAKE_LOCK_ARM_FAILS refusals to arm within TOUCH_WAKE_LOCK_ARM_WINDOW_MS (INT stays active: a finger or an object resting on the
+ *    screen; each refusal is followed by a new try after TOUCH_WAKE_ARM_RETRY_MS). Not "in a row": with a finger that stays, the arming
+ *    succeeds now and then (INT is high between two frames), and a count that a success sets back to zero never reached the limit in 45 s
+ *    of a held finger on the desk board. A timer wake-up does not forget them: an object that stays is given up at the first try of the
+ *    next cycles, not after three tries each time;
  *  - TOUCH_WAKE_LOCK_WAKES touch wake-ups within TOUCH_WAKE_LOCK_WINDOW_MS (a noisy line: a charger, water). A tap gives one to three
  *    wake-ups (lot 0: 27 wake-ups for 24 taps, then 47 for 30), so a person tapping cannot reach it. */
-#define TOUCH_WAKE_LOCK_WAKES       16
-#define TOUCH_WAKE_LOCK_WINDOW_MS   10000
-#define TOUCH_WAKE_LOCK_ARM_FAILS   3
+#define TOUCH_WAKE_LOCK_WAKES           16
+#define TOUCH_WAKE_LOCK_WINDOW_MS       10000
+#define TOUCH_WAKE_LOCK_ARM_FAILS       3
+#define TOUCH_WAKE_LOCK_ARM_WINDOW_MS   60000
 
 typedef struct {
     uint8_t  n;                                     /* touch wake-ups held in t_ms (the last ones) */
     int64_t  t_ms[TOUCH_WAKE_LOCK_WAKES];
-    uint8_t  arm_fails;                             /* refusals to arm in a row */
+    uint8_t  nf;                                    /* refusals to arm held in f_ms (the last ones) */
+    int64_t  f_ms[TOUCH_WAKE_LOCK_ARM_FAILS];
     bool     locked;
 } touch_wake_lock_t;
 
@@ -126,10 +131,10 @@ void touch_wake_lock_init(touch_wake_lock_t *l);
 bool touch_wake_lock_is_locked(const touch_wake_lock_t *l);
 /* A touch wake-up (accepted or not) at `now_ms` (any clock that counts the sleep). True when this one locks. */
 bool touch_wake_lock_note_wake(touch_wake_lock_t *l, int64_t now_ms);
-/* The controller was armed (arm_fails back to 0) or refused to be (INT still active). The second returns true when it locks. */
-void touch_wake_lock_note_arm_ok(touch_wake_lock_t *l);
-bool touch_wake_lock_note_arm_failure(touch_wake_lock_t *l);
-/* A timer or button wake-up: the board is awake for the cycle, everything starts again. */
+/* The controller refused to be armed at `now_ms` (INT still active). True when this one locks. */
+bool touch_wake_lock_note_arm_failure(touch_wake_lock_t *l, int64_t now_ms);
+/* A timer or button wake-up: the board is awake for the cycle, the lock and the touch wake-ups are forgotten; the refusals to arm are not
+ * (they expire by themselves after TOUCH_WAKE_LOCK_ARM_WINDOW_MS). */
 void touch_wake_lock_release(touch_wake_lock_t *l);
 
 #ifdef __cplusplus

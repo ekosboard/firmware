@@ -204,6 +204,9 @@ void power_manager_task(void *pvParameters)
                 esp_err_t slept = esp_light_sleep_start();
 #ifdef CONFIG_EKOS_TOUCH_WAKE
                 const bool tw_button_low = wake_button_low();       /* first: a button is a button, whatever else woke the board */
+                /* The sleep was refused because a wake source was already active: with the controller armed, INT was low at the entry (a
+                 * touch that goes on pulses it 15 ms low, 15 ms high: sampling the pin afterwards would miss it half of the time) */
+                const bool tw_source_active = (slept == ESP_ERR_SLEEP_REJECT);
 #endif
 
                 /* esp_light_sleep_start() refuses to sleep when a wake source is already due (a timer of 0 ms, a
@@ -223,21 +226,21 @@ void power_manager_task(void *pvParameters)
                 {
                     touch_wake_pre_t tw_verdict;
                     const touch_wake_wake_t tw_kind = touch_wake_sleep_end(&tws, refused, (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0,
-                                                                          (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0, tw_button_low, &tw_verdict);
+                                                                          (wakeup_reason & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0, tw_button_low, tw_source_active, &tw_verdict);
                     if (tw_kind != TOUCH_WAKE_WAKE_OTHER)
                     {
                         /* A touch (accepted or not: nothing acts on it before the touch window) or the bound of a range. No button is low:
                          * this only takes the button wake-up off the sleep, and goes on for what is left of the timer. */
-                        disable_gpio_wakeup();
                         uint32_t tw_rest_ms;
                         if (touch_wake_rest(tw_total_ms, (esp_timer_get_time() - tw_t0_us) / 1000, &tw_rest_ms))
                         {
+                            disable_gpio_wakeup();
                             timer_value = tw_rest_ms;
                             tw_resleep = true;
                             refused = false;
                             continue;
                         }
-                        /* The timer was about to ring: this is the timer wake-up */
+                        /* The timer was about to ring: this is the timer wake-up (the GPIO wake-up is taken away below, once) */
                         ESP_LOGW("POWER MANAGER", "touch wake-up: the timer has ended, taken as a timer wake-up");
                         wakeup_reason = BIT(ESP_SLEEP_WAKEUP_TIMER);
                         touch_wake_real_wake();

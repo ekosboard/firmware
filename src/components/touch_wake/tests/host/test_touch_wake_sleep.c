@@ -371,7 +371,7 @@ static void test_lock(void)
         CHECK(!touch_wake_lock_note_wake(&l, t), "wake %d does not lock", i);
     CHECK(touch_wake_lock_note_wake(&l, t) && touch_wake_lock_is_locked(&l), "the last of %d locks", N);
     CHECK(!touch_wake_lock_note_wake(&l, t + 10), "already locked: no second news");
-    CHECK(!touch_wake_lock_note_arm_failure(&l), "already locked: arm failure is no news either");
+    CHECK(!touch_wake_lock_note_arm_failure(&l, t + 20), "already locked: arm failure is no news either");
     touch_wake_lock_release(&l);
     CHECK(!touch_wake_lock_is_locked(&l), "released by a timer or button wake-up");
     for (int i = 0; i < N - 1; i++)
@@ -404,18 +404,54 @@ static void test_lock(void)
         touch_wake_lock_note_wake(&l, now);
     CHECK(n == N, "a wake-up every 100 ms locks at the %dth, got %d", N, n);
 
-    /* three refusals to arm in a row lock; a success in between starts again */
+    /* three refusals to arm within a minute lock, whatever happens in between (the arming succeeds now and then with a finger that stays:
+     * on the desk board a held finger gave refusals at 3 s, 6 s, 10 s ... with a success between each, and never locked when a success set the count
+     * back to zero) */
+    const int64_t W = TOUCH_WAKE_LOCK_ARM_WINDOW_MS;
     touch_wake_lock_init(&l);
-    CHECK(!touch_wake_lock_note_arm_failure(&l) && !touch_wake_lock_note_arm_failure(&l), "two refusals");
-    touch_wake_lock_note_arm_ok(&l);
-    CHECK(!touch_wake_lock_note_arm_failure(&l) && !touch_wake_lock_note_arm_failure(&l), "two more after a success");
-    CHECK(touch_wake_lock_note_arm_failure(&l) && touch_wake_lock_is_locked(&l), "the third in a row locks");
-    CHECK(!touch_wake_lock_note_arm_failure(&l), "a fourth is no news");
+    CHECK(!touch_wake_lock_note_arm_failure(&l, 100000) && !touch_wake_lock_note_arm_failure(&l, 106000), "two refusals");
+    CHECK(touch_wake_lock_note_arm_failure(&l, 112000) && touch_wake_lock_is_locked(&l), "the third within a minute locks, successes or not between");
+    CHECK(!touch_wake_lock_note_arm_failure(&l, 112500), "a fourth is no news");
     touch_wake_lock_release(&l);
-    CHECK(!touch_wake_lock_note_arm_failure(&l), "released: counts from zero");
+    CHECK(!touch_wake_lock_is_locked(&l), "released");
+    /* the refusals are remembered across a timer wake-up: 45 s later the first try that fails locks at once (3 within the minute: 106, 112, 157) */
+    CHECK(touch_wake_lock_note_arm_failure(&l, 157000) && touch_wake_lock_is_locked(&l), "an object that stays is given up at the first try of the next cycle");
+    touch_wake_lock_release(&l);
+    /* ... and forgotten by themselves: 157 s, then 218 s (the oldest of the last three, 112 s, is older than a minute) does not lock; the next one does */
+    CHECK(!touch_wake_lock_note_arm_failure(&l, 218000), "the oldest refusal is more than a minute old");
+    CHECK(touch_wake_lock_note_arm_failure(&l, 222000) == (222000 - 157000 <= W), "157, 218, 222: the last three span 65 s, no lock");
+    touch_wake_lock_release(&l);
+
+    /* the edge of the window */
+    touch_wake_lock_init(&l);
+    touch_wake_lock_note_arm_failure(&l, 0);
+    touch_wake_lock_note_arm_failure(&l, 30000);
+    CHECK(touch_wake_lock_note_arm_failure(&l, W) && touch_wake_lock_is_locked(&l), "three in exactly the window lock");
+    touch_wake_lock_init(&l);
+    touch_wake_lock_note_arm_failure(&l, 0);
+    touch_wake_lock_note_arm_failure(&l, 30000);
+    CHECK(!touch_wake_lock_note_arm_failure(&l, W + 1) && !touch_wake_lock_is_locked(&l), "one ms more: no lock");
+
+    /* a refusal every five minutes never locks */
+    touch_wake_lock_init(&l);
     for (int i = 0; i < 1000; i++)
-        touch_wake_lock_note_arm_failure(&l);
-    CHECK(touch_wake_lock_is_locked(&l), "no overflow of the counter");
+        CHECK(!touch_wake_lock_note_arm_failure(&l, (int64_t)i * 300000), "slow refusals do not lock (%d)", i);
+
+    /* the release forgets the touch wake-ups, not the refusals */
+    touch_wake_lock_init(&l);
+    for (int i = 0; i < N - 1; i++)
+        touch_wake_lock_note_wake(&l, 1000000 + i * 10);
+    touch_wake_lock_note_arm_failure(&l, 1000000);
+    touch_wake_lock_release(&l);
+    CHECK(!touch_wake_lock_note_wake(&l, 1000500), "the wake-ups were forgotten by the release");
+    touch_wake_lock_note_arm_failure(&l, 1010000);
+    CHECK(touch_wake_lock_note_arm_failure(&l, 1020000), "the refusal before the release still counts");
+
+    /* no overflow of the counters */
+    touch_wake_lock_init(&l);
+    for (int i = 0; i < 1000; i++)
+        touch_wake_lock_note_arm_failure(&l, 5000000 + i);
+    CHECK(touch_wake_lock_is_locked(&l), "locked after a thousand refusals");
 }
 
 /* ------------------------------------------------------------------------------------------------------ the loop of the power manager, replayed */
@@ -466,7 +502,7 @@ static void sim_sleep(sim_t *s, uint32_t total_ms)
             if (s->now_ms >= s->stuck_from_ms && s->now_ms < s->stuck_until_ms)
             {
                 s->arm_refused++;
-                if (touch_wake_lock_note_arm_failure(&s->lock))
+                if (touch_wake_lock_note_arm_failure(&s->lock, s->now_ms))
                 {
                     s->arm_locks++;
                     p.arm = false;
@@ -474,8 +510,6 @@ static void sim_sleep(sim_t *s, uint32_t total_ms)
                 else
                     touch_wake_sleep_retry(&p);
             }
-            else
-                touch_wake_lock_note_arm_ok(&s->lock);
         }
         const int64_t end = s->now_ms + p.timer_ms;
         const sim_touch_t *tt = sim_next_touch(s, s->now_ms);

@@ -58,7 +58,6 @@ void touch_wake_sleep_begin(uint32_t timer_ms, touch_wake_sleep_t *s)
             case GT911_ARM_OK:
                 s->armed = true;
                 why = "";
-                touch_wake_lock_note_arm_ok(&s_lock);
                 touch_wake_env_set_touch_ok(true);
                 s_bus_error_logged = false;
                 break;
@@ -66,7 +65,7 @@ void touch_wake_sleep_begin(uint32_t timer_ms, touch_wake_sleep_t *s)
             case GT911_ARM_INT_ACTIVE:
                 s_arm_refused++;
                 touch_wake_env_set_touch_ok(true);
-                if (touch_wake_lock_note_arm_failure(&s_lock))
+                if (touch_wake_lock_note_arm_failure(&s_lock, esp_timer_get_time() / 1000))
                 {
                     s_locks++;
                     why = "INT stays active, locked";
@@ -104,20 +103,22 @@ void touch_wake_sleep_begin(uint32_t timer_ms, touch_wake_sleep_t *s)
 
     /* One line per sleep while the setting is on, for the soaks: what the board does and why */
     if (s_cfg.enabled)
-        ESP_LOGI(TAG, "sleep %lu ms (asked %lu): %s%s%s%s", (unsigned long)s->timer_ms, (unsigned long)timer_ms,
+        ESP_LOGI(TAG, "sleep %lu ms (asked %lu): %s%s%s%s%s", (unsigned long)s->timer_ms, (unsigned long)timer_ms,
                  s->armed ? "listening" : "not listening", why[0] != '\0' ? " (" : "", why, why[0] != '\0' ? ")" : "",
-                 s->capped ? ", cut at a bound" : "");
+                 s->capped ? ", timer cut" : "");
 }
 
 touch_wake_wake_t touch_wake_sleep_end(const touch_wake_sleep_t *s, bool refused, bool cause_timer, bool cause_gpio, bool button_low,
-                                       touch_wake_pre_t *verdict)
+                                       bool source_active, touch_wake_pre_t *verdict)
 {
     gt911_t *g = gt911_get();
     if (verdict != NULL)
         *verdict = TOUCH_WAKE_PRE_ACCEPT;
 
-    /* Read at once: a pulse of INT lasts 15 ms and the sleep is over a millisecond or two after it */
-    const bool int_low = s->armed && gt911_int_level(g) == 0;
+    /* Read at once: a pulse of INT lasts 15 ms and the sleep is over a millisecond or two after it. A sleep that was refused because INT was
+     * already low is a touch whatever the pin reads now (a finger that stays pulses it every 15 ms: seen on the board, a third of the series
+     * ended with a full cycle taken as a timer wake-up, 13 to 37 s early, when only the level was looked at) */
+    const bool int_low = s->armed && (source_active || gt911_int_level(g) == 0);
     const touch_wake_wake_t kind = touch_wake_classify(s->armed, s->capped, cause_timer, cause_gpio, refused, button_low, int_low);
 
     if (s->armed)
@@ -160,7 +161,7 @@ touch_wake_wake_t touch_wake_sleep_end(const touch_wake_sleep_t *s, bool refused
     else if (kind == TOUCH_WAKE_WAKE_BOUND)
     {
         s_bound_wakes++;
-        ESP_LOGI(TAG, "bound wake-up (the ranges or the arming are looked at again, the timer goes on)");
+        ESP_LOGI(TAG, "bound or retry wake-up (the ranges or the arming are looked at again, the timer goes on)");
     }
     else
     {
