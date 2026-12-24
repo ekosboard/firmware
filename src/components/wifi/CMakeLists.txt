@@ -8,6 +8,9 @@ idf_component_register(
     "ap_password.c"
     "event.c"
     "wifi_link.c"
+    "wifi_rejoin.c"
+    "wifi_rejoin_policy.c"
+    "wifi_on_demand.c"
     "SNTP.c"
     "scan.c"
     "wifi_switch_task.c"
@@ -23,4 +26,5 @@ idf_component_register(
     mdns
     filesystem_interface
     UI
+    clock_source
 )

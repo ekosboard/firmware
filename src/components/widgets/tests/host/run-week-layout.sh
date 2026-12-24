@@ -6,6 +6,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 comp=$here/../..
 out=${TMPDIR:-/tmp}/test_calendar_week_layout.$$
 trap 'rm -f "$out"' EXIT
-${CC:-gcc} -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$comp/include" \
-    "$here/test_calendar_week_layout.c" "$comp/widget_utils/calendar_week_layout.c" -o "$out"
+${CC:-gcc} -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$comp/include" -I"$comp/../filesystem_interface/include" \
+    "$here/test_calendar_week_layout.c" "$comp/widget_utils/calendar_week_layout.c" "$comp/../filesystem_interface/time_format.c" -o "$out"
 "$out"

@@ -135,7 +135,23 @@ static void test_parse(const char *path, weather_units_t units)
         printf("  day%d local %lld: min %d max %d day %d pop %u icon '%s' main '%s'\n", i, (long long)d->day[i].local_time,
                d->day[i].temp_min, d->day[i].temp_max, d->day[i].temp_day, d->day[i].pop, d->day[i].icon, d->day[i].main);
     CHECK(strcmp(d->now.main, "Rain") == 0 && strcmp(d->day[0].main, "Rain") == 0 && strcmp(d->day[1].main, "Clouds") == 0);
-    char hhmm[6]; weather_data_observed_hhmm(d, hhmm); printf("  observed at the place: %s\n", hhmm);
+    char hhmm[WEATHER_TIME_BUF]; weather_data_observed_hhmm(d, TIME_FORMAT_24H, hhmm); printf("  observed at the place: %s\n", hhmm);
+    {   /* the same instant in 12 h: same hour and minute, written as time_format.h writes them */
+        int hh = 0, mm = 0; char h12[WEATHER_TIME_BUF], want[WEATHER_TIME_BUF];
+        CHECK(sscanf(hhmm, "%d:%d", &hh, &mm) == 2);
+        weather_data_observed_hhmm(d, TIME_FORMAT_12H, h12);
+        time_format_hm(want, sizeof want, hh, mm, TIME_FORMAT_12H);
+        CHECK(strcmp(h12, want) == 0 && strlen(h12) > strlen(hhmm));
+        printf("  observed at the place (12 h): %s\n", h12);
+        char c12[WEATHER_TIME_BUF], wantc[WEATHER_TIME_BUF], c24[WEATHER_TIME_BUF];
+        weather_data_observed_hhmm_compact(d, TIME_FORMAT_12H, c12);
+        time_format_hm_compact(wantc, sizeof wantc, hh, mm, TIME_FORMAT_12H);
+        CHECK(strcmp(c12, wantc) == 0 && strlen(c12) < strlen(h12));
+        weather_data_observed_hhmm_compact(d, TIME_FORMAT_24H, c24);
+        CHECK(strcmp(c24, hhmm) == 0);          /* 24 h has no compact form: the same text */
+        weather_data_t none; memset(&none, 0, sizeof none);
+        char blank[WEATHER_TIME_BUF] = "x"; weather_data_observed_hhmm(&none, TIME_FORMAT_12H, blank); CHECK(blank[0] == '\0');
+    }
     CHECK(weather_data_age_s(d, (time_t)d->observed + 1800) == 1800);
     CHECK(weather_data_age_s(d, (time_t)d->observed - 100) == 0);
     CHECK(weather_data_age_s(d, (time_t)d->observed - 4000) == -1);

@@ -114,7 +114,7 @@ extern "C" {
      * @brief The one way to call the data update function of a widget (ekos-firmware#67).
      *
      * Runs `update_data_function` only when the widget is drawn, so that no data update dereferences the NULL
-     * `child` (simple_date, day_weather, stock_chart do not check it). Call it with the LVGL lock held, like the
+     * `child` (day_weather does not check it). Call it with the LVGL lock held, like the
      * draw and erase functions that set and clear the two pointers.
      *
      * @return the result of the update function, or ESP_ERR_INVALID_STATE (nothing was called) when the widget

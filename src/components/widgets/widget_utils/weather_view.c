@@ -258,12 +258,21 @@ static lv_obj_t *rule(lv_obj_t *root, int box_w)
     return r;
 }
 
-/* The title on the left, the time of the data on the right (none: no time), then the rule. */
-static void header(lv_obj_t *root, int box_w, const char *title, int title_x, const char *hhmm)
+/* The title on the left, the time of the data on the right (none: no time), then the rule. In 12 h the time is the full "2:05 PM",
+ * or the compact "2:05p" when the full one would come within TIME_GAP px of the title ("TOMORROW" in a 200 px box: 223 px are
+ * needed, the compact form needs 197: measured by tests/host/render-time/measure.c). */
+#define TIME_GAP            12
+static void header(lv_obj_t *root, int box_w, const char *title, int title_x, const char *hhmm, const char *compact)
 {
     text_at(root, FONT_TITLE, title, title_x, HEADER_Y);
     if (hhmm != NULL && hhmm[0] != '\0')
-        text_right(root, FONT_TIME, hhmm, box_w, TIME_RIGHT, HEADER_Y);
+    {
+        const char *shown = hhmm;
+        if (compact != NULL && compact[0] != '\0' &&
+                title_x + text_width(FONT_TITLE, title) + TIME_GAP + text_width(FONT_TIME, hhmm) + TIME_RIGHT > box_w)
+            shown = compact;
+        text_right(root, FONT_TIME, shown, box_w, TIME_RIGHT, HEADER_Y);
+    }
     rule(root, box_w);
 }
 
@@ -294,12 +303,15 @@ static void build_day(lv_obj_t *root, const weather_view_model_t *m, const day_c
     bool tomorrow = (m->kind == WEATHER_VIEW_TOMORROW);
     const char *title = tomorrow ? "TOMORROW" : "TODAY";
     int w = m->width;
-    char hhmm[6] = "";
+    char hhmm[WEATHER_TIME_BUF] = "", compact[WEATHER_TIME_BUF] = "";
     char buf[16];
 
     if (d != NULL)
-        weather_data_observed_hhmm(d, hhmm);
-    header(root, w, title, TITLE_X_DAY, hhmm);
+    {
+        weather_data_observed_hhmm(d, time_format_current(), hhmm);
+        weather_data_observed_hhmm_compact(d, time_format_current(), compact);
+    }
+    header(root, w, title, TITLE_X_DAY, hhmm, compact);
 
     if (d == NULL)
     {
@@ -346,11 +358,14 @@ static void build_week(lv_obj_t *root, const weather_view_model_t *m, const week
 {
     const weather_data_t *d = m->data;
     int w = m->width;
-    char hhmm[6] = "";
+    char hhmm[WEATHER_TIME_BUF] = "", compact[WEATHER_TIME_BUF] = "";
 
     if (d != NULL)
-        weather_data_observed_hhmm(d, hhmm);
-    header(root, w, "WEEK", TITLE_X_WEEK, hhmm);
+    {
+        weather_data_observed_hhmm(d, time_format_current(), hhmm);
+        weather_data_observed_hhmm_compact(d, time_format_current(), compact);
+    }
+    header(root, w, "WEEK", TITLE_X_WEEK, hhmm, compact);
 
     if (d == NULL)
     {

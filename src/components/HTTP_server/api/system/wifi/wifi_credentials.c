@@ -2,7 +2,6 @@
 #include "HTTP_server.h"
 #include "http_parser.h"
 
-//FIXME: check len of ssid/password
 static const char *TAG = "/api/system/wifi/credentials";
 
 
@@ -15,7 +14,7 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "POST");
 
     char *content = NULL;
-    if (read_http_request_content(req, &content) != ESP_OK)
+    if (read_http_request_content(req, &content, HTTP_BODY_MAX_SMALL) != ESP_OK)
     {
         return ESP_FAIL;
     }
@@ -24,7 +23,8 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     cJSON *root = NULL;
     cJSON *ssid_json = NULL;
     cJSON *password_json = NULL;
-    root = cJSON_Parse(content);
+    root = json_parse_limited(content);
+    free(content);      /* the body was never freed, on any path: 20 requests of 20 KB took 400 KB of PSRAM for good */
     if (root == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "/api/system/wifi/credentials invalid data");
@@ -32,9 +32,21 @@ esp_err_t wifi_credentials_post_handler(httpd_req_t *req)
     }
     ssid_json = cJSON_GetObjectItem(root, "ssid");
     password_json = cJSON_GetObjectItem(root, "password");
-    if (ssid_json == NULL || password_json == NULL)
+    /* A value that is not a string (a number, null, an object) has no valuestring: it used to reach nvs_set_str() as NULL
+     * and panic the board. */
+    if (json_get_string(ssid_json) == NULL || json_get_string(password_json) == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "/api/system/wifi/credentials invalid data");
+        cJSON_Delete(root);
+        return ESP_FAIL;
+    }
+
+    /* An SSID has 32 bytes at most and a password 64: a longer one used to be stored and never read back (the boot reads them
+     * into the 32 and 64 bytes of wifi_config_t). */
+    const char *why = NULL;
+    if (!http_wifi_credentials_check(ssid_json->valuestring, password_json->valuestring, &why))
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
         cJSON_Delete(root);
         return ESP_FAIL;
     }

@@ -14,6 +14,7 @@
 #include "screen_manager.h"
 #include "wake_coordinator.h"
 #include "widget.h"
+#include "time_format.h"
 #include "widget_schedule.h"
 #include "wifi_cycle.h"
 
@@ -284,8 +285,8 @@ static uint64_t run_update_data(widget_t **batch, size_t count)
     widget_schedule_batch_begin();
     for (size_t i = 0; i < count; i++)
     {
-        /* Not called at all for a widget that was never drawn: simple_date, day_weather and stock_chart
-         * dereference their child, which only the draw function sets (ekos-firmware#67). */
+        /* Not called at all for a widget that was never drawn: day_weather dereferences its child, which only
+         * the draw function sets (ekos-firmware#67). */
         drawn[i] = widget_is_drawn(batch[i]);
         err[i] = widget_run_update_data(batch[i]);
     }
@@ -406,9 +407,9 @@ static void show_nodata_or_widgets(screen_t *screen)
     if (shown != UI_SYS_NONE && shown != UI_SYS_READY)
         return;                                 /* another system screen owns the display (battery, reset...) */
 
-    char last[8] = "";
-    if (s_last_ok_valid)
-        widget_schedule_format_time(s_last_ok_minutes, last, sizeof(last));
+    char last[TIME_FORMAT_BUF] = "";
+    if (s_last_ok_valid)    /* shown to the user: in his format (the API and the files keep HH:MM, widget_schedule_format_time) */
+        time_format_hm(last, sizeof(last), s_last_ok_minutes / 60, s_last_ok_minutes % 60, time_format_current());
     ESP_LOGW("UPDATE MANAGER", "no widget of screen %u has data: \"No data\" screen (last update: %s)",
             (unsigned)screen->id, last[0] ? last : "none");
     draw_screen_nodata(last);

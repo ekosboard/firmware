@@ -2,6 +2,7 @@
 #include "widget.h"
 #include "widget_frame.h"
 #include "font.h"
+#include "time_format.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -20,7 +21,8 @@ static void format_day_header(time_t t, char *out_buf, size_t out_buf_len)
         out_buf[0] -= 32;
 }
 
-/* Formats the hours "HH:MM\nHH:MM" (start\nend) or "" if all_day. */
+/* Formats the hours "HH:MM\nHH:MM" (start\nend) or "" if all_day. In 12 h "9:00 AM\n10:30 AM": the label is 80 px wide,
+ * "12:00 AM" takes 77 in this font and the space before AM is a no-break one, so the line never wraps there. */
 static void format_event_hours(const calendar_view_item_t *ev, char *out_buf, size_t out_buf_len)
 {
     if (ev->all_day)
@@ -28,11 +30,13 @@ static void format_event_hours(const calendar_view_item_t *ev, char *out_buf, si
         out_buf[0] = '\0';
         return;
     }
-    struct tm *tm_start = localtime(&ev->dtstart);
-    char start[6], end_s[6];
-    strftime(start, sizeof(start), "%H:%M", tm_start);
-    struct tm *tm_end = localtime(&ev->dtend);
-    strftime(end_s, sizeof(end_s), "%H:%M", tm_end);
+    const time_format_t fmt = time_format_current();
+    struct tm tm_start, tm_end;
+    char start[TIME_FORMAT_BUF], end_s[TIME_FORMAT_BUF];
+    localtime_r(&ev->dtstart, &tm_start);
+    time_format_hm(start, sizeof(start), tm_start.tm_hour, tm_start.tm_min, fmt);
+    localtime_r(&ev->dtend, &tm_end);
+    time_format_hm(end_s, sizeof(end_s), tm_end.tm_hour, tm_end.tm_min, fmt);
     snprintf(out_buf, out_buf_len, "%s\n%s", start, end_s);
 }
 
@@ -148,7 +152,7 @@ void calendar_view_render(lv_obj_t *parent, int count, calendar_view_item_fn get
                         LV_FLEX_ALIGN_CENTER);
 
                 /* Heures (colonne gauche) */
-                char hours_str[16];
+                char hours_str[2 * TIME_FORMAT_BUF];
                 format_event_hours(ev_j, hours_str, sizeof(hours_str));
 
                 if (hours_str[0] != '\0')

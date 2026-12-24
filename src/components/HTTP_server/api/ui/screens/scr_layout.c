@@ -17,32 +17,9 @@ esp_err_t get_screens_layout_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "GET");
 
-    char query[64] = {0};
-    char screen_param[16] = {0};
     uint8_t screen_id = 0;
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK)
-    {
-        if (httpd_query_key_value(query, "screen", screen_param, sizeof(screen_param)) == ESP_OK)
-        {
-            ESP_LOGI(TAG, "?screen=%s", screen_param);
-
-            char *end = NULL;
-            screen_id = (uint8_t)strtoul(screen_param, &end, 10);
-            if (end == screen_param || errno == ERANGE || *end != '\0')
-            {
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid screen query");
-                return ESP_FAIL;
-            }
-
-            if (screen_id >= MAX_SCREEN)
-            {
-                char buff[50];
-                snprintf(buff, sizeof(buff), "Invalid screen query, device MAX_SCREEN: %d", MAX_SCREEN);
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, buff);
-                return ESP_FAIL;
-            }
-        }
-    }
+    if (http_query_screen_id(req, &screen_id) != ESP_OK)
+        return ESP_FAIL;
 
     screen_t *screen = &get_main_display()->screen[screen_id];
     cJSON *root = cJSON_CreateArray();

@@ -148,6 +148,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             config_timeout_ctx_set_timeout(DEFAULT_TIMEOUT_MS);
             xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], DEFAULT_TIMEOUT_MS, eSetValueWithOverwrite);
+            wifi_rejoin_config_window(true);    /* the window is open: a lost link is tried again (not with the access point open) */
 
             EventBits_t wifi_event_bits = xEventGroupWaitBits(
                     s_wifi_event_group,
@@ -213,6 +214,9 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                 if (wifi_ap_open() != ESP_OK)
                     no_setup_network = true;
             }
+            /* The window is open from here. With the access point open the station stays idle (nothing is tried); joined,
+             * a link lost later is tried again; not joined and no access point (no_setup_network), it is tried now. */
+            wifi_rejoin_config_window(true);
 
             const config_session_plan_t plan = decide_session("CONFIG_BEGIN_ISR", session_setting,
                     link.state == WIFI_LINK_CONNECTED, false, window_ms);
@@ -278,6 +282,7 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             config_timeout_ctx_set_timeout(POST_UPDATE_WINDOW_MS);
             xTaskNotify(setup_task_handle[SETUP_TIMEOUT_TASK], POST_UPDATE_WINDOW_MS, eSetValueWithOverwrite);
+            wifi_rejoin_config_window(true);
 
             /* The update manager does not run during the window, so the widgets would sit there drawn but empty
              * (a blank panel for 5 minutes, seen on the board): "Config mode" says that the board is awake for the
@@ -310,6 +315,9 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
                 ESP_LOGI("CONFIG_EXIT", "Stop webserver");
             }
 
+            /* The window is over: the station no longer tries on its own (before wifi_stop_ap(), which tries once). */
+            wifi_rejoin_config_window(false);
+
             /* The setup window is over (or the setup is done): station only again, and a station that is
              * not joined tries its saved network, so that the cycle below goes on as at any other wake. */
             wifi_stop_ap();
@@ -330,7 +338,13 @@ void state_config_handler(void* handler_arg, esp_event_base_t base, int32_t id, 
 
             suspend_input_manager_task();
 #ifdef CONFIG_USE_GT911
+#ifdef CONFIG_EKOS_TOUCH_WAKE
+            /* The controller stays as it is, with no touch read: the power manager decides before each sleep whether it listens (awake, INT
+             * armed) or sleeps (touch_wake_sleep_begin()), so that it is not put to sleep here only to be reset at once. */
+            gt911_hold(gt911_get());
+#else
             gt911_enter_sleep(gt911_get());
+#endif
 #endif
 
             xTaskNotifyGive(setup_task_handle[SCREEN_SCHEDULER_TASK]);

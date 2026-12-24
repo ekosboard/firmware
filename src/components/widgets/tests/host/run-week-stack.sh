@@ -19,7 +19,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/calendar_week_stack.XXXXXX")
 trap 'rm -rf "${tmp:?}"' EXIT
 for f in calendar_week_layout calendar_week calendar_events; do
     ${CC:-gcc} -std=gnu11 -Os -g0 -w -fstack-usage -DLV_CONF_INCLUDE_SIMPLE -I"$here/render-calendar-week/shim" -I"$here/lvgl_real" \
-        -I"$lv" -I"$lv/src" -I"$comp/include" -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" \
+        -I"$lv" -I"$lv/src" -I"$comp/include" -I"$comp/../filesystem_interface/include" -I"$comp/../UI/include" -I"$comp/../HTTPS_request/include" \
         -I"$comp/../ical/include" -I"$comp/../caldav/include" -c "$comp/widget_utils/$f.c" -o "$tmp/$f.o"
 done
 python3 -I - "$tmp" <<'PY'

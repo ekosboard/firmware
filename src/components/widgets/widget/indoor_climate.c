@@ -1,9 +1,11 @@
 #include "widget/indoor_climate.h"
 #include "climate_model.h"
+#include "time_format.h"
 #include "air_quality.h"
 #include "data_provider.h"
 #include "provider_manager.h"
 #include "widget.h"
+#include "widget_config_list.h"
 #include "widget_frame.h"
 #include "widget_schedule.h"
 #include "widget_autogen.h"
@@ -23,7 +25,8 @@
  * classes (S 200x160, M 400x240, L 400x320), the largest one whose reference size fits in the box; the top
  * part is anchored to the top-left corner of the widget (the right-hand items to the right edge), the air band
  * to the bottom of the box, nothing is scaled. The air band is in all three classes, and in none when the
- * sensor has no gas channel. No setting: metric units only.
+ * sensor has no gas channel. One setting, `units` (metric: degrees C and hPa; imperial: degrees F and inHg), read at
+ * every update; an instance without it, or with a value this firmware does not know, stays metric.
  *
  * Two halves, so that the look can change without touching the logic:
  *   - DATA   : climate_model.c (what to show, as strings), air_quality.c (the relative air level), the
@@ -45,12 +48,13 @@ static const bool SOURCE_HAS_GAS[] = { true, true, false };
 
 /* ───────────────────────── DRAWING ───────────────────────── */
 
-#define DEGREE_C                "\xC2\xB0" "C"
 /* The time in the corner is the time of the screen, the one the clock next to it shows: both take it from
  * widget_schedule_display_time() (widget_align.h), read once for the widgets updated together. */
 
 #define RIGHT_INSET             16      /* the time of the measurement */
 #define RIGHT_INSET_NODATA      14      /* "No data" in its place (design: x 323, width 63) */
+#define TITLE_X                 47      /* "INDOOR" */
+#define TIME_GAP                12      /* the least room between the title and the time of the corner */
 
 static void ic_set_text(lv_obj_t *label, const char *text)
 {
@@ -148,7 +152,7 @@ static void ic_build(lv_obj_t *screen, widget_t *widget, indoor_climate_t *c)
 
     c->title = ic_new_label(widget->lv_obj);
     lv_label_set_text(c->title, "INDOOR");
-    ic_place(c->title, &roboto_bold_18, false, 47, 15);
+    ic_place(c->title, &roboto_bold_18, false, TITLE_X, 15);
 
     c->rule = ic_new_bar(widget->lv_obj);
     c->updated = ic_new_label(widget->lv_obj);
@@ -256,7 +260,17 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
     lv_obj_align(c->rule, LV_ALIGN_TOP_LEFT, 16, 44);
 
     /* corner: the time of the measurement, "No data" instead when there is no reading (class S: below) */
-    ic_set_text(c->updated, v->time);
+    /* the full time ("2:05 PM") when it fits between the title and the right edge, else the compact one ("2:05p"); the 24 h
+     * text is the same in both, so nothing moves for a board that never changed the format */
+    const char *time = v->time;
+    if (v->valid && strcmp(v->time, v->time_compact) != 0)
+    {
+        const int32_t room = widget->width - RIGHT_INSET - TITLE_X - TIME_GAP -
+                             (int32_t)lv_text_get_width("INDOOR", 6, &roboto_bold_18, 0);
+        if ((int32_t)lv_text_get_width(v->time, (uint32_t)strlen(v->time), &roboto_reg_18, 0) > room)
+            time = v->time_compact;
+    }
+    ic_set_text(c->updated, time);
     ic_place(c->updated, &roboto_reg_18, true, v->valid ? RIGHT_INSET : RIGHT_INSET_NODATA, 15);
     ic_set_hidden(c->updated, v->time[0] == '\0' || (!big && !v->valid));
 
@@ -279,13 +293,13 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
         ic_place(c->temp, &roboto_bold_64, false, 13, top.temp_y);
         if (v->valid)
         {
-            ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_28, &roboto_bold_64, v->temperature, 13, 6, top.temp_unit_y);
+            ic_place_unit(c->temp_unit, v->temperature_unit, &roboto_reg_28, &roboto_bold_64, v->temperature, 13, 6, top.temp_unit_y);
 
-            char text[16];
+            char text[24];
             snprintf(text, sizeof(text), "%s %%", v->humidity);
             ic_set_text(c->hum, text);
             ic_place(c->hum, &roboto_reg_18, false, 15, top.row_y);
-            snprintf(text, sizeof(text), "%s hPa", v->pressure);
+            snprintf(text, sizeof(text), "%s %s", v->pressure, v->pressure_unit);
             ic_set_text(c->press, text);
             ic_place(c->press, &roboto_reg_18, true, 14, top.row_y);
         }
@@ -300,7 +314,7 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
     /* M and L: three measures */
     ic_place(c->temp, &roboto_bold_96, false, 12, top.temp_y);
     if (v->valid)
-        ic_place_unit(c->temp_unit, DEGREE_C, &roboto_reg_48, &roboto_bold_96, v->temperature, 12, 8, top.temp_unit_y);
+        ic_place_unit(c->temp_unit, v->temperature_unit, &roboto_reg_48, &roboto_bold_96, v->temperature, 12, 8, top.temp_unit_y);
 
     ic_place(c->hum_label, &roboto_reg_18, false, 15, top.row_label_y);
     ic_place(c->press_label, &roboto_reg_18, false, 207, top.row_label_y);
@@ -312,7 +326,7 @@ static void ic_apply(widget_t *widget, indoor_climate_t *c, const climate_view_t
     if (v->valid)
     {
         ic_place_unit(c->hum_unit, "%", &roboto_reg_28, &roboto_bold_48, v->humidity, 14, 6, top.hum_unit_y);
-        ic_place_unit(c->press_unit, "hPa", &roboto_reg_22, &roboto_bold_48, v->pressure, 206, 6, top.press_unit_y);
+        ic_place_unit(c->press_unit, v->pressure_unit, &roboto_reg_22, &roboto_bold_48, v->pressure, 206, 6, top.press_unit_y);
     }
 }
 
@@ -452,6 +466,17 @@ static air_level_t air_feed(float gas_ohm, float profile)
     return level;
 }
 
+/* The `units` setting of the instance. A missing key or an unknown value is metric; an unknown, non-empty value is
+ * said in the log (the form of the app offers the two values only). */
+static climate_units_t ic_read_units(const widget_t *widget)
+{
+    climate_units_t units;
+    const char *text = widget_config_list_get_value(widget->config, "units");
+    if (!climate_model_parse_units(text, &units) && text != NULL && text[0] != '\0')
+        ESP_LOGW(TAG, "setting units '%.10s' is not metric or imperial: metric used", text);
+    return units;
+}
+
 /* Reads the sensor and the system time, then shows them. Under the LVGL lock, widget drawn. */
 static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
 {
@@ -468,14 +493,15 @@ static esp_err_t ic_refresh(widget_t *widget, indoor_climate_t *c)
     localtime_r(&shown, &local);
 
     climate_view_t view;
-    climate_model_build(&view, state, t, h, p, time_valid, &local, air, has_gas);
+    climate_model_build(&view, state, t, h, p, ic_read_units(widget), time_valid, &local, time_format_current(), air, has_gas);
 
     ic_apply(widget, c, &view);
 
     if (!view.valid)
         ESP_LOGW(TAG, "%s: showing \"no data\"", view.status);
     else
-        ESP_LOGI(TAG, "showing %s C, %s %%, %s hPa from \"%s\"", view.temperature, view.humidity, view.pressure, source);
+        ESP_LOGI(TAG, "showing %s %s, %s %%, %s %s from \"%s\"", view.temperature, view.temperature_unit, view.humidity,
+                view.pressure, view.pressure_unit, source);
 
     return view.valid ? ESP_OK : ESP_ERR_INVALID_STATE;
 }

@@ -15,5 +15,5 @@ fi
 out=${TMPDIR:-/tmp}/test_weather_data.$$
 trap 'rm -f "$out"' EXIT
 ${CC:-gcc} -std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -I"$comp/include" -I"$cjson" "$here/test_weather_data.c" "$comp/widget_utils/weather_data.c" "$cjson/cJSON.c" -lm -o "$out"
+    -I"$comp/include" -I"$comp/../filesystem_interface/include" -I"$cjson" "$here/test_weather_data.c" "$comp/widget_utils/weather_data.c" "$comp/../filesystem_interface/time_format.c" "$cjson/cJSON.c" -lm -o "$out"
 "$out" "$here/fixtures/onecall_metric.json" "$here/fixtures/onecall_imperial.json" "$@"

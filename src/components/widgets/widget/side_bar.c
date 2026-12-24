@@ -1,5 +1,6 @@
 #include "widget/side_bar.h"
 #include "side_bar_model.h"
+#include "time_format.h"
 #include "side_bar_status.h"
 #include "UI.h"
 #include "font.h"
@@ -380,7 +381,7 @@ static void side_bar_read_last(side_bar_last_t *l)
     struct tm local;
 
     localtime_r(&shown, &local);
-    side_bar_last_state(synced, &local, l);
+    side_bar_last_state(synced, &local, time_format_current(), l);
 }
 
 static void side_bar_apply_last(side_bar_t *c, const side_bar_last_t *l)

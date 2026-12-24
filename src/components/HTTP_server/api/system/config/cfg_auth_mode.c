@@ -60,7 +60,7 @@ esp_err_t auth_post_handler(httpd_req_t *req)
     }
     buf[ret] = '\0';
 
-    cJSON *body = cJSON_Parse(buf);
+    cJSON *body = json_parse_limited(buf);
     if (body == NULL)
     {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");

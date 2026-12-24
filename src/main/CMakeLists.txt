@@ -13,6 +13,7 @@ idf_component_register(
     "chord_core.c"
     "widget_manager_task.c"
     "power_manager_task.c"
+    "touch_window_run.c"
     "update_manager_task.c"
     "setup/setup_persistent_state.c"
     "setup/setup_spi_bus.c"
@@ -41,6 +42,8 @@ idf_component_register(
     i2c_manager
     spi_manager
     sd_card
+    clock_source
+    touch_wake
 )
 
 #littlefs_create_partition_image(littlefs ../littlefs FLASH_IN_PROJECT)

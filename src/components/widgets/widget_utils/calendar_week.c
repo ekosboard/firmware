@@ -1,6 +1,7 @@
 #include "calendar_week.h"
 #include "font.h"
 #include "lvgl.h"
+#include "time_format.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -232,6 +233,7 @@ void calendar_week_draw(lv_obj_t *content, int box_w, int box_h, time_t now, int
     const cal_week_input_t in = {
         .box_w = box_w, .box_h = box_h, .now = now, .count = count, .get = get, .ctx = ctx, .in_window = in_window,
         .measure = { measure_lines, measure_ink_right, NULL },
+        .fmt = time_format_current(),
     };
     cal_week_el_t *el = work->el;
     cal_week_stats_t *lsp = &work->ls;

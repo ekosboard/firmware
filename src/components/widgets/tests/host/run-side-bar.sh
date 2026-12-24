@@ -8,8 +8,8 @@ comp=$here/../..
 out=${TMPDIR:-/tmp}/test_side_bar.$$
 trap 'rm -f "$out.model" "$out.status"' EXIT
 cflags="-std=gnu11 -Wall -Wextra -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-${CC:-gcc} $cflags -I"$comp/include" -I"$comp/../UI/include" "$here/test_side_bar_model.c" \
-    "$comp/widget_utils/side_bar_model.c" -o "$out.model" -lm
+${CC:-gcc} $cflags -I"$comp/include" -I"$comp/../UI/include" -I"$comp/../filesystem_interface/include" "$here/test_side_bar_model.c" \
+    "$comp/widget_utils/side_bar_model.c" "$comp/../filesystem_interface/time_format.c" -o "$out.model" -lm
 ${CC:-gcc} $cflags -I"$comp/include" "$here/test_side_bar_status.c" "$comp/widget_utils/side_bar_status.c" \
     -o "$out.status"
 "$out.model"

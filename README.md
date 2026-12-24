@@ -49,7 +49,7 @@ This repository holds the firmware that runs on EKOS boards. It is responsible f
 
 ### Widgets in the release
 
-Clock, Simple Date, Indoor climate, Weather, OpenWeatherMap, Battery, Side bar, HTTP button, Apple Calendar and Google Calendar.
+Clock, Simple Date, Indoor climate, Weather, OpenWeatherMap, Battery, Side bar, HTTP button, Apple Calendar, Google Calendar, JSON value and Stock chart.
 Which ones are built is set in `src/sdkconfig` (`CONFIG_WIDGET_<NAME>=y`).
 
 ---

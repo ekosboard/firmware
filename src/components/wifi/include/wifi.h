@@ -176,13 +176,32 @@ extern "C" {
     /* True while the station is started, so while the radio runs (what esp_random() needs). */
     bool        wifi_sta_is_started(void);
     void        wifi_event_driver_stopped(void);
+    /* True while the station is on hold (see wifi_event_hold_sta()). */
+    bool        wifi_event_sta_is_held(void);
+    /* The next attempt is one scan: the retry budget of the event handler is used up, so a failure is recorded at once
+     * (wifi_rejoin.c). The handler gives it back at the next GOT_IP or failure. */
+    void        wifi_event_single_attempt(void);
     void        wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
+
+    ////////////////////////////////////////////////////////////////////////////////
+    //  REJOIN (wifi_rejoin.c, the policy is wifi_rejoin_policy.h)
+    ////////////////////////////////////////////////////////////////////////////////
+    /* While the configuration window is open (the HTTP server runs), a station that lost its network and gave up
+     * tries it again, slowly and for as long as the window lasts: first 30 s after the failure, then 60 s, then every
+     * 2 minutes. Never while the setup access point is open (the station stays idle then). Nothing runs outside the
+     * window. No change of the HTTP API: GET /wifi/status shows `connecting` during a round. */
+    void        wifi_rejoin_setup(void);                    /* once, by init_wifi_event_group() */
+    void        wifi_rejoin_config_window(bool open);       /* the state machine: CONFIG_BEGIN* (true), CONFIG_EXIT (false) */
+    void        wifi_rejoin_note_failed(void);              /* the station gave up (event handler, watchdog) */
+    void        wifi_rejoin_note_connected(void);           /* the station got an address */
+    void        wifi_rejoin_driver_stopped(void);           /* clean_stop_wifi() */
 
     ////////////////////////////////////////////////////////////////////////////////
     //  UTILS
     ////////////////////////////////////////////////////////////////////////////////
     void        start_mdns_service(void);
-    esp_err_t   init_sntp(void);
+    esp_err_t   init_sntp(void);        /* the session has an address: starts SNTP and returns at once (SNTP.c) */
+    void        stop_sntp(void);        /* the client of the session ends; clean_stop_wifi() calls it */
     esp_err_t   wifi_scan_ap(uint16_t *ap_max, uint16_t *ap_count, wifi_ap_record_t *ap_info);
 
 #ifdef __cplusplus

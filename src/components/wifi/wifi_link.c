@@ -132,6 +132,7 @@ static void watchdog_cb(void *arg)
     api_connect_done(false);
     /* Releases whoever waits for the result (boot, update manager, wifi_start_sta()). */
     xEventGroupSetBits(s_wifi_event_group, WIFI_STA_FAIL_BIT);
+    wifi_rejoin_note_failed();      /* only arms a timer, and only while a configuration window is open */
 }
 
 void wifi_link_init(void)

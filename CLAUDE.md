@@ -505,6 +505,174 @@ the confirmation screens now use). *seen* = observed on the board, *read* = only
   (`simple_date` on screen 0, active screen 1) panics at the first update cycle (`widget_date_update`, `simple_date.c:126`,
   `child` NULL), like the erase-undrawn-widget panic of "Known issues".
 
+## Wi-Fi rejoin during the configuration window (fw#72)
+
+On `fix/wifi-rejoin` (from `dev` `77c79da`), API unchanged. *read* = in the code, *host* = host test, *seen* = on a board. Nothing here was
+*seen* yet: the board test is the procedure written in the change's `PLAN.md`; replace this paragraph with what it showed.
+
+- **Cause (read, `components/wifi/event.c`).** The `STA_DISCONNECTED` handler gives a lost link `WIFI_STA_MAX_RETRY` = 5 retries (5 scans after a
+  loss, 6 at a boot, where `STA_START` makes the first), then records the failure (`wifi_link_attempt_failed()`, `WIFI_STA_FAIL_BIT`, `s_retry_num`
+  back to 0) and stops. Nothing called `esp_wifi_connect()` again: the config window (`DEFAULT_TIMEOUT_MS`, an hour) has no Wi-Fi code, `CONFIG_EXIT`
+  tries once through `wifi_stop_ap()`, and the power manager and the update manager only run after it. A board that lost its router in a window
+  stayed off the network until the window ended or the board restarted. The hypothesis of the issue held. `WIFI_STA_CONNECTED_BIT` is not
+  cleared by a disconnection (read): it stays set after the loss, until an attempt starts and clears it.
+- **Rule** (`wifi_rejoin_policy.c`, pure C; `wifi_rejoin.c`, timer and attempt). While the window is open (`wifi_rejoin_config_window(true)` in
+  `CONFIG_BEGIN`, `CONFIG_BEGIN_ISR` after the access-point decision, `CONFIG_BEGIN_POST_UPDATE`; `false` first in `CONFIG_EXIT`), a station that gave up
+  (`event.c` failure branch, and the 40 s watchdog of `wifi_link.c`) arms an `esp_timer`: first round 30 s after the failure, then 60 s, then every
+  120 s (`WIFI_REJOIN_FIRST_MS`, `WIFI_REJOIN_MAX_MS`) until it is joined or the window closes. A round is ONE `esp_wifi_connect()` on the network the
+  driver holds (`wifi_event_single_attempt()` uses up the handler's retry budget, so a failed scan is recorded at once: about 2.4 s of radio per round,
+  not 6 scans). The attempt clears both bits, calls `wifi_link_attempt_begin()`, and ends through the existing handler (`GOT_IP`, or the failure branch).
+  No round (the timer waits, or stops) while: the setup access point is open or the station is on hold (`wifi_ap_is_open()`,
+  `wifi_event_sta_is_held()`: the access point stays as it was, slice 2), an attempt is running, a network switch is in progress, or the station is
+  linked and waits for an address (lwIP's DHCP client goes on by itself: not forced). Outside a window nothing is armed, so a sleeping board is not
+  woken, and a timer wake stays one attempt per cycle. `clean_stop_wifi()` disarms. `GET /wifi/status` shows `connecting` during a round, then `failed`.
+  A wrong stored password is tried the same way (an authentication failure is no reason to stop: a router that just started gives one too).
+- **Host tests**: `sh src/components/wifi/tests/host/run.sh` (`-v` prints the timeline), gcc, ASan + UBSan. (1) The real policy against a MODEL of
+  the handler and the driver (not the firmware): the router off 10 minutes during a window (rounds at +30, +60, then every 120 s, back 110 s after
+  the router; the control without the change never comes back), the window that closes, the access point open (hold or not), a window that opens on
+  a lost link, a blip shorter than the retries, linked without an address, a switch in progress, flapping (the backoff starts again), a stray
+  timer: 126 checks. (2) The real `wifi_rejoin.c` and policy with ESP-IDF replaced by `tests/host/shim/` and stubs (a virtual `esp_timer`): the
+  order of the calls of a round (single-attempt budget, bits, `wifi_link_attempt_begin()`, `esp_wifi_connect()`), what starts and stops the timer, no
+  call to the radio when no round is wanted: 40 checks. 13 mutations of the policy and 12 of the glue are each caught. The shim `wifi.h` repeats the
+  signatures the glue uses; the real header is checked by the firmware build.
+- **Built** on 2026-12-19 (IDF 6.0.1, fresh build dirs `rejoin-gt911` and `rejoin-std`, the standard one with `sdkconfig` alone): both compile, 18 distinct
+  warnings each (the base, none in the files of the change), `ekos.bin` 2 974 240 bytes (0x2d6220, GT911, 52.7% of the 6 MB slot free) and 2 954 368 bytes
+  (0x2d1480, standard, 53.0%); `src/sdkconfig` is not rewritten.
+- **Read, not seen**: the HTTP server is not restarted by a rejoin and keeps its sockets (`esp_http_server` binds `INADDR_ANY`, `httpd_main.c:373`);
+  mDNS switches its station interface off at `STA_DISCONNECTED` and back on at `IP_EVENT_STA_GOT_IP` (`espressif__mdns/mdns_netif.c:220-262`), so `ekos.local`
+  should answer again after a rejoin.
+- **Not checked**: everything on a board. In particular that `esp_wifi_connect()` right after a router comes back joins (a router that just started may
+  refuse the first rounds: the next one is 2 minutes away at most), the address the router gives back (the "Config mode" screen is not redrawn: it shows
+  the address of the session start; widget data are not fetched after a rejoin, the update manager only runs at the end of the window), the standard
+  variant on a board, the energy of an hour of rounds (about 2.4 s of scan every 2 minutes at the cap), and a rejoin with `esp_wifi_connect()` failing
+  with something other than `ESP_ERR_WIFI_CONN` (host only).
+
+## Clock source and the time given by the app (fw#68)
+
+On `feat/time-offline` (from `dev` `cf8fe3f`), API 0.10.0 (additive). *read* = in the code, *host* = host test, *journal* = the permanent serial logs of
+2026-12-06 to 12-19, *seen* = on a board. **Nothing of the new route and of the SNTP change was seen on a board yet**: the night on a LAN with no route to the
+Internet (a phone hotspot with mobile data off) and its protocol are in `~/ekos-recovery/time-offline/PLAN.md`; replace this paragraph with what they show.
+
+- **A valid time** is `gettimeofday() >= 1 000 000 s` (`widget_schedule_time_is_synced()`, `CLOCK_VALID_MIN_S`): a test of the clock, not of a source, and it stays true
+  until the clock is lost (read). A software restart keeps the time (journal: reset reason 3, 2026-12-09); a power-on or an EN/RTS reset loses it (journal: reason 1,
+  "no time yet"). Opening the serial port resets the board, so `POST config/reboot`, an OTA and a flash through the port do not test "a board with no time".
+  Light sleep keeps it (`CONFIG_ESP_TIME_FUNCS_USE_RTC_TIMER=y`; the FreeRTOS ticks do not run in it, `esp_timer_get_time()` does).
+- **Who sets the clock**: SNTP, at every `IP_EVENT_STA_GOT_IP` (boot, the timer wakes whose widget needs the network, a press, the window after an OTA), and
+  `POST /api/system/config/time`. Nothing else calls `settimeofday()` (read). A board whose widgets need no network is resynced at boot and presses only.
+  Without a valid time the update manager asks for a Wi-Fi attempt after 5, 10, 20, 40, then every 60 minutes, without end (`TIME_RETRY_*` in `main.h`, unchanged:
+  Raphaël, 2026-12-20, to be decided after the night test).
+- **`components/clock_source/`**: `clock_source_core.c` (pure C, no ESP-IDF call: range, the SNTP guard, the state, what the board says) and `clock_source.c` (the clock, a
+  mutex, `RTC_NOINIT_ATTR` state `{magic, source, set_epoch, seal}` that survives a software restart, an OTA and light sleep and is ignored after a power cut, which also loses the
+  clock). `clock_view()`: no valid clock = `none`; a valid clock and a valid state = its source and its age (`now - set_epoch`, 0 when the clock was moved back); a valid
+  clock with no valid state (set by a firmware that did not know sources, or the state was lost) = `sntp` with no age, and the POST is then accepted. The layout and the seal of the state are
+  pinned by the test (an image keeps it across an OTA). The range is 2026-01-01 .. 2100-01-01 (excluded), the guard `CLOCK_SNTP_GUARD_S` is 24 h: a POST is ignored (`applied:false`)
+  while SNTP set the clock less than 24 h ago. Nothing is written to flash.
+- **`GET`/`POST /api/system/config/time`** (`cfg_time.c`, `cfg_time_body.c/h`): `{"source","epoch","age_s"[,"applied"]}`, `epoch` and `age_s` absent when the board cannot say; the
+  body of the POST is one flat JSON object with a numeric `epoch` (a string, milliseconds, an infinity or a nested body are 400, plain text like the other settings). Token needed while
+  authentication is enabled, none while it is disabled, so it works through the setup access point: default deny, nothing added to the table (the host test of the table lists the route).
+  Read-only check on a board in a config session: `curl -sS -m 10 http://<device-ip>/api/system/config/time` (with the token header when authentication is enabled), `{"source":"none"}` or
+  `{"source":"sntp","epoch":...,"age_s":...}`; a firmware older than 0.10.0 answers 404.
+  After a set, `widget_manager_clock_changed()` redraws the widgets that show the time of day like a timezone change does, and remembers the request when a refresh is running (the
+  `all_due` job of the end of a session waits up to 20 s per widget for a connected station, which a board in setup mode never has) to do it when that job ends (read, not seen).
+- **SNTP (defect D1, `SNTP.c`)**: `init_sntp()` used to wait up to 10 s in the system event task and, after a failure, left its client alive: the following sessions logged
+  `esp_netif_sntp already initialized` (journal: 3 times) and a late answer set the clock without the timezone, the log line and the timestamp. Now it starts the client and returns; every
+  success, a late one too, goes through `sync_cb` (`clock_source_note_sntp()` in the tcpip task, the rest in the system event task), a one-shot timer logs
+  `Failed to update system time within 10 s timeout` once, and `clean_stop_wifi()` ends the client (`stop_sntp()`). `esp_netif_sntp_deinit()` runs a function in the tcpip task: never call it from `sync_cb`.
+  `CONFIG_LWIP_SNTP_STARTUP_DELAY` adds up to 5 s before the first request, and the lwIP retries (15 s doubling) count FreeRTOS ticks, which stop in light sleep.
+- **Log lines** (INFO, tag `CLOCK`): one at each start and each wake-up, `CLOCK: epoch=<s.ms|-> source=<none|sntp|app> age_s=<n|-> (boot|timer|button)`, and `CLOCK: set by SNTP: epoch=<s>` /
+  `CLOCK: set by the app: epoch=<s.ms> (was <source>)`. `~/ekos-recovery/time-offline/clock-drift.py` reads them from the permanent log and gives the offset to the machine and the drift per
+  stretch between two settings. Whether the line stays in a shipped version was left open (Raphaël, 2026-12-20).
+- **Drift**: the 32 kHz crystal is present on the delivered boards (**confirmed by Raphaël on 2026-12-20, not measured here**; `CONFIG_RTC_CLK_SRC_EXT_CRYS=y`), so about +-2 s/day (the
+  datasheet order of magnitude for +-20 ppm, not measured). The app giving the time again is a comfort, not a necessity; the board does not correct its own drift. The `PLAN.md` protocol measures it.
+- **Host tests**: `sh src/components/clock_source/tests/host/run.sh` (533 checks, ASan + UBSan; `... run.sh mutate`: 27 mutations of the rule, each caught),
+  `sh src/components/HTTP_server/tests/host/run.sh` (the body and the answers of the route: 142 checks in the third of its three test programs, 5 mutations of the body spot-checked),
+  `sh src/components/ota/tests/host/run.sh` (the route needs the token), `sh src/components/wifi/tests/host/run.sh` (SNTP.c against stand-ins of `esp_netif_sntp`, the event loop and
+  `esp_timer`: 65 checks, 12 mutations of the file spot-checked). Every host test script of the tree passes (29 scripts, 2026-12-20).
+- **Built** on 2026-12-20 (IDF 6.0.1, fresh build dirs `final-gt911` and `final-std`, the standard one with `sdkconfig` alone, which has no `CONFIG_USE_GT911`): both compile, 18 distinct warnings
+  each (the base, none in the files of the change), `ekos.bin` 2 977 952 bytes (0x2d70a0, GT911, 53% of the 6 MB slot free) and 2 958 160 bytes (0x2d2350, standard); `src/sdkconfig` is not rewritten.
+  The test image of the night (`~/ekos-recovery/time-offline/images/`) is `dev` plus the `CLOCK:` lines only, GT911, 2 975 296 bytes.
+- **Not checked**: everything on a board for the route and for D1 (a board with no route to the Internet, a hotspot with mobile data off, the real drift, the log lines under load); a POST
+  while a refresh is running (read only); the standard variant on a board; a POST through the setup access point (read: allowed while authentication is disabled); the energy of the retries
+  with no time (estimated 20 to 45 s of radio per cycle, the median of a normal session being 9 s in the journal).
+
+## Touch wake-up and touch window (`CONFIG_EKOS_TOUCH_WAKE`, API 0.11.0)
+
+On `dev` (commits `fc20522` to `f15da15`), GT911 boards only, **built in by default, and off for the user until the app turns it on**. *host* = host test, *read* = in the code,
+*seen* = on the desk GT911 board, 2026-12-22 and 23. The evaluation, the measures and the reports of each lot are in `~/ekos-recovery/touch-wake/` on m2
+(`PLAN.md`, `MESURES.md`, `lot1` to `lot4`: `REPORT.md`, `BOARD.md`), in French.
+
+- **What the user gets.** Nothing until the user turns the setting on in the app: it is off by default, so only who turns it on pays the energy. Then, in the hours chosen in the app (`GET`/`POST /api/system/config/touch-wake`, up to 8 ranges `HH:MM` to `HH:MM` or `24:00`, optional `days`,
+  a range may pass midnight, in the board's local time), a touch on the screen wakes the board from its light sleep. An accepted touch opens the **touch window**:
+  the screen is restored, the touch panel works (side bar, `http_button`), there is no Wi-Fi, no HTTP server and no "Config mode" screen (that stays the job of the
+  switches). The window ends 30 s after the last counted touch or after 5 minutes, the Wi-Fi is stopped if a widget started it, and the board sleeps again for the
+  REST of the timer it was in (a timer that fell due meanwhile is taken as a timer wake-up, a switch pressed meanwhile as a button wake-up: a normal config session).
+- **Option.** `CONFIG_EKOS_TOUCH_WAKE` (`components/touch_wake/Kconfig.projbuild`, depends on `USE_GT911`, **`default y`**: the GT911 build that ships has the code, the standard one
+  has not) with `CONFIG_EKOS_TOUCH_WINDOW_IDLE_S` (30, 2 to 600) and `CONFIG_EKOS_TOUCH_WINDOW_MAX_S` (300, 5 to 3600); the durations are not in the API. **Built in is not listening**:
+  the stored setting is off with no range until the app turns it on (Raphaël, 2026-12-23: "activable dans l'app", off by default, never on by default because it costs too much).
+  With the setting off `touch_wake_sleep_begin()` puts the controller to sleep before every sleep (and whenever it does not listen: outside the ranges, no time, low battery, lock).
+  **That did not work in the first release image** (*seen*, Raphaël, PPK2, 2026-12-24): with the setting off the board stayed at about 6.5 mA, the Green level, and touches were still
+  seen by the controller. Cause (*read* in the datasheet and `goodix.c` of Linux, confirmed on the board by the fix): the `0x05` command was sent right before `esp_light_sleep_start()`, which
+  isolates INT within a millisecond, and a rise of INT less than 58 ms after the command wakes the controller again (the code before the feature sent it at `CONFIG_EXIT`, seconds
+  earlier: 1.40 mA). Fix: `gt911_enter_sleep()` holds INT low 100 ms after the command (see "Driver"). With it (*seen*, Raphaël, PPK2, 2026-12-24): 1.4 mA with the setting off
+  after a cold boot, 6.5 mA once turned on (a touch wakes the board), 1.4 mA again once turned off. Without the option (`# CONFIG_EKOS_TOUCH_WAKE is not set` in an overlay file, or the standard
+  variant) the board behaves as before and the route answers `available: false` (`touch_wake_sleep_begin` is not in the library, checked with `nm`). Still compiled in, whatever the option:
+  the driver's idempotent `gt911_enter_sleep()` and `gt911_exit_sleep()` and the RST pad kept as it is awake (high) in light sleep (`gpio_sleep_sel_dis()`, GT911 builds), the on-demand hook of
+  `http_button` (never offered without a window), `stop_wifi_station()` of the power manager, the route and its NVS store. The committed `src/sdkconfig` does not mention the option, so the default
+  applies in a fresh build dir; a working `src/sdkconfig` that says `# CONFIG_EKOS_TOUCH_WAKE is not set` (Raphaël's did on 2026-12-23) overrides it: add an overlay file holding
+  `CONFIG_EKOS_TOUCH_WAKE=y` after it (`-DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911;/abs/path/touch-wake.defaults"`) in a new `-B` dir.
+- **Route and storage** (`components/touch_wake/`, `HTTP_server/api/system/config/cfg_touch_wake*.c`). Pure core `touch_wake_core.c` (validation, `in_range`,
+  `next_change` in epoch seconds over 8 days, DST), store `touch_wake_store.c`: NVS namespace `touch_wake`, key `cfg`, one versioned blob of `3 + 5 n` bytes (43 at most);
+  absent, damaged or of an unknown version is "off, no range", never an error that stops the board. The factory reset erases it, the network reset keeps it. The body is read
+  on the heap, 2048 bytes at most (`HTTP_BODY_MAX_TOUCH_WAKE`, Raphaël 2026-12-23: a full list of 8 ranges x 7 days is 691 bytes compact and 1535 with 2 spaces of indentation,
+  2245 with 4 is refused). The token is needed while authentication is enabled (default deny, nothing in `http_auth_policy.c`). `active` and `inactive_reason` come from
+  `touch_wake_decide()`: on, a range open now, a valid time (`no_time`), a controller that works (`touch_error`), battery level NORMAL, USB included (`battery`), else `outside_range`.
+- **Listening** (`touch_wake_sleep.c` pure, `touch_wake_power.c` glue, `main/power_manager_task.c`). Before each light sleep `touch_wake_sleep_begin()` arms the GT911 (or puts it
+  to sleep) and cuts the timer at the next bound of the ranges. A touch or a bound is a **mini-wake**, not a cycle: no screen, no Wi-Fi, no battery read, the board sleeps again for
+  the rest of the timer (a bound less than `TOUCH_WAKE_BOUND_SLACK_MS` = 60 s before the end is left to the timer itself). A switch beats everything. At each touch wake-up
+  a pre-filter reads `0x814E` (`gt911_peek()`): no point (`no point`), more than 2 points, bit 6 "large detect" (a palm) or a size of `TOUCH_WAKE_MAX_SIZE` = 80 or more are refused
+  (`too many points`, `large contact`). A **lock** stops the listening until the next timer wake-up or switch: 16 touch wake-ups in 10 s, or 3 refusals to arm in 60 s. Two values
+  that rest on little data and are Raphaël's to confirm: the size 80 (fingers read 9 to 78, a palm without bit 6 read 73, 88, 90 and 94) and the two limits of the lock.
+- **Driver** (`touch_gt911/gt911.c`). INT is GPIO48, active low, a pulse of 15 ms every 15 ms while a finger is down (*seen*, logic analyzer); the wake source is the low level
+  with the GPIO interrupt off (a storm otherwise); `gt911_wake_arm()` drains `0x814E` until INT is high (300 ms at most: a light sleep refuses to start when its source is already due).
+  `gt911_enter_sleep()` and `gt911_exit_sleep()` are idempotent (a reset makes the controller recalibrate: never on one that is awake). `gt911_enter_sleep()` keeps INT an output, low,
+  for `GT911_SLEEP_GUARD_MS` = 100 ms after the `0x05` write (the controller wakes again if INT rises less than 58 ms after the command: datasheet, and `msleep(58)` in Linux `goodix.c`),
+  so that a light sleep can follow at once, and a write that failed is tried again by the next call (`s_sleep_sent`); the first call takes about 150 ms, the next ones nothing. The controller stays in its low-power
+  scan (Green): **+5.12 mA** against asleep (6.52 against 1.40 mA, PPK2, one board; datasheet 3.3 mA), about 5 mAh per hour of range, 120 mAh a day for a range of 24 h.
+  `gt911_touch_count()` counts the reads that found a point (a tap gives about 3), `gt911_wait_rest()` returns once 5 reads in a row, 10 ms apart, report no point with INT high.
+- **Window** (`main/touch_window_run.c`, rules in `touch_wake/touch_window.c`, pure). The finger that woke the board must leave within 1.5 s (`gt911_wait_rest()`), else no window
+  (`the finger that woke the board is still on the screen after 1500 ms: no window`): its release would click the widget below. A touch seen while the screen manager is busy
+  (`screen_manager_is_idle()`) does not count: the high voltage of a refresh may make the controller report touches that are not there (not measured, see below). One low sample
+  of a switch ends the window. The end waits for the widgets that hold the network (45 s at most), stops the Wi-Fi (`stop_wifi_station()`, shared with the sleep prelude), waits for
+  the screen manager and the e-paper, then holds the controller and sleeps the e-paper. **`touch_window_offers(cause)` is the one extension point** for what a window offers
+  (a new wake cause, a wake-up sign, the HTTP server): nothing else should decide it. `http_button` asks for the network at the click (`wifi_on_demand`, `components/wifi`: one atomic
+  word, an offer and a number of holds; `start()` only asks, the window task starts the station) and still waits 15 s for the connection itself.
+- **Log** (tags `TOUCH_WAKE`, `TOUCH_WINDOW`): `sleep N ms (asked M): listening`, `touch wake-up #N: accepted (status 0x81, 1 point(s), size S, INT low)` or `rejected: <reason>`,
+  `window open: 30 s without a touch, 300 s at most, offers 0x1`, `touch #N at +S s` (one line a second at most), `a widget asked for the network: starting the Wi-Fi`,
+  `window over: <reason>, N touch(es), M seen while the e-paper refreshed`, `Wi-Fi stopped`, `window closed after N s`.
+  `~/ekos-recovery/touch-wake/lot3/analyse-window.py LOG "FROM" "TO"` lists the windows of the permanent log.
+- **Host tests**: `sh src/components/touch_wake/tests/host/run.sh` (core 570 553, store 70, sleep 39 562 and window 18 478 checks, ASan + UBSan; `run.sh mutate`: 126 mutations,
+  each caught), `sh src/components/wifi/tests/host/run-on-demand.sh` (90 checks, 12 mutations), `sh src/components/HTTP_server/tests/host/run.sh` (the body and the access of the route).
+  All 35 host scripts of the tree pass (2026-12-23). The sleep test replays the power manager's loop over a week (several cycle lengths, UTC, Kolkata, Paris).
+- **Built** on 2026-12-23 with the shipping changes (option on by default, `CONFIG_WIDGET_STOCK_CHART=y` in the committed `sdkconfig`; IDF 6.0.1, fresh build dirs, the tracked `sdkconfig` read as it is
+  and not rewritten, 35 to 36 s each): GT911, the way the CI builds it, `ekos.bin` 2 975 584 bytes (0x2d6760, 52.7% of the 6 MB slot free), standard 2 947 792 (0x2cfad0, 53.1%), GT911 with
+  `# CONFIG_EKOS_TOUCH_WAKE is not set` 2 968 096 (0x2d4a20, 52.8%: the option is +7 488 bytes). 17 distinct warnings each (the base, with the tracked `sdkconfig` and not Raphaël's modified one,
+  which gives 18), none in a file of the feature or of `stock_chart`; `touch_wake_sleep_begin` is in the library of the first and not in the one of the third (`nm`).
+- **Seen on the board** (GT911, 2026-12-23, authentication disabled): the route, 275 checks, 0 failure; the arming and the wake by GPIO48 (13 of 13 short touches accepted, two
+  fingers accepted, three refused, a palm refused 3 times out of 3, a finger that stays stopped by the lock in 1.7 s and 9 s, the timer on time, the timer cut at 03:00:01 to the
+  second); after a touch the window of 30 s without Wi-Fi (a), a tap on the side bar that changes the screen (b), `http_button` through the Wi-Fi started and stopped by the window,
+  the request received by a server of the LAN (c), a switch pressed in the window that opens a normal config session in 12 s (f). 0 panic and no `E (` line apart from
+  the connection refused in the first try of c (a firewall).
+- **Soak on USB** (2026-12-23 16:20 to 2026-12-24 09:59, **17.6 h**, stopped before the 24 h planned, GT911 board, the lot-3 image, setting on 00:00 to 24:00, nobody touching it, `~/ekos-recovery/touch-wake/lot4/analyse-soak.py`):
+  1 075 timer wake-ups and 1 074 sleeps with the listening armed (13.2 h of listening), every sleep granted as asked, 0 boot or reset, 0 panic or watchdog, 0 `E (` line, 0 `Incorrect wakeup source`,
+  **0 touch wake-up, so 0 stray one, 0 window, 0 lock**; 2 `epd_wait_flush_complete: TIMEOUT` at the end of a cycle (the same warning as on 2026-12-20 and 12-22, days with no listening).
+  The run says nothing about the arming still working at its end (nobody touched the screen); the touches of 2026-12-23 are above.
+- **Not seen / not checked**: a soak of 24 to 72 h, one in the hours of use of the room, and one on the battery alone (and the average current of either),
+  the current of the build without the option (never measured), the current of a window (about 135 mA estimated, from 30 s to 5 min),
+  the noise of the e-paper refresh on the controller (the rule counts the touches ignored so that it can be measured), the 300 s cap and a touch while a timer falls due (host only),
+  a palm or an object left on the screen after the opening, 20 touches in a row, the standard variant on a board (the option does not exist there), a gesture of reset during a window,
+  the DST on a board (host tests with glibc: newlib may choose the missing or doubled hour differently, an error of an hour at most on the day, recomputed at each wake-up).
+  A first-touch replay does not exist (the touch that wakes the board is lost, decision D4); the app side is not done.
+
 ## Commits
 
 Conventional Commits, in English: `type(scope): imperative subject`, lowercase, about 100
@@ -589,9 +757,15 @@ the `widget_type` (`gen_widgets.py` raises an error otherwise: read in the scrip
   frame is the box style, not a child object: `lv_obj_clean(box)` does not remove it. Black and opaque: on the 1-bit
   panel any opacity above zero is solid black anyway (the 30 % of the old border was black). `side_bar` has none.
   A box that had its own padding or border says so before the call (`border_width 0` and its padding, as
-  `simple_date.c` does: 8 px, and 8 + `WIDGET_FRAME_WIDTH` on the right and at the bottom), because the LVGL theme
+  `day_weather.c` does: 8 px, and 8 + `WIDGET_FRAME_WIDTH` on the right and at the bottom; `simple_date.c` sets both to 0 and places
+  everything from the corner), because the LVGL theme
   adds a 2 px border to a fresh `lv_obj_create` and the helper keeps what it finds.
   Tests: `sh components/widgets/tests/host/run-frame.sh` (real LVGL, I1 display; 175 checks).
+- Widget header (2026-12-22, Raphaël's decision): the header (title, day or date) comes first, then the 2 px rule,
+  then the main content, so that widgets read alike. `clock` follows it since that date: the date is its header, and
+  its setting `show_date` (default `"true"`) removes header and rule and centres the time alone
+  (`widget_utils/clock_model.c` holds every position; `sh components/widgets/tests/host/run-clock.sh`, real LVGL).
+  Not changed: `battery_display` M with its voltage still has the percentage above its rule.
 
 ## HTTP API contract
 
@@ -914,7 +1088,60 @@ and 195 295 at 9 wakes, to the byte, `~/ekos-recovery/lvgl-pool/raw/{A,B}-soak.l
   mbedtls in the same way); the `malloc` failure of the one block in `ekos_crt_own_in_one_block()` (the candidate then stays
   as the IDF built it, so it leaks as before: not injected).
 
+## Hardening of the HTTP requests (fw#32, fw#33, fw#35)
+
+On `fix/api-hardening` (from `dev` `66c697c`), API 0.10.0, **no contract change**. *host* = host test, *read* = in the code or in
+the Xtensa ELF, *seen* = on a board. **Nothing here was seen on a board**: the test is the hostile suite and the protocol in
+`~/ekos-recovery/api-hardening/PLAN.md`; replace this paragraph with what they show. Every change turns a request that crashed the
+board, or that was accepted by mistake, into a 400 (408 for a stalled body); a success keeps its code, its fields and its route.
+
+- **JSON depth (fw#32).** `json_parse_limited()` (`utils/json_limits.c`) refuses a body with more than `JSON_DEPTH_MAX` = 16 arrays and
+  objects open at once, BEFORE `cJSON_Parse()` (400 `Invalid JSON`, the answer of a body that is not JSON; `ota/start` still reads a body that is not JSON as no parameters, an update of unknown size, as it always did, but refuses a deep one). cJSON recurses once per level in parse
+  and in delete, whatever `CONFIG_CJSON_NESTING_LIMIT`, on the stack of the HTTP task: 4096 bytes, about 3 KB left at the parse
+  (read from `ekos.elf`: `parse_value` + `parse_array`/`parse_object` 64 B per level, `cJSON_Delete` 32 B, the deepest handler
+  frame 336 B for `screens/schedule`). 16 levels cost 1 KB: computed, not measured on the board. The deepest real body is 3
+  (`PUT /api/ui/widgets`: array, widget, `config`). All ten sites that parse a request body use it (`cfg_auth_mode`, `cfg_auth_token`,
+  `cfg_device_info`, `wifi_credentials`, `wifi_switch`, `ota_start`, `widgets`, `scr_active`, `scr_refresh`, `scr_schedule`); the other
+  routes refuse a body that is not flat before parsing. A property that must be a string is read with `json_get_string()`
+  (NULL unless `cJSON_IsString`): `wifi/credentials` and `wifi/switch` took `valuestring` of a number (NULL) and panicked.
+  `unregister_widget()` already had its `lv_obj != NULL` guard on `dev` (fw#67): nothing to do.
+- **Bodies (fw#33).** `read_http_request_content(req, &content, max_len)` refuses `Content-Length` above `max_len` (400, before any
+  allocation: `HTTP_BODY_MAX_SMALL` 1024 for the Wi-Fi, `ota/start` and `device-info` bodies, `HTTP_BODY_MAX_WIDGETS` 32 KiB for
+  `PUT /api/ui/widgets`; 4 widgets as big as the biggest `json_value` are 12.7 KB, `test_body_caps.c` rebuilds them from the limits of
+  the widgets). The read (`http_body_read()`, pure) gives up after `HTTP_BODY_TIMEOUTS_MAX` = 3 timeouts in a row (the socket
+  timeout is 5 s: 15 s) or `HTTP_BODY_DEADLINE_MS` = 30 s for an incomplete body, and answers 408; a body that arrived is never
+  refused for its age. The same bound is in the small readers (`cfg_session`, `cfg_time_format`, `cfg_time`, `cfg_timezone`) and in
+  `ota/upload` (timeouts only: one request may carry the whole image). `wifi/credentials` and `wifi/switch` free the body.
+- **Values (fw#35).** A screen number is a whole number in `[0, MAX_SCREEN)` (`http_validate.c`), checked before any cast:
+  `screen_id` 257, 256, -255, 1.5, 3 and -1 answer 400 on `screens/active` and `screens/refresh`; in `screens/schedule` such
+  an entry is skipped (the route always skipped bad entries, so its answer is unchanged). The query `screen=` of `GET screens/layout`
+  and `PUT widgets` is 1 to 3 digits below `MAX_SCREEN` (`http_query.c`): `256`, `-254`, `+1`, `0x1`, an empty or non-numeric value, a
+  value of 16 characters or more and a query string of 64 bytes or more (the `screen` may be in the cut part) answer 400; no
+  `screen`, or another key, still means screen 0. SSID at most 32 bytes and password at most 64 (400, `ssid must be at most 32 bytes`,
+  `password must be at most 64 bytes`; empty values and short passwords still pass), hostname at most 31 bytes. Before, a longer
+  SSID of `wifi/switch` was cut and connected to another network, and a longer one of `wifi/credentials` was stored and never read back.
+  A 32-byte SSID or a 64-byte password now reconnects at boot: `wifi_init_sta()` read the NVS into the 32 and 64 byte arrays of
+  `wifi_config_t`, which `nvs_get_str()` refuses (it needs the NUL), and `wifi_switch_task.c` copied with `strcpy()` (1 byte over).
+  The routes compare the PATH of `req->uri` (`http_uri_is()`, `http_uri_has_prefix()` in `http_route.c`): `ping?x=1` was 404 and, with
+  authentication on, 401. The access table uses the same function, so a query never opens a route that is protected: the three open
+  `GET`s only (`test_http_route.c`).
+- **Not changed, on purpose.** Errors stay plain text with `Content-Type: text/html` (`httpd_resp_send_err()` of the IDF, about 100
+  call sites, the app reads the text): JSON errors would be a contract change. `ota/upload` still has no total deadline.
+- **Tests.** `sh src/components/HTTP_server/tests/host/run.sh` (gcc, ASan + UBSan + LSan, no ESP-IDF; the Wi-Fi and screen handlers are the
+  firmware files compiled against `tests/host/shim/`) and `sh src/components/ota/tests/host/run.sh`. Against the handlers of
+  `dev` 17 of the 28 cases of `test_handlers.c` that apply and 23 checks of `test_screens.c` fail (a crash on a NULL string, an endless wait,
+  a leak, 200 on 257 and on a 33-byte SSID).
+- **Not covered / not checked.** Everything on a board (stack margin at 16 levels, a client that stalls, the 100-boot series, the standard
+  variant); the app side (the repo is not on the build machine: the 400 texts that are new are `screen_id out of range`, `Body too
+  large`, `Request body timeout`, `Invalid screen query...`, `ssid/password must be ...`); an allocation failure in the widget list
+  (`widget_config_list_create_node` does not test `NULL`), a password under 8 characters or an empty SSID (accepted as before), the
+  characters of a hostname, `screen_schedule.c` casting the ids of its own file, `PUT /api/ui/widgets` dropping a widget when the
+  queue of 4 stays full.
+
 ## Known issues
+
+Several items below (the nesting panics, the non-string Wi-Fi panics, the unfreed bodies, the stalled client, `screen_id` 257, the SSID
+length, the query strings) are fixed on `fix/api-hardening`, host-tested and not seen on a board: see "Hardening of the HTTP requests".
 
 Re-tested on 2026-11-06 (evening) directly on `dev` (`fbdab0d` = `df97d4c` + the `lvgl_lock` fix +
 the spec merges), ESP-IDF 6.0.1, GT911 variant, both without and with a battery. Items below marked

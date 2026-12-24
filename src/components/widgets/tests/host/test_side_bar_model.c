@@ -1,6 +1,7 @@
 /* Host test of side_bar_model.c: the geometry and the choices of the side bar, against the numbers of the design
  * (design/SPEC.md 4.1 to 4.5, round3/elements.json). Exit status 0 = every check passed. */
 #include "side_bar_model.h"
+#include "time_format.h"
 #include "icons.h"
 
 #include <math.h>
@@ -379,7 +380,7 @@ static side_bar_last_t last_at(int mday, int mon, int hour, int min)
 {
     struct tm tm = { .tm_mday = mday, .tm_mon = mon, .tm_hour = hour, .tm_min = min };
     side_bar_last_t l;
-    side_bar_last_state(true, &tm, &l);
+    side_bar_last_state(true, &tm, TIME_FORMAT_24H, &l);
     return l;
 }
 
@@ -400,6 +401,35 @@ static void test_last_text(void)
     CHECK_STR(last_at(31, 11, 23, 59).date, "31 DEC");
 }
 
+static side_bar_last_t last_at12(int hour, int min)
+{
+    struct tm tm = { .tm_mday = 9, .tm_mon = 10, .tm_hour = hour, .tm_min = min };
+    side_bar_last_t l;
+    side_bar_last_state(true, &tm, TIME_FORMAT_12H, &l);
+    return l;
+}
+
+/* 12 h: the compact form ("2:32p"), because the bar is 80 px wide: the icon, "12:32 PM" and the gaps would not fit */
+static void test_last_12h(void)
+{
+    CHECK_STR(last_at12(0, 0).time, "12:00a");
+    CHECK_STR(last_at12(12, 0).time, "12:00p");
+    CHECK_STR(last_at12(9, 5).time, "9:05a");
+    CHECK_STR(last_at12(23, 59).time, "11:59p");
+    CHECK_STR(last_at12(14, 32).time, "2:32p");
+    CHECK(last_at12(14, 32).valid);
+    CHECK_STR(last_at12(14, 32).date, "9 NOV");       /* the date does not depend on the format */
+    side_bar_last_t l = last_at12(10, 28);
+    CHECK(strlen(l.time) <= 6);         /* the width in px is checked by the render (render-time) */
+    CHECK_INT(strlen(last_at12(0, 0).time), 6);
+    /* no time in 12 h either */
+    struct tm tm = { .tm_mday = 9, .tm_mon = 10, .tm_hour = 14, .tm_min = 32 };
+    side_bar_last_state(false, &tm, TIME_FORMAT_12H, &l);
+    CHECK(!l.valid);
+    CHECK_STR(l.time, "--:--");
+    CHECK_STR(l.date, "--");
+}
+
 static void test_last_months(void)
 {
     static const char *const want[12] = { "1 JAN", "1 FEB", "1 MAR", "1 APR", "1 MAY", "1 JUN", "1 JUL", "1 AUG",
@@ -415,24 +445,24 @@ static void test_last_no_time(void)
     side_bar_last_t l;
 
     /* no real time: "--:--" and "--", whatever is in the structure */
-    side_bar_last_state(false, &tm, &l);
+    side_bar_last_state(false, &tm, TIME_FORMAT_24H, &l);
     CHECK(!l.valid);
     CHECK_STR(l.time, "--:--");
     CHECK_STR(l.date, "--");
-    side_bar_last_state(true, NULL, &l);
+    side_bar_last_state(true, NULL, TIME_FORMAT_24H, &l);
     CHECK(!l.valid);
     CHECK_STR(l.time, "--:--");
     /* a structure that is not a date (never filled in, out of range) is no time either */
     tm.tm_mon = 12;
-    side_bar_last_state(true, &tm, &l);
+    side_bar_last_state(true, &tm, TIME_FORMAT_24H, &l);
     CHECK(!l.valid);
     tm.tm_mon = 10;
     tm.tm_hour = 24;
-    side_bar_last_state(true, &tm, &l);
+    side_bar_last_state(true, &tm, TIME_FORMAT_24H, &l);
     CHECK(!l.valid);
     tm.tm_hour = 14;
     tm.tm_mday = 0;
-    side_bar_last_state(true, &tm, &l);
+    side_bar_last_state(true, &tm, TIME_FORMAT_24H, &l);
     CHECK(!l.valid);
 }
 
@@ -517,6 +547,7 @@ int main(void)
     test_alert_glyphs();
     test_alert_box_geometry();
     test_last_text();
+    test_last_12h();
     test_last_months();
     test_last_no_time();
     test_last_layout();

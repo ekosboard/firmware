@@ -33,8 +33,9 @@ void wifi_switch_task(void *pvParameter)
                     pdMS_TO_TICKS(3000));
 
             wifi_config_t new_config = {};
-            strcpy((char*)new_config.sta.ssid, req.ssid);
-            strcpy((char*)new_config.sta.password, req.pass);
+            /* Bounded: the fields have no room for a zero after 32 / 64 bytes (the API refuses more). */
+            strncpy((char*)new_config.sta.ssid, req.ssid, sizeof(new_config.sta.ssid));
+            strncpy((char*)new_config.sta.password, req.pass, sizeof(new_config.sta.password));
 
             esp_wifi_set_config(WIFI_IF_STA, &new_config);
             wifi_event_hold_sta(false);

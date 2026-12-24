@@ -16,15 +16,15 @@ esp_err_t widgets_dispatcher_handler(httpd_req_t *req)
     // Vérifier la méthode HTTP et router en interne
     if (req->method == HTTP_GET)
     {
-        if (strcmp(req->uri, "/api/ui/widgets/available") == 0)
+        if (http_uri_is(req->uri, "/api/ui/widgets/available"))
         {
             return get_available_widgets_handler(req);
         }
-        else if (strcmp(req->uri, "/api/ui/widgets/shown") == 0)
+        else if (http_uri_is(req->uri, "/api/ui/widgets/shown"))
         {
             return get_available_widgets_handler(req); //XXX
         }
-        else if (strncmp(req->uri, "/api/ui/widgets/", strlen("/api/ui/widgets/")) == 0)  
+        else if (http_uri_has_prefix(req->uri, "/api/ui/widgets/"))
         {
             return get_widget_template_handler(req);
         }

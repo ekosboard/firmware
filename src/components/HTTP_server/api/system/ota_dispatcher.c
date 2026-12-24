@@ -11,11 +11,11 @@ esp_err_t ota_dispatcher_handler(httpd_req_t *req)
 
     if (req->method == HTTP_GET)
     {
-        if (strcmp(req->uri, "/api/system/ota/info") == 0)
+        if (http_uri_is(req->uri, "/api/system/ota/info"))
         {
             return ota_info_get_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/ota/status") == 0)
+        else if (http_uri_is(req->uri, "/api/system/ota/status"))
         {
             return ota_status_get_handler(req);
         }
@@ -27,24 +27,24 @@ esp_err_t ota_dispatcher_handler(httpd_req_t *req)
     }
     else if (req->method == HTTP_POST)
     {
-        if (strcmp(req->uri, "/api/system/ota/start") == 0)
+        if (http_uri_is(req->uri, "/api/system/ota/start"))
         {
             return ota_start_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/ota/upload") == 0)
+        else if (http_uri_is(req->uri, "/api/system/ota/upload"))
         {
             return ota_upload_post_handler(req);
 
         }
-        else if (strcmp(req->uri, "/api/system/ota/commit") == 0)
+        else if (http_uri_is(req->uri, "/api/system/ota/commit"))
         {
             return ota_commit_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/ota/abort") == 0)
+        else if (http_uri_is(req->uri, "/api/system/ota/abort"))
         {
             return ota_abort_post_handler(req);
         }
-        else if (strcmp(req->uri, "/api/system/ota/reboot") == 0)
+        else if (http_uri_is(req->uri, "/api/system/ota/reboot"))
         {
             return ota_reboot_post_handler(req);
         }

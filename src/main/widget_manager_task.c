@@ -7,9 +7,11 @@
 #include "main.h"
 #include "screen_manager.h"
 #include "widget.h"
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 
 static const char *TAG = "main display_task";
@@ -158,6 +160,7 @@ static void show_active_screen_if_hidden(void)
 
 typedef struct {
     widget_t   *widgets[WIDGET_COUNT];
+    bool        redraw_only[WIDGET_COUNT];  /* no data to fetch: the widget draws again what it holds in memory */
     uint8_t     count;
     bool        all_due;        /* the config screen was dismissed: wait for the link and the time before the requests */
 } data_refresh_job_t;
@@ -165,7 +168,12 @@ typedef struct {
 /* How long a refresh started by widget_manager_refresh_data() waits for the station and the SNTP time. */
 #define DATA_REFRESH_LINK_WAIT_MS  20000
 
+static void refresh_widget_data_ex(bool all_due, bool time_of_day, bool from_memory);
+
 static volatile bool s_data_refresh_running = false;
+/* The app gave the board the time while a refresh was running (widget_manager_clock_changed()): redo the "time of day" refresh
+ * when that one ends, the widgets it left on "--:--" show the time then. */
+static atomic_bool s_clock_redo = false;
 
 static void data_refresh_task(void *arg)
 {
@@ -174,6 +182,19 @@ static void data_refresh_task(void *arg)
     for (uint8_t i = 0; i < job->count; i++)
     {
         widget_t *widget = job->widgets[i];
+
+        if (job->redraw_only[i])
+        {
+            /* The time format changed: the hours of a calendar or of a weather panel are written again from what the widget
+             * holds, no network and no wait. Its update function is the one a PUT of the layout calls. */
+            if (lvgl_lock(-1))
+            {
+                if (widget_is_drawn(widget) && widget->update_function != NULL)
+                    widget->update_function();
+                lvgl_unlock();
+            }
+            continue;
+        }
 
         /* A widget that needs the network waits for it: the board may just have booted (post-OTA window), and the
          * time arrives a few seconds after the address. A widget on the wall clock needs the time too. One that needs neither (sensors) goes on at once. */
@@ -201,8 +222,8 @@ static void data_refresh_task(void *arg)
 
         /* The widget may have been erased since the job was built (a later PUT of the layout). Draw and erase run
          * under this lock too, so what is seen here stays true until the unlock. The update functions of
-         * day_weather, simple_date and stock_chart do not check their child (NULL after an erase, or before the
-         * first draw): widget_run_update_data() does not call them for a widget that is not drawn. */
+         * day_weather does not check its child (NULL after an erase, or before the first draw):
+         * widget_run_update_data() does not call it for a widget that is not drawn. */
         if (!widget_is_drawn(widget))
         {
             lvgl_unlock();
@@ -221,6 +242,8 @@ static void data_refresh_task(void *arg)
 
     free(job);
     s_data_refresh_running = false;
+    if (atomic_exchange(&s_clock_redo, false))
+        refresh_widget_data_ex(false, true, false);
     vTaskDelete(NULL);
 }
 
@@ -228,17 +251,31 @@ static void data_refresh_task(void *arg)
  * station is on the network and the time is valid. all_due true (the config screen was dismissed, or the post-OTA
  * window starts): every widget of the active screen that has no data yet or whose interval has run out, the network
  * ones too, the task waits for the link and the time. Config state only (the HTTP server runs). */
-static void refresh_widget_data_ex(bool all_due, bool time_of_day);
+static void refresh_widget_data_ex(bool all_due, bool time_of_day, bool from_memory);
 
 static void refresh_widget_data(bool all_due)
 {
-    refresh_widget_data_ex(all_due, false);
+    refresh_widget_data_ex(all_due, false, false);
+}
+
+/* The widgets that write a time of day from data they keep in memory between two updates (their data come from the network,
+ * so the "time of day" refresh leaves them alone): when only the way of writing it changes, they draw it again from memory. */
+static bool shows_time_from_memory(const widget_t *widget)
+{
+    static const char *const types[] = { "google_calendar", "apple_calendar", "meteo", "openweathermap" };
+    const char *name = get_widget_type_to_string(widget->type);
+
+    for (unsigned i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+        if (name != NULL && strcmp(name, types[i]) == 0)
+            return true;
+    return false;
 }
 
 /* time_of_day (the timezone changed): the widgets that show the time of day are asked for a redraw whatever their
  * interval says: the ones on the wall clock (the clock) and those that need no network (cheap, local). The
- * network ones show their server's data, and are left to their next update. */
-static void refresh_widget_data_ex(bool all_due, bool time_of_day)
+ * network ones show their server's data, and are left to their next update, except with from_memory (the time format
+ * changed): the calendars and the weather panels then draw their hours again from what they hold. */
+static void refresh_widget_data_ex(bool all_due, bool time_of_day, bool from_memory)
 {
     if (get_server_handler() == NULL || s_data_refresh_running)
         return;
@@ -262,14 +299,22 @@ static void refresh_widget_data_ex(bool all_due, bool time_of_day)
             continue;
 
         bool wanted;
+        bool redraw_only = false;
         if (time_of_day)
+        {
             wanted = widget_schedule_is_aligned(widget) || !(widget->flag & WIFI_REQUIRED);
+            if (!wanted && from_memory && shows_time_from_memory(widget))
+                wanted = redraw_only = true;
+        }
         else if (all_due)
             wanted = (widget->update_data_timestamp == 0) || widget_schedule_interval_expired(widget, now_ms);
         else
             wanted = (widget->update_data_timestamp == 0) && (widget->flag & WIFI_REQUIRED);
         if (wanted)
+        {
+            job->redraw_only[job->count] = redraw_only;
             job->widgets[job->count++] = widget;
+        }
     }
 
     s_data_refresh_running = (job->count > 0);
@@ -295,7 +340,31 @@ void widget_manager_timezone_changed(void)
     /* all_due false: no wait for the link (the user is talking to the board, the time is what it is); the clock
      * shows "no data" when the time was never set. If another refresh is running, this one is skipped: the update
      * manager redoes the cycle when the session ends and the next boundary is computed in the new zone anyway. */
-    refresh_widget_data_ex(false, true);
+    refresh_widget_data_ex(false, true, false);
+}
+
+void widget_manager_clock_changed(void)
+{
+    /* The time came from the app (POST /api/system/config/time): the clock, the date and the other widgets that write the time
+     * of day leave "--:--", in a refresh of their own like the timezone's. Unlike the timezone, the refresh that is running
+     * may be the one that waits (up to 20 s per widget) for a time and a network that a board in setup mode never gets: the
+     * request is kept and done when it ends. A job that ends between the test and the store takes the request itself. */
+    if (s_data_refresh_running)
+    {
+        atomic_store(&s_clock_redo, true);
+        if (s_data_refresh_running)
+            return;
+        if (!atomic_exchange(&s_clock_redo, false))
+            return;     /* the job that just ended took it */
+    }
+    refresh_widget_data_ex(false, true, false);
+}
+
+void widget_manager_time_format_changed(void)
+{
+    /* Same job as for the timezone, plus the widgets that keep their data in memory. If another refresh is running this one is
+     * skipped: the widgets of that refresh read the format when they draw, and a calendar draws again at its next resize. */
+    refresh_widget_data_ex(false, true, true);
 }
 
 /* Manages widget registration and updates based on the widget update queue */

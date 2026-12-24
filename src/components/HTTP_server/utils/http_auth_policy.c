@@ -1,4 +1,5 @@
 #include "http_auth_policy.h"
+#include "http_route.h"
 
 #include <string.h>
 
@@ -26,7 +27,7 @@ http_auth_policy_t http_auth_policy_for(const char *uri, http_auth_method_t meth
 
     for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++)
     {
-        if (rules[i].method == method && strcmp(rules[i].uri, uri) == 0)
+        if (rules[i].method == method && http_uri_is(uri, rules[i].uri))
             return rules[i].policy;
     }
     return HTTP_AUTH_TOKEN_REQUIRED;

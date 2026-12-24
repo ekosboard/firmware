@@ -202,7 +202,7 @@ uint32_t side_bar_alert_glyph(side_bar_alert_t alert)
 
 static const char *const MONTHS[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
 
-void side_bar_last_state(bool synced, const struct tm *local, side_bar_last_t *out)
+void side_bar_last_state(bool synced, const struct tm *local, time_format_t fmt, side_bar_last_t *out)
 {
     *out = (side_bar_last_t){ 0 };
 
@@ -215,7 +215,7 @@ void side_bar_last_state(bool synced, const struct tm *local, side_bar_last_t *o
     }
 
     out->valid = true;
-    snprintf(out->time, sizeof(out->time), "%02d:%02d", local->tm_hour, local->tm_min);
+    time_format_hm_compact(out->time, sizeof(out->time), local->tm_hour, local->tm_min, fmt);
     snprintf(out->date, sizeof(out->date), "%d %s", local->tm_mday, MONTHS[local->tm_mon]);
 }
 

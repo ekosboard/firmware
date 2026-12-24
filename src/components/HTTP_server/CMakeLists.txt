@@ -18,6 +18,12 @@ idf_component_register(
     "api/system/config/cfg_timezone.c"
     "api/system/config/cfg_session.c"
     "api/system/config/cfg_session_body.c"
+    "api/system/config/cfg_time_format.c"
+    "api/system/config/cfg_time_format_body.c"
+    "api/system/config/cfg_time.c"
+    "api/system/config/cfg_time_body.c"
+    "api/system/config/cfg_touch_wake.c"
+    "api/system/config/cfg_touch_wake_body.c"
     "api/system/config/cfg_timeout.c"
     "api/system/ota_dispatcher.c"
     "api/system/ota/ota_abort.c"
@@ -45,6 +51,11 @@ idf_component_register(
     "api/ui/widgets/{name}.c"
     "queue/widget_update.c"
     "utils/json.c"
+    "utils/json_limits.c"
+    "utils/http_body.c"
+    "utils/http_query.c"
+    "utils/http_route.c"
+    "utils/http_validate.c"
     "utils/read_http_request_content.c"
     "utils/config_timeout_ctx.c"
     "utils/http_auth.c"
@@ -64,6 +75,8 @@ idf_component_register(
     ota
     data_providers
     screen_scheduler
+    clock_source
+    touch_wake
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EKOS_API_VERSION="${EKOS_API_VERSION}")

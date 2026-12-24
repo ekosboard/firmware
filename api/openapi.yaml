@@ -103,6 +103,55 @@ info:
     as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is `>= 0.8.0` exactly
     when the route exists, and the `404` says the same for the older ones.
 
+    ## Time format
+    Since 0.9.0 the user can choose how the board writes the time of day, for the whole device
+    (`GET`/`POST /api/system/config/time-format`): `24h` (the default, and what every firmware older than 0.9.0
+    does, for example `14:05`) or `12h` (`2:05 PM`). The setting changes **only what the board draws**: every
+    widget and screen that shows a time of day follows it. It changes nothing in the API and in the files of
+    the board: the time windows of `update_schedule` and of `POST /api/ui/screens/schedule` are always
+    `HH:MM` on 24 hours, whatever the format, and the client must keep sending and showing them as it likes
+    (the board does not convert them). The route is **optional** for a client: a firmware older than 0.9.0
+    answers `404` on it, and the app treats that as "the option does not exist on this board" (it does not show
+    it), never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is
+    `>= 0.9.0` exactly when the route exists. This is NOT the date or the language of the day and month names,
+    which this setting does not touch.
+
+    ## Clock
+    Since 0.10.0 the app can give the board the time (`GET`/`POST /api/system/config/time`). The board normally
+    gets it from an NTP server (SNTP) each time it joins its Wi-Fi network. On a network with no route to the
+    Internet, behind a firewall that blocks NTP, or with no Wi-Fi at all (the board then only answers through its
+    setup access point), it never does, and without a valid time the clock, the date, the time of the side bar
+    and the update and screen schedules have nothing to show or to follow. The time is a number of seconds since
+    1970-01-01 00:00:00 UTC (`epoch`); the timezone is the one of `/api/system/config/timezone`, set separately.
+    `source` says where the time comes from: `none` (no valid time), `sntp` or `app`.
+
+    SNTP is the better source and wins: when it answers, it sets the clock and the app's time is no longer used,
+    and a time the app sends is ignored (`applied: false`) while SNTP set the clock less than 24 hours ago.
+    Without SNTP, the board keeps the time it was given while it sleeps and across a restart or an update, but not
+    across a power cut: the clock is lost then and `source` is back to `none`, so the app sends the time again.
+    The board does not correct its own drift: an app that wants the clock exact compares `epoch` with its own
+    clock and sends the time again, for instance at every configuration session. The route is **optional**: a
+    firmware older than 0.10.0 answers `404` on it, and the app treats that as "this board cannot be given the
+    time", never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later) is
+    `>= 0.10.0` exactly when the route exists.
+
+    ## Touch wake-up
+    Since 0.11.0 the user can let a touch on the screen wake the board during chosen hours of the day
+    (`GET`/`POST /api/system/config/touch-wake`). Without it a sleeping board wakes on a press of a switch or on its
+    timer only. A touch wake-up does **not** open a configuration session: the board stays awake a short while for
+    the touch screen, and the HTTP server is not started, so the app cannot reach the board that way (a press on a
+    switch still does). What the board offers while it is awake after a touch may grow in a later minor version: a
+    client must not rely on the board being unreachable after a touch.
+
+    Listening for touches costs battery for as long as a range of hours is open: the touch controller draws about
+    5 mA more than when it sleeps (measured on one board), which is about 5 mAh per hour of range, 0.16 % of a
+    3200 mAh cell per hour, and about 120 mAh (3.8 %) a day for a range that covers the whole day. The hours are the
+    local time of the board (`/api/system/config/timezone`). The route is **optional** for a client: a firmware older
+    than 0.11.0 answers `404` on it, and the app treats that as "the option does not exist on this board" (it does
+    not show it), never as an error. No field of `device-info` announces it: its `api_version` (0.6.0 and later)
+    is `>= 0.11.0` exactly when the route exists. A board without a touch screen (the standard variant) answers
+    `available: false`.
+
     ## Behaviour of the current firmware
     - The HTTP server only runs while the device is in its configuration state: after a press on
       one of the two switches (wake from light sleep) or when no Wi-Fi network is stored (AP mode).
@@ -115,7 +164,7 @@ info:
     - Widget template names carry the `.json` suffix; the `id` sent to `PUT /api/ui/widgets` is the
       same name without that suffix.
 
-  version: 0.8.0
+  version: 0.11.0
   contact:
     url: https://ekosboard.com
   license:
@@ -547,6 +596,420 @@ paths:
           description: Firmware older than 0.8.0 (no such route). Not an error for the app, the option is absent.
         "500":
           description: The value could not be written to the NVS (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
+
+  /api/system/config/time-format:
+    get:
+      tags: [config]
+      summary: Get how the board writes the time of day
+      operationId: getTimeFormat
+      description: |
+        Since 0.9.0; a firmware older than 0.9.0 answers `404`, which a client reads as "this board has no such
+        option". Needs the Bearer token while authentication is enabled (like every route that is not listed as
+        open, `timezone` included). Returns the stored value; a board where the user never chose answers the
+        default, `24h`.
+      responses:
+        "200":
+          description: The time format in use
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeFormat"
+              examples:
+                default:
+                  value: { time_format: "24h" }
+                twelve:
+                  value: { time_format: "12h" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.9.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Choose how the board writes the time of day
+      operationId: setTimeFormat
+      description: |
+        Since 0.9.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is
+        disabled (a board in setup, through its access point, or just reset) no token is needed. Allowed during
+        setup, like `timezone`: the app sends it after the Wi-Fi join with the other settings.
+
+        **What it changes.** The way the board draws a time of day, on every widget and screen that shows one
+        (the clock, the calendars, the other widgets that print an hour): `24h` writes `14:05` and `00:30`;
+        `12h` writes `2:05 PM` and `12:30 AM` (midnight is `12:00 AM`, noon is `12:00 PM`, never `0:00`).
+        The exact look (leading zero, the size at which `AM`/`PM` is shown) is the firmware's choice, not part
+        of this contract.
+
+        **What it does not change.** The time itself and the timezone. The `HH:MM` windows of
+        `update_schedule` and of `POST /api/ui/screens/schedule` stay on 24 hours in the API and in what the
+        board stores, whatever the format. The language of the day and month names. Any other route.
+
+        The value is checked, then stored in the NVS, then applied at once: the widgets that show a time of
+        day are redrawn while the configuration session is open (the same way as for `timezone`), no reboot.
+        It survives a reboot, an OTA update and a Wi-Fi network change, and is put back to `24h` by the
+        factory reset (15 s two-switch gesture), not by the network reset (5 s).
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time_format]
+              properties:
+                time_format:
+                  $ref: "#/components/schemas/TimeFormatValue"
+            examples:
+              twelve:
+                summary: 12-hour clock with AM and PM
+                value: { time_format: "12h" }
+              twenty_four:
+                summary: Back to the 24-hour clock (the default)
+                value: { time_format: "24h" }
+      responses:
+        "200":
+          description: Stored and applied. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeFormat"
+              example: { time_format: "12h" }
+        "400":
+          description: |
+            Invalid JSON, `time_format` missing or not a string, or a string that is not one of the values above
+            (the board does not guess: a value a later firmware may add is refused by this one, and `12H` or
+            `12` are not `12h`). Keys it does not know are ignored. Nothing is stored. The body is plain text on
+            the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: time_format must be "24h" or "12h"
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: time_format must be "24h" or "12h"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.9.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          description: The value could not be written to the NVS (nothing changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: NVS error
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: NVS error
+
+  /api/system/config/time:
+    get:
+      tags: [config]
+      summary: Get the time of the board and where it comes from
+      operationId: getTime
+      description: |
+        Since 0.10.0; a firmware older than 0.10.0 answers `404`, which a client reads as "this board cannot be
+        given the time". Needs the Bearer token while authentication is enabled (like every route that is not
+        listed as open, `timezone` included).
+
+        `epoch` is the clock of the board read now, in UTC: the timezone is not applied to it. `source` is `none`
+        when the board has no valid time (it has not reached an NTP server since it was powered and nobody gave it
+        the time): `epoch` and `age_s` are then absent.
+      responses:
+        "200":
+          description: The clock of the board
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Clock"
+              examples:
+                no_time:
+                  summary: A board that never reached an NTP server
+                  value: { source: "none" }
+                given_by_the_app:
+                  value: { source: "app", epoch: 1797768201, age_s: 5400 }
+                from_sntp:
+                  value: { source: "sntp", epoch: 1797768201, age_s: 312 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.10.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Give the board the time
+      operationId: setTime
+      description: |
+        Since 0.10.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is disabled
+        (a board in setup, through its access point, or just reset) no token is needed. Allowed during setup, like
+        `timezone`: the app sends it after the Wi-Fi join with the other settings, and through the setup access point
+        for a board that has no network.
+
+        The value is checked, then applied at once: the clock, the date, the time of the side bar and the schedules
+        follow it without a reboot, and the widgets that show the time of day are redrawn while the configuration
+        session is open (the same way as for `timezone`). `source` becomes `app`, `age_s` 0. Nothing is stored in the
+        flash: the time is kept by the clock of the board while it sleeps and across a restart or an update, not
+        across a power cut.
+
+        **SNTP wins.** The request is answered `200` but not applied (`applied: false`, the body says what the
+        board keeps) when SNTP set the clock less than 24 hours ago: the board already has a better time. When SNTP
+        answers later, it sets the clock and `source` becomes `sntp`. A request is applied when the board has no
+        valid time, when the last time comes from the app, and when SNTP last answered 24 hours ago or more (a
+        board whose network lost its route to the Internet, and whose clock drifts).
+
+        **Accuracy.** `epoch` is read to the millisecond (a decimal point is accepted). The error of the board's time
+        is the time the request takes on the network (some tens of milliseconds) and the error of the phone's own clock;
+        a client that wants it as exact as it can sends `Date.now() / 1000` right before the request. The board shows minutes.
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [epoch]
+              properties:
+                epoch:
+                  type: number
+                  minimum: 1767225600
+                  exclusiveMaximum: 4102444800
+                  description: |
+                    Seconds since 1970-01-01 00:00:00 UTC, an integer or a decimal. Refused (`400`) outside
+                    2026-01-01 00:00:00 UTC (1767225600) included to 2100-01-01 00:00:00 UTC (4102444800)
+                    excluded: a date before the firmware existed, or one that no board will see. A value in
+                    milliseconds is out of that range and refused.
+                  example: 1797768201.532
+            examples:
+              now:
+                summary: The phone's clock
+                value: { epoch: 1797768201.532 }
+      responses:
+        "200":
+          description: |
+            Applied or ignored (`applied`). The body is what `GET` answers now, plus `applied`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClockSetResult"
+              examples:
+                applied:
+                  value: { source: "app", epoch: 1797768201, age_s: 0, applied: true }
+                ignored:
+                  summary: SNTP set the clock 5 minutes ago
+                  value: { source: "sntp", epoch: 1797768201, age_s: 312, applied: false }
+        "400":
+          description: |
+            Invalid JSON, `epoch` missing or not a number, or outside the range above. Keys it does not know are
+            ignored. Nothing is changed. The body is plain text on the current firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: epoch must be a number of seconds since 1970 (2026-01-01 to 2099-12-31)
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: epoch must be a number of seconds since 1970 (2026-01-01 to 2099-12-31)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.10.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/system/config/touch-wake:
+    get:
+      tags: [config]
+      summary: Get the touch wake-up setting
+      operationId: getTouchWake
+      description: |
+        Since 0.11.0; a firmware older than 0.11.0 answers `404`, which a client reads as "this board has no such
+        option". Needs the Bearer token while authentication is enabled (like every route that is not listed as
+        open, `timezone` included). A board where the user never chose answers `enabled: false` and an empty list.
+
+        `available` is `false` on a board that cannot do it: the standard variant (no touch screen,
+        `device-info.touch` is `false`), or a board whose touch controller did not start. `enabled`, `ranges` and
+        `max_ranges` are always sent, `ranges` as they were sent to `POST` (`days` in week order, absent when the
+        range has none). `active` is sent when `available` is `true`; `inactive_reason` only when `enabled` is `true`,
+        `available` is `true` and `active` is `false`.
+
+        The board answers while it is awake for a configuration session (a press on a switch, or just after an
+        update): `active` says what it will do when it sleeps again, not what it does now.
+      responses:
+        "200":
+          description: The setting, and whether the touch screen would wake the board if it went to sleep now
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TouchWake"
+              examples:
+                default:
+                  summary: Never set
+                  value: { available: true, enabled: false, ranges: [], max_ranges: 8, active: false }
+                two_ranges:
+                  summary: On, morning and evening on weekdays, outside both now
+                  value:
+                    available: true
+                    enabled: true
+                    max_ranges: 8
+                    ranges:
+                      - { start: "06:00", end: "08:00" }
+                      - { start: "19:00", end: "20:30", days: [mon, tue, wed, thu, fri] }
+                    active: false
+                    inactive_reason: outside_range
+                listening:
+                  summary: On, inside a range
+                  value:
+                    available: true
+                    enabled: true
+                    max_ranges: 8
+                    ranges:
+                      - { start: "00:00", end: "24:00" }
+                    active: true
+                no_touch_screen:
+                  summary: Standard variant
+                  value: { available: false, enabled: false, ranges: [], max_ranges: 8 }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.11.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [config]
+      summary: Turn the touch wake-up on or off and set its hours
+      operationId: setTouchWake
+      description: |
+        Since 0.11.0 (`404` before). Needs the Bearer token while authentication is enabled; while it is disabled
+        (a board in setup, through its access point, or just reset) no token is needed.
+
+        Send `enabled`, `ranges`, or both (at least one). `ranges` **replaces** the whole list (an empty list clears
+        it); without `ranges` the stored list is kept, so the app can switch the option on and off without sending
+        the hours again.
+
+        **What it does.** While the option is on and the local time is inside a range, a touch on the screen wakes
+        the board when it is asleep. The board then stays awake a short while for the touch screen only (on this
+        version about 30 seconds after the last touch and 5 minutes at the most; not settable here), with no
+        configuration session: the HTTP server is not started. A press on a switch still opens the configuration
+        session as always. The touch that wakes the board is not used: the screen answers a moment later and the
+        user touches again, and a very brief touch may not wake the board at all. A screen that stays touched
+        (an object lying on it) does not keep the board awake: it stops listening for a while.
+
+        **Battery.** Listening costs about 5 mA for as long as a range is open (the touch controller draws 5.1 mA
+        more than when it sleeps, measured on one board; its datasheet says 3.3 mA): about 5 mAh per hour, 0.16 %
+        of a 3200 mAh cell. A range that covers the whole day (`00:00` to `24:00`) costs about 120 mAh, 3.8 % of
+        the cell, a day. The board does not listen when its battery is low, unless USB power is plugged in.
+
+        **Time.** `start` and `end` are the local time of the board. `start` after `end` is a range that passes
+        midnight (`22:00` to `02:00`). `end` may be `24:00` (the end of the day); `00:00` is not accepted as an `end`.
+        `days` are the days on which the range **starts**; absent, every day. Ranges may overlap: the board listens
+        when any of them is open. Without a valid time the board does not listen (`inactive_reason: no_time`): see
+        `/api/system/config/time`.
+
+        **When it applies.** Stored in the flash (one write, all or nothing) and read each time the board goes to
+        sleep: a `POST` is necessarily sent during a configuration session, so it applies from the end of that
+        session. The `200` body is what `GET` now answers. The value survives a reboot, an OTA update and a Wi-Fi
+        network change; the factory reset (15 s two-switch gesture) puts it back to off with no range, the network
+        reset (5 s) leaves it.
+
+        Nothing is changed when the request is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TouchWakeSet"
+            examples:
+              morning_and_evening:
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "06:00", end: "08:00" }
+                    - { start: "19:00", end: "20:30" }
+              all_day:
+                summary: Whole day
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "00:00", end: "24:00" }
+              passes_midnight:
+                summary: Friday and Saturday evenings until 02:00 the next morning
+                value:
+                  enabled: true
+                  ranges:
+                    - { start: "22:00", end: "02:00", days: [fri, sat] }
+              off:
+                summary: Switch it off and keep the hours
+                value: { enabled: false }
+      responses:
+        "200":
+          description: Stored. The body is what `GET` now answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TouchWake"
+        "400":
+          description: |
+            Invalid JSON (or nested too deeply); a body larger than 2048 bytes; neither `enabled` nor `ranges` sent;
+            `enabled` not a boolean; `ranges` not an array, or with more than `max_ranges` entries; an entry that is
+            not an object, with a `start` that is not `HH:MM`, an `end` that is not `HH:MM` (not `00:00`) or `24:00`,
+            `start` equal to `end`, or `days` that is empty, repeats a day or holds an unknown name; a result that
+            would be on with no range (`enabled: true` with an empty list, or with no list sent while none is stored,
+            or `ranges: []` sent while the option is on); `enabled: true` on a board where `available` is `false`. Keys it does not know are ignored. Nothing is stored. The body is plain text on the current
+            firmware.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: range 2 end must be HH:MM or 24:00
+            text/html:
+              schema:
+                type: string
+                description: Plain-text message sent by the current firmware (not JSON)
+                example: range 2 end must be HH:MM or 24:00
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Firmware older than 0.11.0 (no such route). Not an error for the app, the option is absent.
+        "500":
+          description: The value could not be written to the flash (nothing changed)
           content:
             application/json:
               schema:
@@ -1707,6 +2170,148 @@ components:
       properties:
         display:
           $ref: "#/components/schemas/ConfigSessionDisplay"
+
+    TimeFormatValue:
+      type: string
+      enum: ["24h", "12h"]
+      default: "24h"
+      description: |
+        How the board writes a time of day. `24h`: `14:05` (what every firmware does before 0.9.0). `12h`: `2:05 PM`.
+        The set may grow in a later minor version: a client must read an unknown value as `24h`.
+      example: "12h"
+
+    TimeFormat:
+      type: object
+      required: [time_format]
+      properties:
+        time_format:
+          $ref: "#/components/schemas/TimeFormatValue"
+
+    ClockSource:
+      type: string
+      enum: [none, sntp, app]
+      description: |
+        Where the time of the board comes from. `none`: the board has no valid time. `sntp`: an NTP server (asked each
+        time the board joins its Wi-Fi network and has a route to one; also what a board reports whose clock
+        was set before the firmware knew about sources). `app`: given by `POST /api/system/config/time`.
+        The set may grow in a later minor version: a client must read an unknown value as `sntp` (a valid time
+        that it does not send over).
+      example: app
+
+    Clock:
+      type: object
+      required: [source]
+      properties:
+        source:
+          $ref: "#/components/schemas/ClockSource"
+        epoch:
+          type: integer
+          format: int64
+          description: |
+            The clock of the board read now, in seconds since 1970-01-01 00:00:00 UTC (the timezone is not applied).
+            Absent when `source` is `none`.
+          example: 1797768201
+        age_s:
+          type: integer
+          minimum: 0
+          description: |
+            Seconds since the clock was last set, by SNTP or by `POST /api/system/config/time`. Absent when
+            `source` is `none`, and when the board cannot tell (a clock that was set before an update from a
+            firmware older than 0.10.0).
+          example: 5400
+
+    ClockSetResult:
+      allOf:
+        - $ref: "#/components/schemas/Clock"
+        - type: object
+          required: [applied]
+          properties:
+            applied:
+              type: boolean
+              description: |
+                `true`: the time of the request is now the board's (`source` is `app`). `false`: the board kept its
+                own, because SNTP set the clock less than 24 hours ago.
+
+    TouchWakeDay:
+      type: string
+      enum: [mon, tue, wed, thu, fri, sat, sun]
+
+    TouchWakeRange:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: Start of the range, `HH:MM` on 24 hours, local time of the board
+          example: "06:00"
+        end:
+          type: string
+          pattern: '^(00:(0[1-9]|[1-5][0-9])|(0[1-9]|1[0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+          description: |
+            End of the range (excluded), `HH:MM` on 24 hours from `00:01`, or `24:00` for the end of the day
+            (`00:00` is refused). Before `start`: the range passes midnight. Never equal to `start`.
+          example: "08:00"
+        days:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/TouchWakeDay"
+          description: Days on which the range starts. Absent, every day.
+
+    TouchWakeInactiveReason:
+      type: string
+      enum: [outside_range, no_time, battery, touch_error]
+      description: |
+        Why the touch screen would not wake the board now although the option is on: no range is open
+        (`outside_range`), the board has no valid time (`no_time`), the battery is low (`battery`), the touch
+        controller does not answer (`touch_error`). The set may grow in a later minor version: a client reads an
+        unknown value as "not listening now".
+      example: outside_range
+
+    TouchWake:
+      type: object
+      required: [available, enabled, ranges, max_ranges]
+      properties:
+        available:
+          type: boolean
+          description: "`false` on a board that cannot wake on a touch (no touch screen, or the touch controller did not start)."
+        enabled:
+          type: boolean
+        ranges:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/TouchWakeRange"
+          description: The hours, as they were sent. Empty when never set.
+        max_ranges:
+          type: integer
+          example: 8
+          description: How many ranges the board accepts. 8 on this version; a client reads the value.
+        active:
+          type: boolean
+          description: |
+            `true` when, if the board went to sleep now, a touch would wake it. Absent when `available` is
+            `false`.
+        inactive_reason:
+          $ref: "#/components/schemas/TouchWakeInactiveReason"
+
+    TouchWakeSet:
+      type: object
+      anyOf:
+        - required: [enabled]
+        - required: [ranges]
+      properties:
+        enabled:
+          type: boolean
+        ranges:
+          type: array
+          maxItems: 8
+          items:
+            $ref: "#/components/schemas/TouchWakeRange"
+          description: Replaces the whole list; `[]` clears it. Not sent, the stored list is kept.
 
     Diagnostic:
       type: object

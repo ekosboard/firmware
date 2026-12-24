@@ -1,5 +1,6 @@
 #include "main.h"
 #include "board_reset.h"
+#include "clock_source.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -9,6 +10,7 @@
 #include "portmacro.h"
 #include "screen_scheduler_task.h"
 #include "state_manager.h"
+#include "time_format_store.h"
 #include "timezone_config.h"
 #include "wake_coordinator.h"
 #include <stdbool.h>
@@ -25,6 +27,11 @@ void app_main(void)
     /* Arms the rollback guard first: it covers everything that follows. */
     ota_validation_init();
 
+    /* The lock of the clock and where its time comes from (fw#68). The line says what a restart kept: the time survives a
+     * software restart or an update, not a power cut. */
+    clock_source_init();
+    clock_source_log("boot");
+
     /* LittleFS is mounted once, here, before any task can use it: the screen scheduler loads its
      * schedule as soon as it starts. setup_persistent_state() calls mount_lfs() again, which then
      * does nothing. */
@@ -39,6 +46,13 @@ void app_main(void)
      * time. After the reset above, so that a factory reset gives the default. */
     timezone_config_apply();
     timezone_config_set_changed_cb(widget_manager_timezone_changed);
+
+    /* The time the app gives (POST /api/system/config/time, fw#68): the widgets that show the time of day are redrawn. */
+    clock_source_set_changed_cb(widget_manager_clock_changed);
+
+    /* The way the board writes a time of day (24 h or 12 h), in force from here on: every widget reads it when it draws. */
+    time_format_store_load();
+    time_format_store_set_changed_cb(widget_manager_time_format_changed);
 
     /* 8 KB: the power manager draws the battery screens (LVGL objects) as well as it sleeps */
     xTaskCreate(power_manager_task,

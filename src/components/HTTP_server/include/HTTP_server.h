@@ -16,6 +16,10 @@
 #include "esp_check.h"
 #include "nvs.h"
 #include "cJSON.h"
+#include "json_limits.h"
+#include "http_body.h"
+#include "http_route.h"
+#include "http_validate.h"
 #include <esp_system.h>
 #include "esp_err.h"
 
@@ -58,7 +62,14 @@ extern "C" {
     esp_err_t   get_json_object_item(cJSON *json, const char *key, cJSON **item);
     esp_err_t   get_json_string_item(cJSON *json, const char *key, cJSON **item, const char **string_value);
     esp_err_t   get_json_number_item(cJSON *json, const char *key, cJSON **item, int *number_value);
-    esp_err_t   read_http_request_content(httpd_req_t *req, char **content);
+    /* Every body that comes from a client is parsed with json_parse_limited() (json_limits.h), never cJSON_Parse(). */
+    /* Reads the whole body into a new buffer (the caller frees it), refusing more than max_len (HTTP_BODY_MAX_*) and giving up on
+     * a client that stalls: see http_body.h. http_body_recv_all() reads len bytes into a buffer of the caller's. Both send the
+     * error answer themselves. */
+    esp_err_t   read_http_request_content(httpd_req_t *req, char **content, size_t max_len);
+    esp_err_t   http_body_recv_all(httpd_req_t *req, char *buf, size_t len);
+    /* The `?screen=N` of the query string, 0 when absent; a bad one answers 400 and returns ESP_FAIL (see http_query.c). */
+    esp_err_t   http_query_screen_id(httpd_req_t *req, uint8_t *screen_id);
 
 #ifdef __cplusplus
 } /*extern "C"*/
