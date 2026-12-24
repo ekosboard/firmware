@@ -10,6 +10,8 @@ What changed in each release of the EKOS firmware, written for the people who ow
 - The version of the HTTP API (`api/openapi.yaml`) is separate; mention it in a line only when it changes.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-25
 - Touch wake-up (boards with a touch screen): wake the board by touching the screen, only in the hours you choose (up to 8 ranges, optional days). Off by default; to turn it on you need the next version of the app. The first touch only wakes it; the next ones work until 30 seconds after the last. Listening costs about 5 mAh per hour of range. HTTP API 0.11.0: a new setting for it.
 - New widget: Stock chart (gold and silver prices from Alpha Vantage; you need your own Alpha Vantage API key, set in the widget's settings), in two sizes (300x140 and 400x200): the last price in large type, an arrow up or down, the variation, and a curve of the last 50 prices with hatching under it. When an update fails, the prices already shown stay on the screen; before the first answer the widget says "No data".
 - Clock widget: the day and date now come first, above a thin line, with the time below, like the other widgets. A new "Show date" setting (on by default) leaves only the time, centred in the widget.
