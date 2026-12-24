@@ -609,8 +609,12 @@ On `dev` (commits `fc20522` to `f15da15`), GT911 boards only, **built in by defa
 - **Option.** `CONFIG_EKOS_TOUCH_WAKE` (`components/touch_wake/Kconfig.projbuild`, depends on `USE_GT911`, **`default y`**: the GT911 build that ships has the code, the standard one
   has not) with `CONFIG_EKOS_TOUCH_WINDOW_IDLE_S` (30, 2 to 600) and `CONFIG_EKOS_TOUCH_WINDOW_MAX_S` (300, 5 to 3600); the durations are not in the API. **Built in is not listening**:
   the stored setting is off with no range until the app turns it on (Raphaël, 2026-12-23: "activable dans l'app", off by default, never on by default because it costs too much).
-  With the setting off `touch_wake_sleep_begin()` puts the controller to sleep at every sleep, as before the feature (*read*; the current of that state was NOT measured: a PPK2 run of
-  the image with the option and the setting off against the image without the option is still to do). Without the option (`# CONFIG_EKOS_TOUCH_WAKE is not set` in an overlay file, or the standard
+  With the setting off `touch_wake_sleep_begin()` puts the controller to sleep before every sleep (and whenever it does not listen: outside the ranges, no time, low battery, lock).
+  **That did not work in the first release image** (*seen*, Raphaël, PPK2, 2026-12-24): with the setting off the board stayed at about 6.5 mA, the Green level, and touches were still
+  seen by the controller. Cause (*read* in the datasheet and `goodix.c` of Linux, confirmed on the board by the fix): the `0x05` command was sent right before `esp_light_sleep_start()`, which
+  isolates INT within a millisecond, and a rise of INT less than 58 ms after the command wakes the controller again (the code before the feature sent it at `CONFIG_EXIT`, seconds
+  earlier: 1.40 mA). Fix: `gt911_enter_sleep()` holds INT low 100 ms after the command (see "Driver"). With it (*seen*, Raphaël, PPK2, 2026-12-24): 1.4 mA with the setting off
+  after a cold boot, 6.5 mA once turned on (a touch wakes the board), 1.4 mA again once turned off. Without the option (`# CONFIG_EKOS_TOUCH_WAKE is not set` in an overlay file, or the standard
   variant) the board behaves as before and the route answers `available: false` (`touch_wake_sleep_begin` is not in the library, checked with `nm`). Still compiled in, whatever the option:
   the driver's idempotent `gt911_enter_sleep()` and `gt911_exit_sleep()` and the RST pad kept as it is awake (high) in light sleep (`gpio_sleep_sel_dis()`, GT911 builds), the on-demand hook of
   `http_button` (never offered without a window), `stop_wifi_station()` of the power manager, the route and its NVS store. The committed `src/sdkconfig` does not mention the option, so the default
@@ -630,7 +634,9 @@ On `dev` (commits `fc20522` to `f15da15`), GT911 boards only, **built in by defa
   that rest on little data and are Raphaël's to confirm: the size 80 (fingers read 9 to 78, a palm without bit 6 read 73, 88, 90 and 94) and the two limits of the lock.
 - **Driver** (`touch_gt911/gt911.c`). INT is GPIO48, active low, a pulse of 15 ms every 15 ms while a finger is down (*seen*, logic analyzer); the wake source is the low level
   with the GPIO interrupt off (a storm otherwise); `gt911_wake_arm()` drains `0x814E` until INT is high (300 ms at most: a light sleep refuses to start when its source is already due).
-  `gt911_enter_sleep()` and `gt911_exit_sleep()` are idempotent (a reset makes the controller recalibrate: never on one that is awake). The controller stays in its low-power
+  `gt911_enter_sleep()` and `gt911_exit_sleep()` are idempotent (a reset makes the controller recalibrate: never on one that is awake). `gt911_enter_sleep()` keeps INT an output, low,
+  for `GT911_SLEEP_GUARD_MS` = 100 ms after the `0x05` write (the controller wakes again if INT rises less than 58 ms after the command: datasheet, and `msleep(58)` in Linux `goodix.c`),
+  so that a light sleep can follow at once, and a write that failed is tried again by the next call (`s_sleep_sent`); the first call takes about 150 ms, the next ones nothing. The controller stays in its low-power
   scan (Green): **+5.12 mA** against asleep (6.52 against 1.40 mA, PPK2, one board; datasheet 3.3 mA), about 5 mAh per hour of range, 120 mAh a day for a range of 24 h.
   `gt911_touch_count()` counts the reads that found a point (a tap gives about 3), `gt911_wait_rest()` returns once 5 reads in a row, 10 ms apart, report no point with INT high.
 - **Window** (`main/touch_window_run.c`, rules in `touch_wake/touch_window.c`, pure). The finger that woke the board must leave within 1.5 s (`gt911_wait_rest()`), else no window
@@ -661,7 +667,7 @@ On `dev` (commits `fc20522` to `f15da15`), GT911 boards only, **built in by defa
   **0 touch wake-up, so 0 stray one, 0 window, 0 lock**; 2 `epd_wait_flush_complete: TIMEOUT` at the end of a cycle (the same warning as on 2026-12-20 and 12-22, days with no listening).
   The run says nothing about the arming still working at its end (nobody touched the screen); the touches of 2026-12-23 are above.
 - **Not seen / not checked**: a soak of 24 to 72 h, one in the hours of use of the room, and one on the battery alone (and the average current of either),
-  the current of the board with the option built in and the setting OFF (expected equal to the build without the option, not measured), the current of a window (about 135 mA estimated, from 30 s to 5 min),
+  the current of the build without the option (never measured), the current of a window (about 135 mA estimated, from 30 s to 5 min),
   the noise of the e-paper refresh on the controller (the rule counts the touches ignored so that it can be measured), the 300 s cap and a touch while a timer falls due (host only),
   a palm or an object left on the screen after the opening, 20 touches in a row, the standard variant on a board (the option does not exist there), a gesture of reset during a window,
   the DST on a board (host tests with glibc: newlib may choose the missing or doubled hour differently, an error of an hour at most on the day, recomputed at each wake-up).

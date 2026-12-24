@@ -33,11 +33,18 @@ static TaskHandle_t         gt911_task_handle;
 /* What the host has done to the controller, so that the calls below can be made twice (touch wake-up, lot 2). Only the power manager and the
  * state handlers touch them, one after the other (the power manager posts CONFIG_BEGIN_ISR after it has disarmed, and sleeps again only
  * when the session is over): no lock. */
-static bool s_asleep;           /* gt911_enter_sleep() sent 0x05 and no reset has woken the controller since */
+static bool s_asleep;           /* gt911_enter_sleep() left the pins as a sleeping controller wants them and no reset has woken the controller since */
+static bool s_sleep_sent;       /* ... and 0x05 was written and INT was held low for GT911_SLEEP_GUARD_MS after it: the controller really sleeps */
 static bool s_wake_armed;       /* INT (GPIO48) is a light-sleep wake source (gt911_wake_arm()) */
 static volatile uint32_t s_touch_count;     /* reads that found a point (gt911_touch_count()); written by the touch task only */
 
 #define GT911_ARM_DRAIN_US      300000      /* how long INT may stay active (a finger down) before the arming is given up */
+
+/* GT911 datasheet (and Linux goodix.c: "the interval between sending screen-off command and wake-up should be longer than 58 ms. To avoid waking up
+ * sooner, delay 58ms here"): a rise of INT less than 58 ms after the 0x05 command wakes the controller, which then stays in Normal/Green mode
+ * (about 5 mA). The light sleep isolates INT (output off, no pull) within a millisecond of esp_light_sleep_start(), and the touch wake-up puts the
+ * controller to sleep right before it (touch_wake_sleep_begin()), so INT is kept low here for the whole interval. 100 ms: the tick is 1 ms. */
+#define GT911_SLEEP_GUARD_MS    100
 
 /* Registers */
 #define GT911_REG_STATUS       0x814E
@@ -201,22 +208,35 @@ esp_err_t gt911_enter_sleep(gt911_t *gt911)
 {
     uint8_t cmd = 0x05;
 
-    if (s_asleep)
+    if (s_asleep && s_sleep_sent)
         return ESP_OK;
-    gt911_wake_disarm(gt911);
-    gpio_isr_handler_remove(gt911->int_pin);
-    const gpio_config_t int_gpio_config = {
-        .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = BIT64(gt911->int_pin)
-    };
-    gpio_config(&int_gpio_config);
+    if (!s_asleep)
+    {
+        gt911_wake_disarm(gt911);
+        gpio_isr_handler_remove(gt911->int_pin);
+        const gpio_config_t int_gpio_config = {
+            .mode = GPIO_MODE_OUTPUT,
+            .pin_bit_mask = BIT64(gt911->int_pin)
+        };
+        gpio_config(&int_gpio_config);
 
-    gpio_set_level(gt911->int_pin, 0);
-    vTaskDelay(pdMS_TO_TICKS(50));
+        gpio_set_level(gt911->int_pin, 0);
+        vTaskDelay(pdMS_TO_TICKS(50));
 
-    /* From here the host has left the pins as a sleeping controller wants them, whatever the write says: the next exit resets it */
-    s_asleep = true;
-    return gt911_i2c_write(gt911, GT911_REG_SLEEP, &cmd, sizeof(cmd));
+        /* From here the host has left the pins as a sleeping controller wants them, whatever the write says: the next exit resets it */
+        s_asleep = true;
+    }
+
+    /* s_asleep without s_sleep_sent: an earlier write failed and the controller may still be awake; INT is still low, only the write is tried again */
+    const esp_err_t err = gt911_i2c_write(gt911, GT911_REG_SLEEP, &cmd, sizeof(cmd));
+    if (err != ESP_OK)
+        return err;
+
+    /* INT stays an output, low, until the controller has had GT911_SLEEP_GUARD_MS to go to sleep: the caller may start a light sleep at once,
+     * which lets INT float (see GT911_SLEEP_GUARD_MS) */
+    vTaskDelay(pdMS_TO_TICKS(GT911_SLEEP_GUARD_MS));
+    s_sleep_sent = true;
+    return ESP_OK;
 }
 
 
@@ -230,6 +250,7 @@ esp_err_t gt911_exit_sleep(gt911_t *gt911)
     }
     esp_err_t err = gt911_hw_reset(gt911);
     s_asleep = false;
+    s_sleep_sent = false;
     return err;
 }
 

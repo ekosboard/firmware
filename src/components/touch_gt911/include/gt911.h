@@ -90,6 +90,9 @@ extern "C" {
      * Sends the GT911 sleep command over I2C to reduce power consumption.
      * The device will stop generating interrupts until it is explicitly
      * woken up using `gt911_exit_sleep()`. Does nothing when it sleeps already.
+     * The first call takes about 150 ms: INT is held low 50 ms before the command and 100 ms after it
+     * (the controller wakes again if INT rises less than 58 ms after the command, datasheet), so a
+     * light sleep may start as soon as it returns. A failed write is tried again by the next call.
      *
      * @param[in] gt911 Pointer to the GT911 context.
      * @return ESP_OK on success, or an I2C error code otherwise.
