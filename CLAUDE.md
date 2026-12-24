@@ -597,21 +597,25 @@ Internet (a phone hotspot with mobile data off) and its protocol are in `~/ekos-
 
 ## Touch wake-up and touch window (`CONFIG_EKOS_TOUCH_WAKE`, API 0.11.0)
 
-On `feat/touch-wake` (merged into `dev`, last commit `f15da15`), GT911 boards only, **option off by default**. *host* = host test, *read* = in the code,
+On `dev` (commits `fc20522` to `f15da15`), GT911 boards only, **built in by default, and off for the user until the app turns it on**. *host* = host test, *read* = in the code,
 *seen* = on the desk GT911 board, 2026-12-22 and 23. The evaluation, the measures and the reports of each lot are in `~/ekos-recovery/touch-wake/` on m2
 (`PLAN.md`, `MESURES.md`, `lot1` to `lot4`: `REPORT.md`, `BOARD.md`), in French.
 
-- **What the user gets.** In the hours chosen in the app (`GET`/`POST /api/system/config/touch-wake`, up to 8 ranges `HH:MM` to `HH:MM` or `24:00`, optional `days`,
+- **What the user gets.** Nothing until the user turns the setting on in the app: it is off by default, so only who turns it on pays the energy. Then, in the hours chosen in the app (`GET`/`POST /api/system/config/touch-wake`, up to 8 ranges `HH:MM` to `HH:MM` or `24:00`, optional `days`,
   a range may pass midnight, in the board's local time), a touch on the screen wakes the board from its light sleep. An accepted touch opens the **touch window**:
   the screen is restored, the touch panel works (side bar, `http_button`), there is no Wi-Fi, no HTTP server and no "Config mode" screen (that stays the job of the
   switches). The window ends 30 s after the last counted touch or after 5 minutes, the Wi-Fi is stopped if a widget started it, and the board sleeps again for the
   REST of the timer it was in (a timer that fell due meanwhile is taken as a timer wake-up, a switch pressed meanwhile as a button wake-up: a normal config session).
-- **Option.** `CONFIG_EKOS_TOUCH_WAKE` (`components/touch_wake/Kconfig.projbuild`, depends on `USE_GT911`, `default n`) with `CONFIG_EKOS_TOUCH_WINDOW_IDLE_S` (30, 2 to 600)
-  and `CONFIG_EKOS_TOUCH_WINDOW_MAX_S` (300, 5 to 3600); the durations are not in the API. Off: the board behaves as before and the route answers
-  `available: false` (`touch_wake_sleep_begin` is not in the library, checked with `nm`). Still compiled in, whatever the option: the driver's idempotent
-  `gt911_enter_sleep()` and `gt911_exit_sleep()` and the RST pad kept as it is awake (high) in light sleep (`gpio_sleep_sel_dis()`, GT911 builds), the
-  on-demand hook of `http_button` (never offered without a window), `stop_wifi_station()` of the power manager, the route and its NVS store. The committed `src/sdkconfig` does not hold it: build with an overlay file
-  holding the single line `CONFIG_EKOS_TOUCH_WAKE=y`, in a new `-B` dir (`-DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911;/abs/path/touch-wake.defaults"`).
+- **Option.** `CONFIG_EKOS_TOUCH_WAKE` (`components/touch_wake/Kconfig.projbuild`, depends on `USE_GT911`, **`default y`**: the GT911 build that ships has the code, the standard one
+  has not) with `CONFIG_EKOS_TOUCH_WINDOW_IDLE_S` (30, 2 to 600) and `CONFIG_EKOS_TOUCH_WINDOW_MAX_S` (300, 5 to 3600); the durations are not in the API. **Built in is not listening**:
+  the stored setting is off with no range until the app turns it on (Raphaël, 2026-12-23: "activable dans l'app", off by default, never on by default because it costs too much).
+  With the setting off `touch_wake_sleep_begin()` puts the controller to sleep at every sleep, as before the feature (*read*; the current of that state was NOT measured: a PPK2 run of
+  the image with the option and the setting off against the image without the option is still to do). Without the option (`# CONFIG_EKOS_TOUCH_WAKE is not set` in an overlay file, or the standard
+  variant) the board behaves as before and the route answers `available: false` (`touch_wake_sleep_begin` is not in the library, checked with `nm`). Still compiled in, whatever the option:
+  the driver's idempotent `gt911_enter_sleep()` and `gt911_exit_sleep()` and the RST pad kept as it is awake (high) in light sleep (`gpio_sleep_sel_dis()`, GT911 builds), the on-demand hook of
+  `http_button` (never offered without a window), `stop_wifi_station()` of the power manager, the route and its NVS store. The committed `src/sdkconfig` does not mention the option, so the default
+  applies in a fresh build dir; a working `src/sdkconfig` that says `# CONFIG_EKOS_TOUCH_WAKE is not set` (Raphaël's did on 2026-12-23) overrides it: add an overlay file holding
+  `CONFIG_EKOS_TOUCH_WAKE=y` after it (`-DSDKCONFIG_DEFAULTS="sdkconfig;sdkconfig.gt911;/abs/path/touch-wake.defaults"`) in a new `-B` dir.
 - **Route and storage** (`components/touch_wake/`, `HTTP_server/api/system/config/cfg_touch_wake*.c`). Pure core `touch_wake_core.c` (validation, `in_range`,
   `next_change` in epoch seconds over 8 days, DST), store `touch_wake_store.c`: NVS namespace `touch_wake`, key `cfg`, one versioned blob of `3 + 5 n` bytes (43 at most);
   absent, damaged or of an unknown version is "off, no range", never an error that stops the board. The factory reset erases it, the network reset keeps it. The body is read
@@ -643,15 +647,21 @@ On `feat/touch-wake` (merged into `dev`, last commit `f15da15`), GT911 boards on
 - **Host tests**: `sh src/components/touch_wake/tests/host/run.sh` (core 570 553, store 70, sleep 39 562 and window 18 478 checks, ASan + UBSan; `run.sh mutate`: 126 mutations,
   each caught), `sh src/components/wifi/tests/host/run-on-demand.sh` (90 checks, 12 mutations), `sh src/components/HTTP_server/tests/host/run.sh` (the body and the access of the route).
   All 35 host scripts of the tree pass (2026-12-23). The sleep test replays the power manager's loop over a week (several cycle lengths, UTC, Kolkata, Paris).
-- **Built** on `dev` `f15da15` on 2026-12-23 (IDF 6.0.1, fresh build dirs, the tracked `sdkconfig` read as it is, `src/sdkconfig` not rewritten, 38 to 40 s each): GT911 `ekos.bin` 2 959 584 bytes
-  (0x2d28e0, 53.0% of the 6 MB slot free), standard 2 939 392 (0x2cda00, 53.3%), GT911 with the option 2 967 056 (0x2d4610, 52.8%, +7 472 bytes); 17 distinct warnings each
-  (the base: with the tracked `sdkconfig` and not Raphaël's modified one, which gives 18), none in a file of the feature.
+- **Built** on 2026-12-23 with the shipping changes (option on by default, `CONFIG_WIDGET_STOCK_CHART=y` in the committed `sdkconfig`; IDF 6.0.1, fresh build dirs, the tracked `sdkconfig` read as it is
+  and not rewritten, 35 to 36 s each): GT911, the way the CI builds it, `ekos.bin` 2 975 584 bytes (0x2d6760, 52.7% of the 6 MB slot free), standard 2 947 792 (0x2cfad0, 53.1%), GT911 with
+  `# CONFIG_EKOS_TOUCH_WAKE is not set` 2 968 096 (0x2d4a20, 52.8%: the option is +7 488 bytes). 17 distinct warnings each (the base, with the tracked `sdkconfig` and not Raphaël's modified one,
+  which gives 18), none in a file of the feature or of `stock_chart`; `touch_wake_sleep_begin` is in the library of the first and not in the one of the third (`nm`).
 - **Seen on the board** (GT911, 2026-12-23, authentication disabled): the route, 275 checks, 0 failure; the arming and the wake by GPIO48 (13 of 13 short touches accepted, two
   fingers accepted, three refused, a palm refused 3 times out of 3, a finger that stays stopped by the lock in 1.7 s and 9 s, the timer on time, the timer cut at 03:00:01 to the
   second); after a touch the window of 30 s without Wi-Fi (a), a tap on the side bar that changes the screen (b), `http_button` through the Wi-Fi started and stopped by the window,
   the request received by a server of the LAN (c), a switch pressed in the window that opens a normal config session in 12 s (f). 0 panic and no `E (` line apart from
   the connection refused in the first try of c (a firewall).
-- **Not seen / not checked**: the soak (stray wake-ups and current over 24 to 72 h, USB and battery alone), the current of a window (about 135 mA estimated, from 30 s to 5 min),
+- **Soak on USB** (2026-12-23 16:20 to 2026-12-24 09:59, **17.6 h**, stopped before the 24 h planned, GT911 board, the lot-3 image, setting on 00:00 to 24:00, nobody touching it, `~/ekos-recovery/touch-wake/lot4/analyse-soak.py`):
+  1 075 timer wake-ups and 1 074 sleeps with the listening armed (13.2 h of listening), every sleep granted as asked, 0 boot or reset, 0 panic or watchdog, 0 `E (` line, 0 `Incorrect wakeup source`,
+  **0 touch wake-up, so 0 stray one, 0 window, 0 lock**; 2 `epd_wait_flush_complete: TIMEOUT` at the end of a cycle (the same warning as on 2026-12-20 and 12-22, days with no listening).
+  The run says nothing about the arming still working at its end (nobody touched the screen); the touches of 2026-12-23 are above.
+- **Not seen / not checked**: a soak of 24 to 72 h, one in the hours of use of the room, and one on the battery alone (and the average current of either),
+  the current of the board with the option built in and the setting OFF (expected equal to the build without the option, not measured), the current of a window (about 135 mA estimated, from 30 s to 5 min),
   the noise of the e-paper refresh on the controller (the rule counts the touches ignored so that it can be measured), the 300 s cap and a touch while a timer falls due (host only),
   a palm or an object left on the screen after the opening, 20 touches in a row, the standard variant on a board (the option does not exist there), a gesture of reset during a window,
   the DST on a board (host tests with glibc: newlib may choose the missing or doubled hour differently, an error of an hour at most on the day, recomputed at each wake-up).

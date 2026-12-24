@@ -3,22 +3,26 @@ menu "EKOS -- Touch wake-up"
 config EKOS_TOUCH_WAKE
     bool "Wake the board by a touch on the screen, in the hours the user chose (needs the GT911)"
     depends on USE_GT911
-    default n
+    default y
     help
-        Keeps the touch controller awake in its low-power scan (about 5 mA measured on the desk board, 3.3 mA in the datasheet)
-        during the ranges of /api/system/config/touch-wake, and uses its INT line (GPIO48, active low) as a wake source of the
-        light sleep. A touch wakes the board, which checks it (a finger, not a palm, in a range, on a good battery) and sleeps
-        again for the rest of its timer. The controller stops listening on a touch that does not end (a lock), outside the
-        ranges, on a low battery and while the board has no time of day.
+        Builds the touch wake-up in. It stays OFF until the user turns it on in the app: the setting of
+        /api/system/config/touch-wake is off by default, and with the setting off the board does not listen and the touch
+        controller sleeps at every sleep, as it did before this option existed (not measured: the current of a board with the
+        option built in and the setting off). Without this option the code is not built and the route answers "available": false.
+
+        With the setting on, the touch controller is kept awake in its low-power scan during the ranges the user chose (about
+        5 mA measured on the desk board, 3.3 mA in the datasheet: about 5 mAh per hour of range) and its INT line (GPIO48,
+        active low) is a wake source of the light sleep. A touch wakes the board, which checks it (a finger, not a palm, in a
+        range, on a good battery) and sleeps again for the rest of its timer. The controller stops listening on a touch that
+        does not end (a lock), outside the ranges, on a low battery and while the board has no time of day.
 
         A touch that passes these checks opens the touch window: the screen is restored and the touch panel works, so that the
         user can change the screen with the side bar or press a widget (http_button asks for the Wi-Fi when it needs it, and the
         Wi-Fi is stopped when the window ends). No HTTP server, no "Config mode" screen: that stays the job of the switches. The
         window ends after a while with no touch, or at a maximum duration, and the board sleeps again for the rest of its timer.
 
-        Off by default: the board then behaves as before (the controller sleeps at the end of every session) and the route
-        answers "available": false. Do not ship an image with this on before the soak of lot 4 (the current, the parasitic
-        wake-ups, the noise of the e-paper refresh on the touch controller) has been done.
+        A working src/sdkconfig that says "# CONFIG_EKOS_TOUCH_WAKE is not set" overrides this default: the committed one does not
+        mention the option.
 
 config EKOS_TOUCH_WINDOW_IDLE_S
     int "Touch window: seconds without a touch before the board goes back to sleep"
